@@ -654,6 +654,7 @@
   "[{{0}}] {{1}}: 在游戏/AppID黑名单中, 跳过": "[{{0}}] {{1}}: game/AppID blacklisted; skipped",
   "[{{0}}] {{1}}: 订购缓存内已有结果": "[{{0}}] {{1}}: result already in buy-order cache",
   "({{0}} 天)，跳过扫描": "({{0}} days); skipped",
+  "等待补价 · {{0}}": "Waiting for prices · {{0}}",
   "阶段2: 获取卡牌详情 {{0}}/{{1}} · {{2}}": "Step 2: Loading card details {{0}}/{{1}} · {{2}}",
   "已跳过当前徽章": "Current badge skipped",
   "[{{0}}] {{1}}: 拉取 gamecards 网络错误": "[{{0}}] {{1}}: network error loading gamecards",
