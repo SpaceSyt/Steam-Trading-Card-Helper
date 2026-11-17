@@ -9,7 +9,7 @@ import { parseCompactBuyOrderLevels } from "../services/order-wall.js";
 
   function parseCount(value) {
     if (value === null || value === undefined || value === "") return null;
-    const count = Number(String(value).replace(/[\s,.'’]/g, ""));
+    const count = typeof value === "number" ? value : Number(String(value).replace(/[\s,.'’]/g, ""));
     return Number.isSafeInteger(count) && count >= 0 ? count : null;
   }
 
@@ -53,16 +53,16 @@ import { parseCompactBuyOrderLevels } from "../services/order-wall.js";
     return `https://community.fastly.steamstatic.com/economy/image/${icon}`;
   }
 
-  function findTargetQuery(queries, marketHashName, queryType, hasExpectedData) {
+  function findTargetQuery(queries, marketHashName, queryType, hasExpectedData, appid) {
     const exact = queries.find(query => {
       const key = query?.queryKey;
       return Array.isArray(key)
         && key[0] === "market"
         && key[1] === queryType
-        && String(key[2]) === "753"
+        && String(key[2]) === String(appid ?? 753)
         && key[3] === marketHashName;
     });
-    if (exact) return exact;
+    if (exact || appid !== undefined) return exact;
 
     // Compatibility is limited to a single truly unkeyed payload. Never use a
     // query that identifies another market item as a fallback for this item.
@@ -73,12 +73,13 @@ import { parseCompactBuyOrderLevels } from "../services/order-wall.js";
     return unkeyed.length === 1 ? unkeyed[0] : null;
   }
 
-  function parseRecentPriceHistory(queries, marketHashName, now = Date.now()) {
+  function parseRecentPriceHistory(queries, marketHashName, appid) {
     const historyQuery = findTargetQuery(
       queries,
       marketHashName,
       "pricehistory",
-      data => data && Array.isArray(data.prices)
+      data => data && Array.isArray(data.prices),
+      appid
     );
     const history = historyQuery?.state?.data;
     if (!history) return null;
@@ -101,7 +102,7 @@ import { parseCompactBuyOrderLevels } from "../services/order-wall.js";
       points.push(point);
       latestTime = Math.max(latestTime, point.time);
     }
-    const currentTime = Math.floor(Number(now) / 1000);
+    const currentTime = Math.floor(Date.now() / 1000);
     const cutoff = Math.max(
       latestTime - RECENT_HISTORY_SECONDS,
       currentTime - RECENT_HISTORY_SECONDS - HISTORY_LAG_TOLERANCE_SECONDS
@@ -127,13 +128,14 @@ import { parseCompactBuyOrderLevels } from "../services/order-wall.js";
     };
   }
 
-  function parseMarketListingSnapshot(queries, marketHashName, includeHistory = true) {
+  function parseMarketListingSnapshot(queries, marketHashName, options) {
     try {
       const orderbookQuery = findTargetQuery(
         queries,
         marketHashName,
         "orderbook",
-        data => data && Object.prototype.hasOwnProperty.call(data, "amtMaxBuyOrder")
+        data => data && Object.prototype.hasOwnProperty.call(data, "amtMaxBuyOrder"),
+        options.appid
       );
       const orderbook = orderbookQuery?.state?.data;
       const highestBuyCents = parseNonnegativeNumber(orderbook?.amtMaxBuyOrder);
@@ -143,12 +145,13 @@ import { parseCompactBuyOrderLevels } from "../services/order-wall.js";
         queries,
         marketHashName,
         "description",
-        data => data && (data.icon_url || data.icon_url_large) && data.name
+        data => data && (data.icon_url || data.icon_url_large) && data.name,
+        options.appid
       );
       const description = descriptionQuery?.state?.data;
       if (!orderbook && !description) return null;
-      const recentHistory = includeHistory
-        ? parseRecentPriceHistory(queries, marketHashName)
+      const recentHistory = options.includeHistory !== false
+        ? parseRecentPriceHistory(queries, marketHashName, options.appid)
         : null;
       return {
         highestBuyCents,
@@ -174,7 +177,7 @@ import { parseCompactBuyOrderLevels } from "../services/order-wall.js";
     return parseMarketListingSnapshot(
       getRenderQueries(listingHtml),
       marketHashName,
-      options.includeHistory !== false
+      options
     );
   }
 
@@ -188,13 +191,14 @@ import { parseCompactBuyOrderLevels } from "../services/order-wall.js";
     return snapshot;
   }
 
-  function parseMarketOrderDepth(queries, marketHashName, sell = false) {
+  function parseMarketOrderDepth(queries, marketHashName, { sell, appid }) {
     const levelsKey = sell ? "rgCompactSellOrders" : "rgCompactBuyOrders";
     const orderbookQuery = findTargetQuery(
       queries,
       marketHashName,
       "orderbook",
-      data => data && Array.isArray(data[levelsKey])
+      data => data && Array.isArray(data[levelsKey]),
+      appid
     );
     const orderbook = orderbookQuery?.state?.data;
     if (!orderbook) return null;
@@ -226,7 +230,7 @@ import { parseCompactBuyOrderLevels } from "../services/order-wall.js";
   }
 
   export function parseMarketOrderDepthFromListingHtml(listingHtml, marketHashName, options = {}) {
-    return parseMarketOrderDepth(getRenderQueries(listingHtml), marketHashName, options.sell);
+    return parseMarketOrderDepth(getRenderQueries(listingHtml), marketHashName, options);
   }
 
   export function parseMarketListingWithDepthFromHtml(listingHtml, marketHashName, options = {}) {
@@ -235,9 +239,9 @@ import { parseCompactBuyOrderLevels } from "../services/order-wall.js";
       snapshot: parseMarketListingSnapshot(
         queries,
         marketHashName,
-        options.includeHistory !== false
+        options
       ),
-      depth: parseMarketOrderDepth(queries, marketHashName, options.sell),
+      depth: parseMarketOrderDepth(queries, marketHashName, options),
     };
   }
 

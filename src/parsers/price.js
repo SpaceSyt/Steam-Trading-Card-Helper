@@ -11,7 +11,7 @@ import {
   toLegacyPriceResult,
 } from "../services/market-data.js";
 import { persistMarketObservations } from "../services/market-observations.js";
-import { getMarketListingUrl, parseMarketListingSnapshotFromHtml } from "./market-listing.js";
+import { getMarketListingUrl, parseMarketListingSnapshotFromHtml, parseMarketListingWithDepthFromHtml } from "./market-listing.js";
 
 export const PRICE_CARD_OUTCOMES = Object.freeze({
   PRICED: "priced",
@@ -190,11 +190,12 @@ export async function priceCard(marketHashName, queue, options = {}) {
       try {
         const listingUrl = getMarketListingUrl(normalizedMarketHashName, appid);
         const listingResponse = await queue.fetch(listingUrl, { requestPolicy: "default" });
-        const snapshot = parseMarketListingSnapshotFromHtml(
-          listingResponse?.text || "",
-          normalizedMarketHashName,
-          { includeHistory: options.requireMedian === true || options.requireVolume === true }
-        );
+        if (listingResponse?.status >= 400) throw listingResponse;
+        const html = listingResponse?.text || "";
+        const parseOptions = { appid: options.appid, includeHistory: Boolean(options.includeHistory || options.requireMedian || options.requireVolume) };
+        const { snapshot, depth } = options.includeBuyDepth
+          ? parseMarketListingWithDepthFromHtml(html, normalizedMarketHashName, parseOptions)
+          : { snapshot: parseMarketListingSnapshotFromHtml(html, normalizedMarketHashName, parseOptions) };
         const observedAt = Date.now();
         if (snapshot && typeof options.onMetadata === "function") {
           options.onMetadata({
@@ -219,11 +220,13 @@ export async function priceCard(marketHashName, queue, options = {}) {
         const hasRequiredFields = (!options.requireMedian || record?.medianMinor !== null)
           && (!options.requireVolume || record?.volume !== null);
         if (record && currencyMatches && hasRequiredFields) {
-          return makePriceCardResult(record, currencyContext, options, observedAt);
+          const result = makePriceCardResult(record, currencyContext, options, observedAt);
+          if (depth?.currencyId === currencyContext.currencyId) result.buyDepth = depth;
+          return result;
         }
       } catch (error) {
         const classified = classifyRequestError(error, currencyContext.currencyId);
-        if (classified.errorKind === PRICE_CARD_ERROR_KINDS.STOPPED) return classified;
+        if (classified.httpStatus === 429 || classified.errorKind === PRICE_CARD_ERROR_KINDS.STOPPED) return classified;
       }
     }
     const params = new URLSearchParams({

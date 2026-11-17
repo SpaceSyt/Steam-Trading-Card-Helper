@@ -530,3 +530,79 @@ test("modern SSR explicit zero buy orders retain the configured minimum-price fa
     assert.equal(result.skipped.minimumPriceFallback, 1);
   }
 });
+
+test("active orders show each scanned unit quote and discard stale prices on a partial rescan", async () => {
+  const { querySelectedOrderPrices } = await import("../../src/features/active-orders.js");
+  const { formatMoney } = await import("../../src/utils/format.js");
+  Object.assign(state.cfg, { automaticPricingEnabled: true, automaticPriceStrategy: "balanced" });
+  const groups = [85, 83, 84].map((frozenMinor, index) => ({
+    key: String(index),
+    appid: "730",
+    marketHashName: `Item ${index}`,
+    frozenMinor,
+    remainingQuantity: 2,
+    _smartCell: { isConnected: true },
+  }));
+  state.activeBuyOrderGroups = groups;
+  state.selectedActiveBuyOrderGroups = new Set(groups.map(group => group.key));
+  const calls = [];
+  let includeDepth = true;
+  let listingCurrency = 23;
+  window.fetch = async url => {
+    calls.push(String(url));
+    if (new URL(url).pathname.includes("/priceoverview/")) {
+      return { ok: true, status: 200, text: async () => JSON.stringify({ success: true, lowest_price: "¥0.62" }) };
+    }
+    const marketHashName = decodeURIComponent(new URL(url).pathname.split("/").pop());
+    const orderbook = {
+      amtMaxBuyOrder: 43, amtMinSellOrder: 55, eCurrency: listingCurrency, cBuyOrders: 4,
+      ...(includeDepth ? { rgCompactBuyOrders: [43, 4] } : {}),
+    };
+    const queries = [753, 730].map(appid => ({
+      queryKey: ["market", "orderbook", appid, marketHashName],
+      state: { data: appid === 730 ? orderbook : {
+        amtMaxBuyOrder: 70, amtMinSellOrder: 90, eCurrency: 23, cBuyOrders: 1, rgCompactBuyOrders: [70, 1],
+      } },
+    }));
+    const renderContext = { queryData: JSON.stringify({ queries }) };
+    return { ok: true, status: 200, text: async () =>
+      `<script type="application/json" id="valve-ssr-data">${JSON.stringify({ renderContext })}</script>` };
+  };
+
+  try {
+    await querySelectedOrderPrices();
+    assert.equal(calls.length, 3);
+    assert.ok(calls.every(url => url.includes("/listings/730/")));
+    assert.deepEqual(groups.map(group => group.lowestSellMinor), [55, 55, 55]);
+    assert.deepEqual(groups.map(group => group.suggestedMinor), [42, 42, 42]);
+    assert.deepEqual(groups.map(group => group.quoteCurrencyId), [23, 23, 23]);
+    assert.deepEqual(groups.map(group => group._smartCell.className), [
+      "stch-active-order-smart saving", "stch-active-order-smart increase", "stch-active-order-smart",
+    ]);
+    assert.deepEqual(groups.map(group => group._smartCell.textContent),
+      ["↓ ", "↑ ", ""].map(prefix => prefix + formatMoney(42, 23)));
+
+    includeDepth = false;
+    state.selectedActiveBuyOrderGroups = new Set(["0"]);
+    await querySelectedOrderPrices();
+    assert.equal(calls.length, 4);
+    assert.equal(groups[0].lowestSellMinor, 55);
+    assert.equal(groups[0].suggestedMinor, null);
+    assert.equal(groups[0].quoteCurrencyId, null);
+    assert.equal(groups[0]._smartCell.textContent, "无可用买价");
+    assert.equal(groups[1].suggestedMinor, 42);
+
+    includeDepth = true;
+    listingCurrency = 1;
+    state.selectedActiveBuyOrderGroups = new Set(["1"]);
+    await querySelectedOrderPrices();
+    assert.equal(calls.length, 6);
+    assert.equal(groups[1].lowestSellMinor, 62);
+    assert.equal(groups[1].suggestedMinor, null);
+    assert.equal(groups[1].quoteCurrencyId, null);
+  } finally {
+    state.activeBuyOrderGroups = [];
+    state.selectedActiveBuyOrderGroups.clear();
+    state.activeOrderLowestPrices.clear();
+  }
+});

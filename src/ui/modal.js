@@ -228,7 +228,7 @@ import {
             </div>
             <div class="stch-onboarding-step">
               <b>4. 管理已下订购单</b>
-              “已下订购单”页显示 Steam 返回的当前剩余量。最低售价只在选择后手动查询并保留 10 分钟，智能价差只使用本次会话已有订单簿缓存。
+              选中订购单后点“查价”，可查看最低售价和按买单深度计算的智能买价。
             </div>
             <div class="stch-onboarding-step">
               <b>5. 批量合成徽章</b>
@@ -336,6 +336,10 @@ import {
             </label>
             <button type="button" class="stch-btn alt" id="stch-active-orders-refresh">刷新</button>
             <button type="button" class="stch-btn alt disabled" id="stch-active-orders-query-prices">查价</button>
+            <label><input type="checkbox" class="stch-active-order-select-all" id="stch-active-orders-select-all" aria-label="全选当前游戏的订购单">全选</label>
+            <button type="button" class="stch-btn alt" id="stch-active-orders-overpriced">选中溢价</button>
+            <button type="button" class="stch-btn alt" id="stch-active-orders-underpriced">选中低价</button>
+            <button type="button" class="stch-btn alt disabled" id="stch-active-orders-relist">重挂选中</button>
             <button type="button" class="stch-btn alt stch-btn-danger disabled" id="stch-active-orders-cancel-selected">撤销选中</button>
           </div>
           <div class="stch-summary stch-active-orders-summary-row">

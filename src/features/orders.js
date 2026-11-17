@@ -439,21 +439,33 @@ function describeOrderError(error) {
     });
   }
 
-  export async function createLongTermBuyOrder(item, ui = {}) {
-    const statusFn = ui.setStatus || setStatus;
-    const logFn = ui.log || log;
+  export function getBuyOrderSession() {
     const sessionId = getSessionId();
     if (!sessionId) throw new Error("未找到 Steam sessionid");
     if (unsafeWindow.g_bRequiresBillingInfo === true) {
       throw new Error("Steam 要求补充账单信息，请先在市场页面手动提交一次订单");
     }
 
+    const walletCurrency = unsafeWindow.g_rgWalletInfo?.wallet_currency;
+    if (walletCurrency != null && Number(walletCurrency) !== getOrderCurrencyContext().currencyId) {
+      throw new Error("钱包币种已改变，请重新查价");
+    }
+    return sessionId;
+  }
+
+  export async function createLongTermBuyOrder(item, ui = {}) {
+    const statusFn = ui.setStatus || setStatus;
+    const logFn = ui.log || log;
+    const sessionId = getBuyOrderSession();
     let confirmation = 0;
     for (let attempt = 0; attempt < 41; attempt++) {
+      if (confirmation && getBuyOrderSession() !== sessionId) throw new Error("Steam 会话或币种已改变");
+      const currencyId = getOrderCurrencyContext().currencyId;
+      if (item.currencyId != null && item.currencyId !== currencyId) throw new Error("钱包币种已改变，请重新查价");
       const body = new URLSearchParams({
         sessionid: sessionId,
-        currency: String(getOrderCurrencyContext().currencyId),
-        appid: "753",
+        currency: String(currencyId),
+        appid: String(item.marketAppid ?? 753),
         market_hash_name: item.marketHashName,
         price_total: String(item.totalPriceCents),
         quantity: String(item.quantity),
@@ -481,9 +493,11 @@ function describeOrderError(error) {
       let data = null;
       try { data = JSON.parse(text); } catch (_) {}
 
-      if (data?.success === 1) return data;
-      if (data?.need_confirmation && data?.confirmation?.confirmation_id) {
-        confirmation = data.confirmation.confirmation_id;
+      if (response.ok && data?.success === 1 && /^[1-9]\d*$/.test(data.buy_orderid)) return data;
+      const nextConfirmation = String(data?.confirmation?.confirmation_id ?? "");
+      if ((response.ok || response.status === 406) && data?.success !== 1 && [true, 1, "1"].includes(data?.need_confirmation)
+        && /^[1-9]\d*$/.test(nextConfirmation) && (!confirmation || confirmation === nextConfirmation)) {
+        confirmation = nextConfirmation;
         if (attempt === 0) {
           logFn(`  ${item.cardName}: 等待 Steam 移动确认`, "warn");
           statusFn(`请在 Steam 移动应用中确认: ${item.cardName}`);

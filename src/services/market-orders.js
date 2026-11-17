@@ -49,7 +49,7 @@ export async function fetchActiveBuyOrderSnapshot(queue = null) {
   try {
     const response = await requestQueue.fetch(
       "https://steamcommunity.com/market/mylistings?start=0&count=100&l=english",
-      { requestPolicy: "default" }
+      { requestPolicy: "default", cache: "no-store" }
     );
     data = response?.data;
   } finally {

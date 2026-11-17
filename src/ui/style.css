@@ -909,7 +909,7 @@
     .stch-tab-content { display: none; position: relative; }
     .stch-tab-content.active { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 
-    .stch-active-orders-toolbar { flex-wrap: nowrap; }
+    .stch-active-orders-toolbar { gap: 8px; }
     #stch-active-orders-game { width: 260px; }
     .stch-active-orders-summary-row { justify-content: space-between; min-width: 0; }
     .stch-active-orders-summary-row .stch-summary-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -964,12 +964,6 @@
       font-weight: bold;
     }
     .stch-active-order-header span:not(:first-child) { text-align: center; }
-    .stch-active-order-select-all-wrap {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      cursor: pointer;
-    }
     .stch-active-order-select-all { cursor: pointer; accent-color: #75b022; }
     .stch-active-order-game-separator {
       position: sticky;
@@ -1027,30 +1021,26 @@
     .stch-active-order-game { color: #8f98a0; font-size: 11px; }
     .stch-active-order-metric { min-width: 0; text-align: center; }
     .stch-active-order-value { color: #fff; font-size: 13px; white-space: nowrap; }
-    .stch-active-order-smart { font-size: 11px; line-height: 1.35; text-align: center; }
-    .stch-active-order-smart.matched { color: #75b022; }
-    .stch-active-order-smart.unavailable { color: #697887; }
-    .stch-active-order-smart.high { color: #d85c5c; }
-    .stch-active-order-smart.low { color: #ffc902; }
+    .stch-active-order-smart { padding: 4px; border-radius: 3px; color: #fff; font-size: 13px; text-align: center; }
+    .stch-active-order-smart.unavailable { color: #8f98a0; font-size: 11px; }
+    .stch-active-order-smart.saving { background: #365920; }
+    .stch-active-order-smart.increase { background: #813838; }
     .stch-active-order-lowest { text-align: center; }
     .stch-active-order-lowest.loading { color: #8db7d7; }
     .stch-active-order-lowest.missing,
     .stch-active-order-lowest.failed { color: #8f98a0; }
 
     @media (max-width: 760px) {
-      .stch-active-orders-toolbar { flex-wrap: wrap; }
       #stch-active-orders-game { width: 220px; max-width: 70vw; }
       .stch-active-order-header,
       .stch-active-order-row {
-        grid-template-columns: minmax(180px, 1fr) 72px 72px 44px 72px 32px;
+        grid-template-columns: minmax(140px, 1fr) 60px 62px 38px 68px 86px 28px;
       }
-      .stch-active-order-header span:nth-child(6),
-      .stch-active-order-smart { display: none; }
     }
     @media (max-width: 580px) {
       .stch-active-order-header,
       .stch-active-order-row {
-        grid-template-columns: minmax(145px, 1fr) 60px 60px 38px 60px 28px;
+        grid-template-columns: minmax(116px, 1fr) 52px 54px 32px 56px 72px 24px;
         gap: 6px;
       }
     }

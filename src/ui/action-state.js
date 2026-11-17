@@ -197,6 +197,11 @@ import {
     const cancel = document.getElementById("stch-active-orders-cancel-selected");
     cancel?.classList.toggle("disabled", busy || selectedGroups.length === 0);
     if (cancel) cancel.disabled = busy || selectedGroups.length === 0;
+    const relist = document.getElementById("stch-active-orders-relist");
+    if (relist) {
+      relist.disabled = busy || !selectedGroups.some(group => group.suggestedMinor);
+      relist.classList.toggle("disabled", relist.disabled);
+    }
     const query = document.getElementById("stch-active-orders-query-prices");
     query?.classList.toggle("disabled", priceQueryBlocked || selectedGroups.length === 0);
     if (query) query.disabled = priceQueryBlocked || selectedGroups.length === 0;
