@@ -344,7 +344,7 @@ export function bindSettingsControls(modal, { applySurplusItemMode, rebuildModal
     const status = document.getElementById("stch-settings-action-status");
     if (status) status.textContent = `已切换到 ${getCurrencyDisplayStatus()}，请重新查价`;
     if (document.getElementById("stch-sidebar")) {
-      void refreshSidebarData().catch(error => {
+      void refreshSidebarData({ pricesOnly: true }).catch(error => {
         console.warn("[STCH] Sidebar refresh after currency change failed:", error);
       });
     }
