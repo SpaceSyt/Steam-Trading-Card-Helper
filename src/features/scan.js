@@ -16,7 +16,7 @@ import {
   PRICE_CARD_ERROR_KINDS,
   PRICE_CARD_OUTCOMES,
   applyPriceCardResult,
-  priceCard,
+  priceBadgeCard,
   predictFullSetLowerBound,
 } from "../parsers/price.js";
 
@@ -32,6 +32,7 @@ import {
 } from "../services/order-cache.js";
 
 import { persistMarketObservations } from "../services/market-observations.js";
+import { getMinCardVolume } from "../services/result-info.js";
 
 import { addToBlacklist } from "./blacklist.js";
 
@@ -272,7 +273,6 @@ const { log, setStatus, setProgress, hideProgress } = scanStatus;
           let setCostCents = 0;
           let fullSetCostCents = 0;
           let level5CostCents = 0;
-          let minVolume = Infinity;
           const setsToTarget = Math.max(0, info.targetLevel - info.level);
           let allPriced = true;
           let thresholdSkip = false;
@@ -301,12 +301,7 @@ const { log, setStatus, setProgress, hideProgress } = scanStatus;
               return;
             }
 
-            const pk = await priceCard(card.marketHashName, queue, {
-              preferListing: true,
-              requireMedian: true,
-              requireVolume: true,
-              persistMarketCache: false,
-            });
+            const pk = await priceBadgeCard(card.marketHashName, queue);
             if (thresholdSkip) return;
             if (state.stopRequested || state.skipCurrent) {
               cancelledCurrent = true;
@@ -328,7 +323,6 @@ const { log, setStatus, setProgress, hideProgress } = scanStatus;
               noPriceCards.push(card);
               return;
             }
-            if (pk.volume < minVolume) minVolume = pk.volume;
             if (pk.estimated) {
               info.hasEstimated = true;
               info.hasMedianFallback = true;
@@ -436,7 +430,7 @@ const { log, setStatus, setProgress, hideProgress } = scanStatus;
           info.cheapestSetCostCents = info.hasIncompletePricing ? null : setCostCents;
           info.fullSetCostCents = info.hasIncompletePricing ? null : fullSetCostCents;
           info.level5CostCents = info.hasIncompletePricing ? null : level5CostCents;
-          info.minVolume = minVolume === Infinity ? 0 : minVolume;
+          info.minVolume = getMinCardVolume(info.cards);
           const autoBlCents = Math.round((state.cfg.autoBlackThreshold || 0) * 100);
           if (!info.hasIncompletePricing && state.cfg.autoBlackEnabled && autoBlCents > 0 && fullSetCostCents > autoBlCents) {
             const added = addToBlacklist(b.appid, info.gameName || b.gameName || "", 1, 0, {

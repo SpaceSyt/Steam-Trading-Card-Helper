@@ -53,7 +53,7 @@ const { log: surplusLog, setStatus: setSurplusStatus, setProgress: setSurplusPro
     const failed = !priced && !noPrice;
     result.priceCents = priced ? price.lowestSellCents || 0 : 0;
     result.medianCents = priced ? price.medianCents || 0 : 0;
-    result.volume = failed ? null : price?.volume ?? null;
+    result.volume = price?.record?.volume ?? null;
     result.priceSource = priced ? price.priceSource : (noPrice ? "none" : "failed");
     result.priceLookupFailed = failed;
     applyItemRecommendation(result, gemSackPriceCents);
@@ -261,7 +261,7 @@ const { log: surplusLog, setStatus: setSurplusStatus, setProgress: setSurplusPro
           ? "市场成交量 0"
           : Number.isFinite(result.volume)
             ? `市场成交量 ${result.volume}`
-            : "市场价格尚未读取",
+            : "近期成交量未知",
         result.priceCents
           ? `市场参考 ${formatMoney(result.priceCents)}，出售税后约 ${formatMoney(result.marketNetCents)}`
           : "",
@@ -462,8 +462,7 @@ const { log: surplusLog, setStatus: setSurplusStatus, setProgress: setSurplusPro
               if (!pricePromise) {
                 created = true;
                 pricePromise = priceCard(result.marketHashName, queue, {
-                  preferListing: true,
-                  requireVolume: true,
+                  includeHistory: true,
                   persistMarketCache: false,
                 });
                 priceCache.set(result.marketHashName, pricePromise);

@@ -82,32 +82,23 @@ import { parseCompactBuyOrderLevels } from "../services/order-wall.js";
       appid
     );
     const history = historyQuery?.state?.data;
-    if (!history) return null;
+    if (!Array.isArray(history?.prices)) return null;
 
     const points = [];
-    let latestTime = 0;
+    let cutoff = Math.floor(Date.now() / 1000) - RECENT_HISTORY_SECONDS - HISTORY_LAG_TOLERANCE_SECONDS;
     for (const rawPoint of history.prices) {
-      const point = {
-        time: parseCount(rawPoint?.time),
+      const time = parseCount(rawPoint?.time);
+      if (!time) return null;
+      if (time <= cutoff) continue;
+      points.push({
+        time,
         price: parseNonnegativeNumber(rawPoint?.price_median),
         purchases: parseCount(rawPoint?.purchases),
-      };
-      if (
-        point.time === null
-        || point.price === null
-        || point.price <= 0
-        || point.purchases === null
-        || point.purchases <= 0
-      ) continue;
-      points.push(point);
-      latestTime = Math.max(latestTime, point.time);
+      });
+      cutoff = Math.max(cutoff, time - RECENT_HISTORY_SECONDS);
     }
-    const currentTime = Math.floor(Date.now() / 1000);
-    const cutoff = Math.max(
-      latestTime - RECENT_HISTORY_SECONDS,
-      currentTime - RECENT_HISTORY_SECONDS - HISTORY_LAG_TOLERANCE_SECONDS
-    );
     const recent = points.filter(point => point.time > cutoff);
+    if (recent.some(point => !point.price || !point.purchases)) return null;
     const volume = recent.reduce((sum, point) => sum + point.purchases, 0);
     let medianPriceMajor = null;
     if (volume > 0) {
@@ -149,10 +140,10 @@ import { parseCompactBuyOrderLevels } from "../services/order-wall.js";
         options.appid
       );
       const description = descriptionQuery?.state?.data;
-      if (!orderbook && !description) return null;
       const recentHistory = options.includeHistory !== false
         ? parseRecentPriceHistory(queries, marketHashName, options.appid)
         : null;
+      if (!orderbook && !description && !recentHistory) return null;
       return {
         highestBuyCents,
         lowestSellCents,

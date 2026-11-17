@@ -8,7 +8,7 @@ import { formatMoney } from "../utils/format.js";
 
 import { getBadgeTargetLevel, getBadgeUrlSuffix } from "../utils/badge.js";
 
-import { getResultKey, getSelectedOrderResults, getSelectedResults } from "../services/result-info.js";
+import { getMinCardVolume, getResultKey, getSelectedOrderResults, getSelectedResults } from "../services/result-info.js";
 
 import { pruneOrderCache, upsertOrderResult, getOrderCacheAgeDays } from "../services/order-cache.js";
 
@@ -280,10 +280,14 @@ import { enableCheckboxDragSelection } from "./checkbox-drag.js";
       if (requiresOrder && fullyCovered) row.classList.add("stch-order-covered");
     }
     const ownedCards = info.cards.reduce((sum, c) => sum + Math.min(c.owned, 1), 0);
-    const minVol = info.minVolume || 0;
-    const lv5Color = info.hasIncompletePricing || info.hasEstimated ? "color:#888" : minVol > 1 ? "color:#4caf50" : minVol === 1 ? "color:#c9a02c" : "";
+    const minVol = info.minVolume === undefined
+      ? getMinCardVolume(info.cardPrices || [], info.cards.length)
+      : info.minVolume;
+    const lv5Color = info.hasIncompletePricing || info.hasEstimated || minVol === null ? "color:#888" : minVol > 1 ? "color:#4caf50" : minVol === 1 ? "color:#c9a02c" : "";
     const lv5Title = info.hasIncompletePricing
       ? "价格请求不完整"
+      : minVol === null
+      ? "近期成交量未知"
       : info.hasEstimated
       ? "信息不全，采用估计"
       : minVol > 1

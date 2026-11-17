@@ -463,7 +463,6 @@ export async function querySelectedOrderPrices() {
       const result = await priceCard(group.marketHashName, queue, {
         appid: group.appid,
         currencyId,
-        preferListing: true,
         includeBuyDepth: Boolean(pricing),
         persistMarketCache: false,
       });

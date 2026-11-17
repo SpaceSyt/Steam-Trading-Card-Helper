@@ -194,7 +194,6 @@ import {
       } else {
         ui.setStatus(`读取出售参考价 ${index + 1}/${total}: ${group.itemName}`);
         const price = await priceCard(group.marketHashName, queue, {
-          preferListing: true,
           requireMedian: priceSource === "median",
           persistMarketCache: false,
         });

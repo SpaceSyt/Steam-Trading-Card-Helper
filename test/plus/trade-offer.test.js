@@ -63,6 +63,16 @@ test("comparison is from the user's perspective and one-sided offers are support
   assert.equal(compareTradeSides({ totalMinor: null }, empty), null);
 });
 
+function listingResponse(url, ask = 123) {
+  const [, , , appid, name] = new URL(url).pathname.split("/");
+  const queries = [{
+    queryKey: ["market", "orderbook", Number(appid), decodeURIComponent(name)],
+    state: { data: { eCurrency: 23, amtMinSellOrder: ask } },
+  }];
+  const payload = { renderContext: { queryData: JSON.stringify({ queries }) } };
+  return { status: 200, text: `<script type="application/json" id="valve-ssr-data">${JSON.stringify(payload)}</script>` };
+}
+
 function harness({ records = [], fetch, now = Date.now, cacheOK = true } = {}) {
   const calls = [];
   const writes = [];
@@ -72,7 +82,7 @@ function harness({ records = [], fetch, now = Date.now, cacheOK = true } = {}) {
     cache: { ok: cacheOK, envelope: { records } },
     queue: { stop() {}, async fetch(url, options) {
       calls.push({ url, options });
-      return fetch ? fetch(url) : { status: 200, data: { success: true, lowest_price: "¥ 1.23" } };
+      return fetch ? fetch(url) : listingResponse(url);
     } },
     persist(records) { writes.push(records); return { ok: true }; },
     onChange() { changes++; },
@@ -91,9 +101,8 @@ test("same item across sides and repeated renders share one request and cached r
   assert.equal(h.calls.length, 1);
   assert.equal(h.prices.get(card).priceMinor, 123);
   const url = new URL(h.calls[0].url);
-  assert.equal(url.searchParams.get("currency"), "23");
-  assert.equal(url.searchParams.get("appid"), "753");
-  assert.equal(h.calls[0].options.requestPolicy.retry429, false);
+  assert.equal(url.pathname, "/market/listings/753/123-Card");
+  assert.equal(h.writes[0][0].source, "listing-page");
   assert.equal(h.writes.length, 1);
 });
 
@@ -104,7 +113,7 @@ test("separate app identities request independently and persist a batch once", a
   await settle();
   assert.equal(h.calls.length, 2);
   assert.equal(h.writes.length, 1);
-  assert.equal(h.writes[0].length, 2);
+  assert.deepEqual(h.writes[0].map(record => record.appid).sort(), ["730", "753"]);
 });
 
 test("only fresh same-currency lowest asks can be reused from the common cache", async () => {
@@ -130,11 +139,16 @@ test("median-only and failed responses stay missing until explicit retry", async
     { status: 429, data: {} },
   ]) {
     let recover = false;
-    const h = harness({ fetch: () => recover ? { status: 200, data: { success: true, lowest_price: "¥ 2.00" } } : response });
+    const h = harness({ fetch: url => {
+      if (recover) return listingResponse(url, 200);
+      if (response.status === 429 || !url.includes("/listings/")) return response;
+      return { status: 200, text: "" };
+    } });
     h.prices.get(card);
     await settle();
     assert.equal(h.prices.get(card).state, "missing");
-    assert.equal(h.calls.length, 1);
+    assert.equal(h.calls.length, response.status === 429 ? 1 : 2);
+    if (h.calls.length === 2) assert.equal(h.calls[1].options.requestPolicy.retry429, false);
     recover = true;
     h.prices.retry();
     h.prices.get(card);
@@ -158,7 +172,7 @@ test("stopping prevents late response callbacks and writes", async () => {
   const h = harness({ fetch: () => new Promise(resolve => { finish = resolve; }) });
   h.prices.get(card);
   h.prices.stop();
-  finish({ status: 200, data: { success: true, lowest_price: "¥ 1.00" } });
+  finish(listingResponse(h.calls[0].url));
   await settle();
   assert.equal(h.changes(), 0);
   assert.equal(h.writes.length, 0);

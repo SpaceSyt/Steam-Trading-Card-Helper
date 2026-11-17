@@ -573,19 +573,17 @@ const { log: grindLog, setStatus: setGrindStatus, setProgress: setGrindProgress,
 
           if (item.marketHashName && item.marketableCount > 0) {
             const price = await priceCard(item.marketHashName, htmlQueue, {
-              preferListing: true,
-              requireVolume: true,
+              includeHistory: true,
               persistMarketCache: false,
             });
             if (price?.record) marketRecords.push(price.record);
+            item.volume = price.record?.volume ?? null;
             if (isPriceCardPriced(price)) {
               item.priceCents = price.lowestSellCents;
               item.medianCents = price.medianCents;
-              item.volume = price.volume;
               item.priceSource = price.priceSource === "lowest" ? "在售最低" : "平均价格";
               priced++;
             } else if (isPriceCardNoPrice(price)) {
-              item.volume = 0;
               item.priceSource = "无可用价格";
               item.priceLookupFailed = false;
             } else if (isPriceCardError(price)) {

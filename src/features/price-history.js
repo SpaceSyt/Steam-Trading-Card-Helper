@@ -549,7 +549,6 @@ async function refreshAllPrices() {
       const overview = await priceCard(item.marketHashName, queue, {
         appid: MARKET_APPID,
         currencyId,
-        preferListing: true,
         requireVolume: true,
         persistMarketCache: false,
         onMetadata: value => { metadata = mergeMetadata(metadata, value); },
