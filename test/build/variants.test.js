@@ -11,8 +11,8 @@ for (const plus of [false, true]) {
   for (const compatibility of plus ? [false, true] : [false]) {
     for (const english of [false, true]) {
       const standalone = plus && !compatibility;
-      const filename = `steam-trading-card-helper${plus ? "-plus" : ""}${standalone ? "-standalone" : ""}${english ? "-en" : ""}.user.js`;
-      const directory = standalone || (!plus && english) ? "build/" : "";
+      const filename = `steam-trading-card-helper${plus && (english || standalone) ? "-plus" : ""}${standalone ? "-standalone" : ""}${english ? "-en" : ""}.user.js`;
+      const directory = compatibility ? "" : "build/";
       test(`${filename}: language, feature scope, and compatibility exclusion`, () => {
         const source = readFileSync(new URL(`../../${directory}${filename}`, import.meta.url), "utf8");
         const name = source.match(/^\/\/ @name\s+(.+)$/m)?.[1];

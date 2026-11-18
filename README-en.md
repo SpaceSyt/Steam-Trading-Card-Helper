@@ -26,7 +26,7 @@ The sidebar shows the account and a reference price for a Sack of Gems. This can
 ## Installation
 
 1. Install [Tampermonkey](https://www.tampermonkey.net/).
-2. Open the [userscript installation link](https://raw.githubusercontent.com/SpaceSyt/Steam-Trading-Card-Helper/master/steam-trading-card-helper.user.js).
+2. Install [Plus in English](./steam-trading-card-helper-plus-en.user.js?raw=1) or [Plus in Chinese](https://raw.githubusercontent.com/SpaceSyt/Steam-Trading-Card-Helper/master/steam-trading-card-helper.user.js).
 3. Go to your Steam badges page, such as `steamcommunity.com/id/xxx/badges/`.
 4. Click **Steam Trading Card Helper** on the page.
 
@@ -190,8 +190,8 @@ npm ci
 
 | Version | Build command | Output file |
 | --- | --- | --- |
-| Standard · Chinese | `npm run build` | `steam-trading-card-helper.user.js` |
-| Plus · Chinese · Compatibility | `npm run build:plus` | `steam-trading-card-helper-plus.user.js` |
+| Standard · Chinese | `npm run build` | `build/steam-trading-card-helper.user.js` |
+| Plus · Chinese · Compatibility | `npm run build:plus` | `steam-trading-card-helper.user.js` |
 | Plus · English · Compatibility | `npm run build:plus:en` | `steam-trading-card-helper-plus-en.user.js` |
 | Standard · English | `npm run build:en` | `build/steam-trading-card-helper-en.user.js` |
 | Plus · Chinese · Standalone | `npm run build:plus:standalone` | `build/steam-trading-card-helper-plus-standalone.user.js` |

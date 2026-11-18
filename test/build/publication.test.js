@@ -11,8 +11,8 @@ const metadata = (source, field) => [...source.matchAll(new RegExp(`^// @${field
 for (const plus of [false, true]) {
   for (const standalone of plus ? [false, true] : [false]) {
     for (const english of [false, true]) {
-      const filename = `steam-trading-card-helper${plus ? "-plus" : ""}${standalone ? "-standalone" : ""}${english ? "-en" : ""}.user.js`;
-      const directory = standalone || (!plus && english) ? "build/" : "";
+      const filename = `steam-trading-card-helper${plus && (english || standalone) ? "-plus" : ""}${standalone ? "-standalone" : ""}${english ? "-en" : ""}.user.js`;
+      const directory = plus && !standalone ? "" : "build/";
       const published = plus && !standalone && !english;
       test(`${filename}: only the published Chinese Plus build uses the existing master update entry`, () => {
         const source = readFileSync(new URL(directory + filename, root), "utf8");

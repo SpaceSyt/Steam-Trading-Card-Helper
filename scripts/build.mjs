@@ -38,8 +38,8 @@ const compatibility = plus && !standalone;
 const unknown = process.argv.slice(2).filter(argument => !["--plus", "--en", "--standalone"].includes(argument));
 if (unknown.length) throw new Error(`Unknown build option: ${unknown.join(", ")}`);
 if (standalone && !plus) throw new Error("Standalone requires --plus. Use: npm run build -- --plus --standalone");
-const filename = `steam-trading-card-helper${plus ? "-plus" : ""}${standalone ? "-standalone" : ""}${english ? "-en" : ""}.user.js`;
-const outputDirectory = standalone || (!plus && english) ? join(root, "build") : root;
+const filename = `steam-trading-card-helper${plus && (english || standalone) ? "-plus" : ""}${standalone ? "-standalone" : ""}${english ? "-en" : ""}.user.js`;
+const outputDirectory = compatibility ? root : join(root, "build");
 const translations = english ? JSON.parse(readFileSync(join(root, "src/locales/en.json"), "utf8")) : null;
 let banner = normalizeNewlines(
   readFileSync(join(root, "src", "meta.txt"), "utf8")
