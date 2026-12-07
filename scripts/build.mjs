@@ -47,11 +47,12 @@ let banner = normalizeNewlines(
 ).replace(/__VERSION__/g, pkg.version);
 
 if (plus) {
-  banner = banner.replace(/^(\/\/ @name\s+).+$/m, "$1Steam Trading Card Helper Plus")
-    .replace(/^(\/\/ @name:zh-CN\s+).+$/m, "$1Steam 卡牌助手 Plus")
-    .replace(/^(\/\/ @description\s+).+$/m, "$1Badge and inventory tools with native Steam trade offer valuation")
+  banner = banner.replace(/^(\/\/ @description\s+).+$/m, "$1Badge and inventory tools with native Steam trade offer valuation")
     .replace(/^(\/\/ @description:zh-CN\s+).+$/m, "$1徽章与库存工具，增强 Steam 原生交易报价页，显示双方估价与差额")
     .replace("// @grant        GM_addStyle", "// @match        https://steamcommunity.com/tradeoffer/*\n// @grant        GM_addStyle");
+} else {
+  banner = banner.replace(/^(\/\/ @name\s+)(.+)$/m, "$1$2 (Standard)")
+    .replace(/^(\/\/ @name:zh-CN\s+)(.+)$/m, "$1$2（普通版）");
 }
 
 if (english) {

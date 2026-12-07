@@ -23,7 +23,7 @@ for (const plus of [false, true]) {
         assert.ok(name);
         assert.equal(names.has(name), false, "Variant metadata name must be distinct");
         names.add(name);
-        assert.equal(name.includes("Plus"), plus);
+        assert.equal(name.includes("Standard"), !plus);
         assert.equal(name.includes("English"), english);
         assert.equal(name.includes("Standalone"), standalone);
         assert.equal(/^\/\/ @name:zh-CN/m.test(source), !english);

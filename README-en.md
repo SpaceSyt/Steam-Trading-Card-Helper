@@ -26,7 +26,7 @@ The sidebar shows the account and a reference price for a Sack of Gems. This can
 ## Installation
 
 1. Install [Tampermonkey](https://www.tampermonkey.net/).
-2. Install [Plus in English](./steam-trading-card-helper-plus-en.user.js?raw=1) or [Plus in Chinese](https://raw.githubusercontent.com/SpaceSyt/Steam-Trading-Card-Helper/master/steam-trading-card-helper.user.js).
+2. Install [English version](./steam-trading-card-helper-plus-en.user.js?raw=1) or [Chinese version](https://raw.githubusercontent.com/SpaceSyt/Steam-Trading-Card-Helper/master/steam-trading-card-helper.user.js).
 3. Go to your Steam badges page, such as `steamcommunity.com/id/xxx/badges/`.
 4. Click **Steam Trading Card Helper** on the page.
 

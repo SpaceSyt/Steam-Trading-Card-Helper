@@ -21,8 +21,8 @@ for (const plus of [false, true]) {
         assert.deepEqual(metadata(source, "downloadURL"), published ? [releaseUrl] : []);
         assert.deepEqual(metadata(source, "updateURL"), published ? [releaseUrl] : []);
         if (published) {
-          assert.deepEqual(metadata(source, "name"), ["Steam Trading Card Helper Plus"]);
-          assert.deepEqual(metadata(source, "name:zh-CN"), ["Steam 卡牌助手 Plus"]);
+          assert.deepEqual(metadata(source, "name"), ["Steam Trading Card Helper"]);
+          assert.deepEqual(metadata(source, "name:zh-CN"), ["Steam 卡牌助手"]);
         }
       });
     }

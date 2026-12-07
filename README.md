@@ -26,7 +26,7 @@ Steam 卡牌助手是一款 Tampermonkey 脚本，用于扫描 Steam 卡牌价�
 ## 安装
 
 1. 安装 [Tampermonkey](https://www.tampermonkey.net/)。
-2. 安装 [中文 Plus](https://raw.githubusercontent.com/SpaceSyt/Steam-Trading-Card-Helper/master/steam-trading-card-helper.user.js) 或 [英文 Plus](./steam-trading-card-helper-plus-en.user.js?raw=1)。
+2. 安装 [中文版](https://raw.githubusercontent.com/SpaceSyt/Steam-Trading-Card-Helper/master/steam-trading-card-helper.user.js) 或 [英文版](./steam-trading-card-helper-plus-en.user.js?raw=1)。
 3. 进入自己的 Steam 徽章页，例如 `steamcommunity.com/id/xxx/badges/`。
 4. 点击页面中的 **Steam Trading Card Helper**。
 
