@@ -17,6 +17,7 @@ import {
   DEFAULT_MARKET_WATCHLIST_MAX_ITEMS,
   loadMarketWatchlist,
   removeStoredMarketWatchItem,
+  updateStoredMarketWatchMetadata,
   upsertStoredMarketWatchItem,
 } from "../services/market-watchlist.js";
 import {
@@ -310,9 +311,12 @@ function createItemRow(item, records) {
   names.className = "stch-history-item-names";
   const name = document.createElement("b");
   name.textContent = item.displayName || item.marketHashName;
-  const hash = document.createElement("small");
-  hash.textContent = item.marketHashName;
-  names.append(name, hash);
+  names.appendChild(name);
+  if (name.textContent !== item.marketHashName) {
+    const hash = document.createElement("small");
+    hash.textContent = item.marketHashName;
+    names.appendChild(hash);
+  }
   link.append(thumb, names);
 
   const chart = document.createElement("div");
@@ -360,12 +364,12 @@ function createItemRow(item, records) {
     event.preventDefault();
     event.stopPropagation();
     if (state.historyRefreshing) {
-      setHistoryStatus("请先停止刷新，再删除已保存物品", "warn");
+      setHistoryStatus("停止刷新后可删除物品", "warn");
       return;
     }
     const result = removeStoredMarketWatchItem(item);
     if (!result.ok) {
-      setHistoryStatus("已保存物品无法更新；原有数据未被修改", "err");
+      setHistoryStatus("已保存物品更新失败", "err");
       return;
     }
     setHistoryStatus(`已从总览移除：${item.displayName || item.marketHashName}`);
@@ -385,17 +389,13 @@ function renderOverview() {
 
   const watched = loadMarketWatchlist();
   if (!watched.ok || !watched.envelope) {
-    if (count) count.textContent = "已保存 — 项";
-    const empty = document.createElement("div");
-    empty.className = "stch-history-list-empty error";
-    empty.textContent = "已保存物品无法读取；原有数据未被修改。";
-    list.appendChild(empty);
+    if (count) count.textContent = "";
     setHistoryStatus("已保存物品读取失败", "err");
     return;
   }
   const items = [...watched.envelope.items]
     .sort((left, right) => left.addedAt - right.addedAt);
-  if (count) count.textContent = `已保存 ${items.length} 项`;
+  if (count) count.textContent = items.length ? `已保存 ${items.length} 项` : "";
   if (items.length === 0) {
     const empty = document.createElement("div");
     empty.className = "stch-history-list-empty";
@@ -442,22 +442,20 @@ function getSelectedCandidate() {
 
 function addSelectedItem() {
   if (state.historyRefreshing) {
-    setHistoryStatus("请先停止刷新，再添加已保存物品", "warn");
+    setHistoryStatus("停止刷新后可添加物品", "warn");
     return;
   }
   if (!getCurrencyId()) return setHistoryStatus("无法确认 Steam 钱包币种", "err");
   const candidate = getSelectedCandidate();
   if (!candidate) {
-    setHistoryStatus(
-      state.historySource === "manual" ? "请输入 market_hash_name" : "请选择要保存的卡牌",
-      "warn"
-    );
-    document.getElementById("stch-history-manual")?.focus();
+    const manual = state.historySource === "manual";
+    setHistoryStatus(manual ? "请输入市场物品名" : "请选择卡牌", "warn");
+    document.getElementById(manual ? "stch-history-manual" : "stch-history-card")?.focus();
     return;
   }
   const watched = loadMarketWatchlist();
   if (!watched.ok || !watched.envelope) {
-    setHistoryStatus("已保存物品无法读取；原有数据未被修改", "err");
+    setHistoryStatus("已保存物品读取失败", "err");
     return;
   }
   const alreadySaved = watched.envelope.items.some(item => (
@@ -465,7 +463,7 @@ function addSelectedItem() {
   ));
   if (!alreadySaved && watched.envelope.items.length >= DEFAULT_MARKET_WATCHLIST_MAX_ITEMS) {
     setHistoryStatus(
-      `已保存物品已达 ${DEFAULT_MARKET_WATCHLIST_MAX_ITEMS} 项上限，请先删除不需要的物品`,
+      `最多保存 ${DEFAULT_MARKET_WATCHLIST_MAX_ITEMS} 项，请先删除物品`,
       "warn"
     );
     return;
@@ -476,22 +474,12 @@ function addSelectedItem() {
     currencyId: getCurrencyId(),
   });
   if (!result.ok) {
-    setHistoryStatus("已保存物品无法更新；原有数据未被修改", "err");
+    setHistoryStatus("已保存物品更新失败", "err");
     return;
   }
   state.historyMarketHashName = candidate.marketHashName;
   setHistoryStatus(`已添加：${candidate.displayName || candidate.marketHashName}`);
   renderOverview();
-}
-
-function mergeMetadata(previous, next) {
-  if (!next) return previous;
-  return {
-    displayName: next.displayName || previous?.displayName || "",
-    imageUrl: next.imageUrl || previous?.imageUrl || "",
-    sellOrderCount: next.sellOrderCount ?? previous?.sellOrderCount ?? null,
-    observedAt: Math.max(Number(previous?.observedAt) || 0, Number(next.observedAt) || 0),
-  };
 }
 
 async function refreshAllPrices() {
@@ -502,7 +490,7 @@ async function refreshAllPrices() {
   }
   const watched = loadMarketWatchlist();
   if (!watched.ok || !watched.envelope) {
-    setHistoryStatus("已保存物品无法读取；原有数据未被修改", "err");
+    setHistoryStatus("已保存物品读取失败", "err");
     return;
   }
   const items = watched.envelope.items;
@@ -529,7 +517,6 @@ async function refreshAllPrices() {
   currentRefreshQueue = queue;
   const observations = [];
   let partialCount = 0;
-  let metadataFailed = false;
   let observationsFlushed = false;
   const flushObservations = () => {
     observationsFlushed = true;
@@ -549,13 +536,14 @@ async function refreshAllPrices() {
         currencyId,
         requireVolume: true,
         persistMarketCache: false,
-        onMetadata: value => { metadata = mergeMetadata(metadata, value); },
+        onMetadata: value => { metadata = value; },
       });
       if (generation !== refreshGeneration) return;
       refreshed[index] = { item, overview, metadata };
       completed++;
       setHistoryStatus(`正在刷新 ${completed}/${items.length}`);
     });
+    const metadataUpdates = [];
     for (const result of refreshed.filter(Boolean)) {
       const { item, overview, metadata } = result;
       if (overview?.record) observations.push(overview.record);
@@ -569,7 +557,7 @@ async function refreshAllPrices() {
         && Number.isFinite(Number(metadata.sellOrderCount));
       if (!refreshedPrice || !refreshedVolume || !refreshedSellCount) partialCount += 1;
       if (metadata) {
-        const updated = upsertStoredMarketWatchItem({
+        metadataUpdates.push({
           ...item,
           displayName: metadata.displayName || item.displayName,
           imageUrl: metadata.imageUrl || item.imageUrl,
@@ -577,9 +565,9 @@ async function refreshAllPrices() {
           metadataObservedAt: metadata.observedAt,
           currencyId,
         });
-        if (!updated.ok) metadataFailed = true;
       }
     }
+    const metadataFailed = metadataUpdates.length > 0 && !updateStoredMarketWatchMetadata(metadataUpdates).ok;
     const persistence = flushObservations();
     renderOverview();
     if (generation !== refreshGeneration) return;

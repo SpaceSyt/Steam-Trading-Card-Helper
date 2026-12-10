@@ -9,7 +9,7 @@ import { RequestQueue } from "../request/queue.js";
 
 import { formatMoney } from "../utils/format.js";
 
-import { getMarketMinimumPriceCents, getSessionId } from "../utils/steam.js";
+import { getMarketMinimumPriceCents, getSessionId, getSteamId } from "../utils/steam.js";
 
 import { getBadgeTargetLevel } from "../utils/badge.js";
 
@@ -19,6 +19,7 @@ import { getActiveOrderPricingProfile } from "../config.js";
 import { calculateAutomaticBuyPrice } from "../services/order-wall.js";
 
 import { upsertOrderResult, getCachedOrderResult } from "../services/order-cache.js";
+import { renderOrderResults } from "../ui/render.js";
 
 import { getSelectedResults, getSelectedOrderResults, refreshResultInfo } from "../services/result-info.js";
 
@@ -30,7 +31,7 @@ import {
 import { scanStatus, orderStatus, orderLog } from "../status-controllers.js";
 
 import { createTextSpan } from "../utils/dom.js";
-import { getHtmlRequestConcurrency, runWithConcurrency } from "../utils/concurrency.js";
+import { createRequestQueuePool, getHtmlRequestConcurrency, runWithConcurrency } from "../utils/concurrency.js";
 
 import { unsafeWindow } from "../globals.js";
 import { persistMarketObservations } from "../services/market-observations.js";
@@ -50,7 +51,7 @@ function describeOrderError(error) {
     const input = document.getElementById("stch-order-appid");
     const appid = String(input?.value || "").trim();
     if (!/^\d+$/.test(appid)) {
-      setOrderStatus("请输入有效的 AppID，例如 4761370", false);
+      setOrderStatus("请输入有效的 AppID，例如 4761370");
       return;
     }
 
@@ -60,13 +61,13 @@ function describeOrderError(error) {
     updateAllActionStates();
 
     const cfg = state.cfg;
-    const queue = new RequestQueue(
+    const queue = createRequestQueuePool(getHtmlRequestConcurrency(cfg), () => new RequestQueue(
       cfg.requestInterval,
       state,
       setOrderStatus,
       orderLog,
       { stopPredicate: () => false }
-    );
+    ));
 
     try {
       setOrderStatus(`读取 ${appid}${isFoil ? " 闪卡" : ""}`);
@@ -75,21 +76,15 @@ function describeOrderError(error) {
         { appid, isFoil, gameName: existing?.gameName || "" },
         queue
       );
-      upsertOrderResult(info, { select: true, render: true });
+      if (!upsertOrderResult(info, { select: true })) throw new Error("钱包币种已改变，请重新查价");
+      renderOrderResults();
       if (input) input.value = "";
-      orderLog(
-        `[${appid}] ${info.gameName || ""}: 已加入订购缓存，` +
-        `补全 ${info.hasIncompletePricing ? "-" : formatMoney(info.cheapestSetCostCents)} | ` +
-        `全套 ${info.hasIncompletePricing ? "-" : formatMoney(info.fullSetCostCents)} | ` +
-        `满级 ${info.hasIncompletePricing ? "-" : formatMoney(info.level5CostCents)}`,
-        info.hasIncompletePricing ? "warn" : "ok"
-      );
+      orderLog(`已加入：${info.gameName || appid}`, "ok");
     } catch (error) {
       orderLog(`[${appid}] 加入失败: ${error?.message || error}`, "err");
     } finally {
       queue.stop();
       state.orderActionRunning = false;
-      setOrderStatus(null);
       updateAllActionStates();
     }
   }
@@ -444,9 +439,10 @@ function describeOrderError(error) {
     });
   }
 
-  export function getBuyOrderSession() {
+  export function getBuyOrderSession(account) {
     const sessionId = getSessionId();
     if (!sessionId) throw new Error("未找到 Steam sessionid");
+    if (account && getSteamId() !== account) throw new Error("Steam 会话或币种已改变");
     if (unsafeWindow.g_bRequiresBillingInfo === true) {
       throw new Error("Steam 要求补充账单信息，请先在市场页面手动提交一次订单");
     }
@@ -461,10 +457,11 @@ function describeOrderError(error) {
   export async function createLongTermBuyOrder(item, ui = {}) {
     const statusFn = ui.setStatus || setStatus;
     const logFn = ui.log || log;
+    const account = getSteamId();
     const sessionId = getBuyOrderSession();
     let confirmation = 0;
     for (let attempt = 0; attempt < 41; attempt++) {
-      if (confirmation && getBuyOrderSession() !== sessionId) throw new Error("Steam 会话或币种已改变");
+      if (confirmation && getBuyOrderSession(account) !== sessionId) throw new Error("Steam 会话或币种已改变");
       const currencyId = getOrderCurrencyContext().currencyId;
       if (item.currencyId != null && item.currencyId !== currencyId) throw new Error("钱包币种已改变，请重新查价");
       const body = new URLSearchParams({
@@ -541,6 +538,8 @@ function describeOrderError(error) {
     let failed = 0;
     let finalStatus = null;
     try {
+      const account = getSteamId();
+      const sessionId = getSessionId();
       statusFn("读取现有订购单");
       const activeOrders = await loadActiveBuyOrders(queue);
       const planData = await buildBuyOrderPlan(selected, activeOrders, ui);
@@ -565,6 +564,7 @@ function describeOrderError(error) {
 
       for (let index = 0; index < planData.plan.length; index++) {
         const item = planData.plan[index];
+        if (getBuyOrderSession(account) !== sessionId) throw new Error("Steam 会话或币种已改变");
         statusFn(`提交订购单 ${index + 1}/${planData.plan.length}: ${item.cardName}`);
         try {
           const result = await createLongTermBuyOrder(item, ui);

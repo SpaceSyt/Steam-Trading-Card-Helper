@@ -52,7 +52,7 @@ export function normalizeOrderResult(info, cachedAt = Date.now(), currencyId = n
   );
   if (!copy.currencyId || (currencyId && copy.currencyId !== currencyId)) return null;
   copy.cards = Array.isArray(copy.cards) ? copy.cards : [];
-  copy.cardPrices = Array.isArray(copy.cardPrices) ? copy.cardPrices : [];
+  if (!Array.isArray(copy.cardPrices)) delete copy.cardPrices;
   copy.hasIncompletePricing = copy.hasIncompletePricing === true;
   copy.cheapestSetCostCents = copy.hasIncompletePricing
     ? null
@@ -65,7 +65,7 @@ export function normalizeOrderResult(info, cachedAt = Date.now(), currencyId = n
     : Number(copy.level5CostCents) || 0;
   const currencyContext = getCurrencyContextById(copy.currencyId);
   if (copy.currencyCode && copy.currencyCode !== currencyContext.code && copy.currencyCode !== `STEAM-${copy.currencyId}`) return null;
-  if ([copy.cards, copy.cardPrices].some(list => list.some(card => card?.currencyId != null && Number(card.currencyId) !== copy.currencyId))) return null;
+  if ([copy.cards, copy.cardPrices || []].some(list => list.some(card => card?.currencyId != null && Number(card.currencyId) !== copy.currencyId))) return null;
   copy.currencyCode = currencyContext.code;
   normalizedOrderResults.add(copy);
   return copy.appid ? copy : null;

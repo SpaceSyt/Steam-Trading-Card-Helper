@@ -294,7 +294,7 @@ export function findExpiredBlacklistEntries(expiryDays, now = Date.now()) {
     if (listFixed) listFixed.replaceChildren();
 
     if (normal.length === 0 && fixedList.length === 0) {
-      list.appendChild(createPlaceholder("游戏/AppID黑名单为空"));
+      list.appendChild(createPlaceholder("黑名单为空"));
       if (countEl) countEl.textContent = "";
     } else {
       list.appendChild(createHeader());

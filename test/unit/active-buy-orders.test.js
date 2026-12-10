@@ -8,71 +8,74 @@ import {
   parseActiveBuyOrdersResponse,
 } from "../../src/services/active-buy-orders.js";
 
-const fixtureUrl = new URL("../fixtures-public/market/mylistings-buy-orders.json", import.meta.url);
+const fixture = JSON.parse(await readFile(new URL("../fixtures-public/market/buy-orders.json", import.meta.url)));
+const currencyContext = { currencyId: 23, verified: true };
+const account = "76561198000000001";
+globalThis.window = { g_steamID: account, g_rgWalletInfo: { wallet_currency: 23 } };
+const { fetchActiveBuyOrderSnapshot } = await import("../../src/services/market-orders.js");
+const { getCurrencyContextById, setActiveCurrencyContext } = await import("../../src/services/currency.js");
+const { buyOrdersPage } = await import("../fixtures-public/market/buy-orders-fixture.js");
+setActiveCurrencyContext(getCurrencyContextById(23));
 
-test("parses localized active buy order rows without DOM globals", async () => {
-  const data = JSON.parse(await readFile(fixtureUrl, "utf8"));
-  const snapshot = parseActiveBuyOrdersResponse(data, { minorDigits: 2, observedAt: 1234 });
-
-  assert.equal(snapshot.detectedRowCount, 4);
+test("reads exact order IDs, remaining quantities and bid prices in wallet minor units", () => {
+  const snapshot = parseActiveBuyOrdersResponse(fixture, { currencyContext });
   assert.equal(snapshot.orders.length, 3);
   assert.equal(snapshot.diagnostics.length, 1);
-  assert.equal(snapshot.diagnostics[0].code, "missing-listing-identity");
-  assert.deepEqual(snapshot.orders[0], {
-    orderId: "10001",
-    appid: "753",
-    marketHashName: "100-Test Card",
-    displayName: "Test & Card",
-    gameName: "Fixture Game Trading Card",
-    imageUrl: "https://example.invalid/a.png",
-    listingUrl: "https://steamcommunity.com/market/listings/753/100-Test%20Card",
-    remainingQuantity: 2,
-    unitPriceMinor: 26,
-    frozenMinor: 52,
-  });
-  assert.equal(snapshot.observedAt, 1234);
-  assert.equal(snapshot.sellListingCount, 2);
-});
-
-test("mylistings prices use the wallet for ambiguous dollar and localized amounts", async () => {
-  const source = JSON.parse(await readFile(fixtureUrl, "utf8"));
-  const data = { ...source, results_html: source.results_html.replace("¥ 0.26", "A$ 1,234.56").replace("¥ 0.27", "$ 1,27").replace("¥ 1.05", "CDN$ 1.05") };
-  const result = parseActiveBuyOrdersResponse(data, { currencyId: 21 });
-  assert.deepEqual(result.orders.map(order => order.unitPriceMinor), [123456, 127]);
-  assert.equal(result.diagnostics[0].code, "invalid-unit-price");
-});
-
-test("aggregates duplicate item orders and preserves exact order ids", async () => {
-  const data = JSON.parse(await readFile(fixtureUrl, "utf8"));
-  const groups = aggregateActiveBuyOrders(parseActiveBuyOrdersResponse(data).orders);
+  const groups = aggregateActiveBuyOrders(snapshot.orders);
   const group = groups.find(item => item.marketHashName === "100-Test Card");
-
-  assert.equal(groups.length, 2);
-  assert.equal(group.orderCount, 2);
   assert.equal(group.remainingQuantity, 3);
   assert.equal(group.frozenMinor, 79);
-  assert.equal(group.minPriceMinor, 26);
-  assert.equal(group.maxPriceMinor, 27);
-  assert.deepEqual(group.orders.map(order => order.orderId), ["10001", "10002"]);
+  assert.deepEqual(group.orders.map(o => o.orderId), ["10001", "10002"]);
+  const sample = structuredClone(fixture.data.rgItems[0]);
+  sample.order.buy_orderid = "18446744073709551610";
+  const result = parseActiveBuyOrdersResponse({ data: { eResult: 1, cTotal: 1, rgItems: [sample] } }, { currencyContext });
+  assert.equal(result.orders[0].orderId, sample.order.buy_orderid);
 });
 
-test("buy-order rows are independent of sell-listing pagination metadata", async () => {
-  const data = JSON.parse(await readFile(fixtureUrl, "utf8"));
-  data.pagesize = 1;
-  data.total_count = 44;
-  const snapshot = parseActiveBuyOrdersResponse(data);
-
-  assert.equal(snapshot.pageSize, 1);
-  assert.equal(snapshot.sellListingCount, 44);
-  assert.equal(snapshot.detectedRowCount, 4);
-  assert.equal(snapshot.orders.length, 3);
+test("ambiguous IDs, mismatched descriptions, currency, and invalid quantities are excluded", () => {
+  for (const patch of [{ buy_orderid: 1e19 }, { wallet_currency: 1 }, { hash_name: "wrong" },
+    { appid: 440 }, { price: 0 }, { price: 1.25 }, { quantity_remaining: "5" }, { quantity_remaining: ["1"] }]) {
+    const item = structuredClone(fixture.data.rgItems[0]);
+    Object.assign(item.order, patch);
+    const result = parseActiveBuyOrdersResponse({ data: { eResult: 1, cTotal: 1, rgItems: [item] } }, { currencyContext });
+    assert.equal(result.orders.length, 0);
+    assert.equal(result.diagnostics.length, 1);
+  }
 });
 
-test("rejects unsuccessful mylistings responses", () => {
-  assert.throws(
-    () => parseActiveBuyOrdersResponse({ success: false, results_html: "" }),
-    /未返回现有订购单/
-  );
+function pageResponse(page, total = 51, count = Math.min(50, total - page * 50)) {
+  const rgItems = Array.from({ length: count }, (_, index) => {
+    const item = structuredClone(fixture.data.rgItems[0]);
+    item.order.buy_orderid = String(page * 50 + index + 1);
+    return item;
+  });
+  return { data: { eResult: 1, cTotal: total, rgItems } };
+}
+
+test("loads all pages once and accepts an authenticated empty list", async () => {
+  const pages = [];
+  const snapshot = await fetchActiveBuyOrderSnapshot({ fetch: async url => {
+    const page = Number(new URL(url).searchParams.get("p")) - 1;
+    pages.push(page);
+    return { text: buyOrdersPage(pageResponse(page), { page }) };
+  } });
+  assert.deepEqual(pages, [0, 1]);
+  assert.equal(snapshot.orders.length, 51);
+  assert.equal(snapshot.diagnostics.length, 0);
+  const empty = await fetchActiveBuyOrderSnapshot({ fetch: () => ({ text: buyOrdersPage(pageResponse(0, 0)) }) });
+  assert.deepEqual(empty.orders, []);
+});
+
+test("rejects login, wrong account, count-only, failed, short, or changing pages", async () => {
+  const first = buyOrdersPage(pageResponse(0));
+  for (const text of ["<html>Sign in</html>", buyOrdersPage(pageResponse(1), { page: 1, account: "76561198000000002" }),
+    buyOrdersPage(pageResponse(1), { page: 1 }).replace(/(bCountOnly[^:]*:)false/, "$1true"),
+    first, buyOrdersPage(pageResponse(0, 51, 1), { page: 1 }),
+    buyOrdersPage({ data: { eResult: 21, cTotal: 0, rgItems: [] } }, { page: 1 }),
+    buyOrdersPage(pageResponse(1, 50), { page: 1 }), buyOrdersPage(pageResponse(1, 51, 0), { page: 1 })]) {
+    const responses = [first, text];
+    await assert.rejects(fetchActiveBuyOrderSnapshot({ fetch: () => ({ text: responses.shift() }) }));
+  }
 });
 
 test("requires an unambiguous successful cancellation response", () => {

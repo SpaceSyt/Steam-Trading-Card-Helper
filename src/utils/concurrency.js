@@ -22,7 +22,10 @@ export function createRequestQueuePool(concurrency, createQueue) {
     get stopped() {
       return stopped;
     },
-    fetch(url, options) {
+    get hasIdleSlot() {
+      return !stopped && entries.some(entry => !entry.queue?.stopped && !entry.pending);
+    },
+    fetch(url, options, isCancelled) {
       if (stopped) return Promise.reject({ status: 0, error: "stopped" });
       let target = null;
       for (const entry of entries) {
@@ -34,13 +37,14 @@ export function createRequestQueuePool(concurrency, createQueue) {
         return Promise.reject({ status: 0, error: "stopped" });
       }
       if (!target.queue) target.queue = createQueue(target.index);
+      const send = () => {
+        if (stopped || isCancelled?.()) throw { status: 0, error: stopped ? "stopped" : "skipped" };
+        return target.queue.fetch(url, options);
+      };
       target.pending++;
-      try {
-        return Promise.resolve(target.queue.fetch(url, options)).finally(() => { target.pending--; });
-      } catch (error) {
-        target.pending--;
-        return Promise.reject(error);
-      }
+      const request = (target.tail || Promise.resolve()).then(send, send);
+      target.tail = request;
+      return request.finally(() => { if (!--target.pending) target.tail = null; });
     },
     stop() {
       stopped = true;
@@ -66,7 +70,8 @@ export function createBadgePriceScheduler(overviewQueue) {
   return async function scanListings(cards, concurrency, htmlQueue, isCancelled, priceOne) {
     const jobs = [];
     let failure;
-    await runWithConcurrency(cards, concurrency, card => new Promise(releaseListing => {
+    let settled = 0;
+    const scanCard = card => new Promise(releaseListing => {
       if (isCancelled()) return releaseListing();
       const cardQueue = {
         fetch(url, options) {
@@ -83,9 +88,19 @@ export function createBadgePriceScheduler(overviewQueue) {
       };
       const job = Promise.resolve().then(() => priceOne(card, cardQueue))
         .catch(error => { failure ??= error; })
-        .finally(releaseListing);
+        .finally(() => { settled++; releaseListing(); });
       jobs.push(job);
-    }));
-    return { complete: Promise.all(jobs).then(() => { if (failure) throw failure; }) };
+    });
+    // Give an expensive set a chance to cross the threshold before opening all slots.
+    const sampleSize = concurrency > 1 ? Math.min(2, Math.ceil(concurrency / 2)) : 0;
+    await Promise.all(cards.slice(0, sampleSize).map(scanCard));
+    const scanRemaining = () => !isCancelled() && runWithConcurrency(cards.slice(sampleSize), concurrency, scanCard);
+    const finish = () => Promise.all(jobs).then(() => { if (failure) throw failure; });
+    // If every sample needs a fallback, only this set waits for the first result.
+    if (sampleSize && sampleSize < cards.length && !settled && jobs.length) {
+      return { complete: Promise.race(jobs).then(scanRemaining).then(finish) };
+    }
+    await scanRemaining();
+    return { complete: finish() };
   };
 }

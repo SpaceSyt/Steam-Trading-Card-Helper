@@ -39,7 +39,7 @@ const compatibility = plus && !standalone;
 const unknown = process.argv.slice(2).filter(argument => !["--plus", "--en", "--standalone"].includes(argument));
 if (unknown.length) throw new Error(`Unknown build option: ${unknown.join(", ")}`);
 if (standalone && !plus) throw new Error("Standalone requires --plus. Use: npm run build -- --plus --standalone");
-const filename = `steam-trading-card-helper${plus && (english || standalone) ? "-plus" : ""}${standalone ? "-standalone" : ""}${english ? "-en" : ""}.user.js`;
+const filename = `steam-trading-card-helper${standalone ? "-standalone" : ""}${english ? "-en" : ""}.user.js`;
 const outputDirectory = compatibility ? root : join(root, "build");
 const translations = english ? JSON.parse(readFileSync(join(root, "src/locales/en.json"), "utf8")) : null;
 let banner = normalizeNewlines(
@@ -65,13 +65,14 @@ if (standalone) {
     .replace(/^(\/\/ @name:zh-CN\s+)(.+)$/m, "$1$2（独立版）");
 }
 
-// Only Chinese Plus compatibility is published at the existing master entry.
-if (!compatibility || english) {
+if (compatibility) {
+  banner = banner.replaceAll("/master/steam-trading-card-helper.user.js", "/master/" + filename);
+} else {
   banner = banner.replace(/^\/\/ @(?:downloadURL|updateURL)[^\n]*\n/gm, "");
 }
 
 await build({
-  entryPoints: [join(root, "src", plus ? "plus/index.js" : "index.js")],
+  entryPoints: [join(root, "src", plus ? "plus/index.js" : "browser.js")],
   bundle: true,
   format: "iife",
   charset: "utf8",

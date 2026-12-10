@@ -129,7 +129,7 @@ test("priceCard uses listing orderbook and transaction history before priceoverv
       },
     ] }),
   };
-  const html = `<script>window.SSR.renderContext=JSON.parse(${JSON.stringify(JSON.stringify(renderContext))});</script>`;
+  const html = `<script type="application/json" id="valve-ssr-data">${JSON.stringify({ renderContext })}</script>`;
   const calls = [];
   const queue = {
     async fetch(url, options) {
@@ -193,6 +193,11 @@ test("badge scans retain the HTML ask and distinguish absent history from zero r
     assert.equal(result.record.medianMinor, median);
     assert.equal(result.volume, volume);
     assert.equal(result.record.volume, volume);
+    const card = {};
+    assert.equal(applyPriceCardResult(card, result).record, result.record);
+    assert.equal(card.lowestCents, 32);
+    assert.equal(card.volume, volume);
+    assert.equal("marketRecord" in card, false);
   }
   assert.equal(gmWrites.length, 0);
 });
@@ -236,6 +241,40 @@ test("a confirmed empty sell book needs no second request, while an incomplete b
     const result = await priceCard(MARKET_HASH_NAME, queue);
     assert.equal(queue.calls.length, count ? 2 : 1);
     assert.equal(result.record.lowestSellMinor, count ? 41 : null);
+  }
+});
+
+test("grouped listings load only the requested variant's book and stop on a rate limit", async () => {
+  initializeActiveCurrency(1);
+  const variant = "Item (Field-Tested)";
+  const data = { eCurrency: 1, amtMinSellOrder: 27, amtMaxBuyOrder: 25, cBuyOrders: 3, rgCompactBuyOrders: [25, 3] };
+  const queries = [
+    { queryKey: ["market", "description", 730, variant], state: { data: { market_hash_name: variant, market_bucket_group_id: "G123" } } },
+    { queryKey: ["market", "orderbook", 730, "Item (Minimal Wear)"], state: { data: { ...data, amtMinSellOrder: 99 } } },
+  ];
+  const page = { renderContext: { queryData: JSON.stringify({ queries }) } };
+  const html = '<script id="valve-ssr-data" type="application/json">' + JSON.stringify(page) + '</script>';
+  for (const status of [200, 429]) {
+    const calls = [];
+    const result = await priceCard(variant, { async fetch(url, options) {
+      const target = new URL(url);
+      calls.push(target.pathname);
+      if (calls.length === 1) return { status: 200, text: html };
+      assert.equal(target.pathname, "/market/orderbook");
+      assert.equal(target.searchParams.get("q"), "Load");
+      assert.deepEqual(JSON.parse(target.searchParams.get("qp")), [730, variant]);
+      assert.equal(options.headers["x-valve-request-type"], "queryAction");
+      return { status, data: { data: { success: true, data } } };
+    } }, { appid: 730, includeBuyDepth: true, persistMarketCache: false });
+    assert.equal(calls.length, 2);
+    if (status === 429) {
+      assert.equal(result.httpStatus, 429);
+      assert.equal(result.record, null);
+    } else {
+      assert.equal(result.record.lowestSellMinor, 27);
+      assert.equal(result.record.highestBuyMinor, 25);
+      assert.deepEqual(result.buyDepth.buyLevels, [{ priceMinor: 25, quantity: 3 }]);
+    }
   }
 });
 
@@ -605,6 +644,6 @@ test("AUD priceoverview keeps Steam ID 21 and rejects a different wallet's price
     initializeCurrencyContext({ walletInfo: { wallet_currency: id } });
     const unknown = new FakeRequestQueue({});
     assert.equal((await priceCard(MARKET_HASH_NAME, unknown)).errorKind, PRICE_CARD_ERROR_KINDS.CURRENCY);
-    assert.equal(unknown.calls.some(({ url }) => url.pathname !== "/market/"), false);
+    assert.ok(unknown.calls.every(({ url }) => url.pathname === "/my/inventory/"));
   }
 });

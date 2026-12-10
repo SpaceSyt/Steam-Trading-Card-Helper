@@ -35,7 +35,7 @@ import { SIDEBAR_GEM_SACK_HASH } from "../constants.js";
       assets: Array.isArray(data?.assets) ? data.assets : [],
       descriptions,
       totalInventoryCount: Number(data?.total_inventory_count) || 0,
-      nextAssetId: data?.more_items && data?.last_assetid
+      nextAssetId: Number(data?.more_items) === 1 && data?.last_assetid
         ? String(data.last_assetid)
         : "",
     };
@@ -112,16 +112,16 @@ import { SIDEBAR_GEM_SACK_HASH } from "../constants.js";
     return String(name || "").replace(/\s+/g, " ").trim().toLowerCase();
   }
 
-  export function getAssetAmount(asset) {
-    const amount = Number(asset?.amount);
+  export function getAssetAmount(asset, field = "amount") {
+    const amount = Number(asset?.[field]);
     return Number.isSafeInteger(amount) && amount > 0 ? amount : 0;
   }
 
   export function addInventoryCard(groupMap, asset, description) {
-    if (!description || !isTradingCardDescription(description)) return false;
+    if (!description || !isTradingCardDescription(description)) return 0;
     const marketHashName = String(description.market_hash_name || "").trim();
     const appid = getCardGameAppid(description);
-    if (!marketHashName || !appid) return false;
+    if (!marketHashName || !appid) return 0;
 
     const isFoil = isFoilCardDescription(description);
     const badgeKey = `${appid}_${isFoil ? 1 : 0}`;
@@ -133,7 +133,6 @@ import { SIDEBAR_GEM_SACK_HASH } from "../constants.js";
         gameName: getCardGameName(description),
         cardsByHash: new Map(),
         cardsByName: new Map(),
-        totalCount: 0,
       };
       groupMap.set(badgeKey, group);
     }
@@ -143,9 +142,6 @@ import { SIDEBAR_GEM_SACK_HASH } from "../constants.js";
     let card = group.cardsByHash.get(marketHashName);
     if (!card) {
       card = {
-        appid,
-        isFoil,
-        gameName: group.gameName,
         name: String(description.name || marketHashName).trim(),
         publisherFeeRate: description.market_fee,
         marketHashName,
@@ -169,18 +165,16 @@ import { SIDEBAR_GEM_SACK_HASH } from "../constants.js";
 
     const amount = getAssetAmount(asset);
     card.totalCount += amount;
-    group.totalCount += amount;
     card.assets.push({
       assetid: String(asset.assetid || ""),
       contextid: String(asset.contextid || "6"),
-      classid: String(asset.classid || ""),
-      instanceid: String(asset.instanceid || ""),
       amount,
+      pendingQuantity: asset.pendingQuantity,
       gemValue,
       marketable: Number(description.marketable) === 1,
       tradable: Number(description.tradable) === 1,
     });
-    return true;
+    return amount;
   }
 
   export function findInventoryCardForBadgeCard(group, badgeCard) {
@@ -202,25 +196,12 @@ import { SIDEBAR_GEM_SACK_HASH } from "../constants.js";
     const selected = [];
     let remaining = surplusCount;
     for (const asset of sorted) {
-      if (remaining <= 0) break;
-      const amount = Math.min(asset.amount, remaining);
-      selected.push({ ...asset, selectedAmount: amount });
+      const pending = asset.pendingQuantity || 0;
+      const amount = Math.min(asset.amount - pending, remaining);
+      if (amount || pending) selected.push({ ...asset, selectedAmount: amount + pending });
       remaining -= amount;
     }
     return selected;
-  }
-
-  export function summarizeAssetIds(assets) {
-    const ids = assets.map(asset =>
-      asset.selectedAmount > 1
-        ? `${asset.assetid}x${asset.selectedAmount}`
-        : asset.assetid
-    );
-    const visible = ids.slice(0, 3).join(", ");
-    return {
-      text: ids.length > 3 ? `${visible} ...` : visible,
-      title: ids.join("\n"),
-    };
   }
 
   export function normalizeInventoryText(value) {

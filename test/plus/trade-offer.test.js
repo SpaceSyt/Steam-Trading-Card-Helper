@@ -201,7 +201,7 @@ test("a trade with only a dollar sign loads its owner's wallet once before reusi
     await settle();
     assert.equal(prices.currencyContext.code, "AUD");
     assert.equal(prices.get(item).priceMinor, 133);
-    assert.deepEqual(requests, ["https://steamcommunity.com/market/"]);
+    assert.deepEqual(requests, ["https://steamcommunity.com/my/inventory/"]);
   } finally {
     prices?.stop();
     if (previousAccount == null) delete globalThis.g_steamID;

@@ -95,7 +95,7 @@ export function enableCheckboxDragSelection(root, options = {}) {
 export function enableTileDragSelection(root, options = {}) {
   const findItem = element => {
     if (!(element instanceof Element) || !root?.contains(element)) return null;
-    const item = element.closest(options.itemSelector || ".stch-inv-tile");
+    const item = element.closest(options.itemSelector || '.stch-inv-tile:not([aria-disabled="true"])');
     return item && root.contains(item) ? item : null;
   };
   enableDragSelection(root, {

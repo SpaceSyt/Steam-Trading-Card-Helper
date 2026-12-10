@@ -5,7 +5,7 @@
 Steam Trading Card Helper is a Tampermonkey userscript for scanning Steam trading card prices, estimating badge costs, assisting or automating purchases, managing buy orders, and processing Community items in bulk.
 
 > [!IMPORTANT]
-> **v2.7.4** fixes wallet currency detection for AUD and other Steam currencies in badge scans, buy order previews, and trade valuations. Prices and fees use the current wallet, and pricing pauses when its currency cannot be verified.
+> **v2.7.6** reads buy orders from the updated Steam Market, prices the selected item variant on grouped listings, and checks the account before filling purchases or cancelling orders.
 
 ## Features
 
@@ -17,7 +17,7 @@ Steam Trading Card Helper is a Tampermonkey userscript for scanning Steam tradin
 | Price trends | Save cards or other market items and view current prices, listing quantities, 24-hour sales, and price changes |
 | Badge crafting | Scan craftable sets and upgrade one level at a time or directly to the highest currently craftable level |
 | Blacklist | Skip games manually, permanently, or automatically by price, with expired-entry cleanup |
-| Surplus items | Find surplus cards, backgrounds, and emoticons, compare sale and gem values, and process them in bulk |
+| Item processing | Compare sale and gem values for Steam Community items, or select a game inventory to price and list items in bulk |
 | Item favorites | Protect selected item types from being offered for sale or conversion into gems |
 | Settings | Global options for concurrency, caching, prediction, personalization, and data import/export |
 
@@ -26,11 +26,11 @@ The sidebar shows the account and a reference price for a Sack of Gems. This can
 ## Installation
 
 1. Install [Tampermonkey](https://www.tampermonkey.net/).
-2. Install [English version](./steam-trading-card-helper-plus-en.user.js?raw=1) or [Chinese version](https://raw.githubusercontent.com/SpaceSyt/Steam-Trading-Card-Helper/master/steam-trading-card-helper.user.js).
+2. Install [English version](./steam-trading-card-helper-en.user.js?raw=1) or [Chinese version](https://raw.githubusercontent.com/SpaceSyt/Steam-Trading-Card-Helper/master/steam-trading-card-helper.user.js).
 3. Go to your Steam badges page, such as `steamcommunity.com/id/xxx/badges/`.
 4. Click **Steam Trading Card Helper** on the page.
 
-Instructions appear the first time you open the script. You can view them again under **Settings → Instructions**.
+Open **Settings → General → Help** for buying instructions.
 
 ## Basic usage
 
@@ -49,7 +49,7 @@ Price lookups first read the Steam Market listing page to obtain the current ord
 | Price | Method and use | Possible deviation |
 | --- | --- | --- |
 | Lowest sale price | The lowest price returned by Steam (the current lowest sell price) | Usually close to the estimate when buying one item at the listed price; may underestimate multiple purchases if cheap stock is insufficient |
-| Average price | The median returned by Steam (the median of recent sales) | More stable; may lag below rising prices or above falling prices, and is less useful when trading volume is very low |
+| Median sale price | The median of recent Steam sales | More stable; may lag below rising prices or above falling prices, and is less useful when trading volume is very low |
 | Highest buy order | The current highest buy order | — |
 
 Missing prices are not treated as zero. Currency mismatches, malformed responses, and failed requests remain marked as missing prices.
@@ -64,7 +64,7 @@ For a card with `owned` copies currently held and `sets` sets still needed to re
 | --- | --- | --- |
 | Completion total | Buy one of each missing card at the lowest sale price | Close to the immediate cost of completing the current set |
 | Full-set total | Buy one of every card at the lowest sale price | Close to the current lowest listed cost of a complete set |
-| Max-level total | Buy `max(0, sets - owned)` of each card; use the lowest sale price for the first copy and `max(lowest sale price, average price)` for the rest | More conservative than pricing every copy at the lowest price, and usually closer to the cost of buying multiple copies; may be slightly high or still too low if sell-side depth is insufficient |
+| Max-level total | Buy `max(0, sets - owned)` of each card; use the lowest sale price for the first copy and `max(lowest sale price, median sale price)` for the rest | More conservative than pricing every copy at the lowest price, and usually closer to the cost of buying multiple copies; may be slightly high or still too low if sell-side depth is insufficient |
 
 The three totals at the top include selected entries only. If any selected game has missing prices, the total shows `-` to avoid presenting an apparently precise amount from incomplete data.
 
@@ -86,7 +86,7 @@ Foil badges have a maximum level of one, so foil mode uses the complete-one-set 
 Standing buy orders can use these price bases:
 
 - **Lowest sale price**: The lowest sell price collected during the scan; usually higher, with faster fills.
-- **Average price**: The median of recent sales; smoother, but may be low or high depending on the market trend.
+- **Median sale price**: The median of recent sales; smoother, but may be low or high depending on the market trend.
 - **Highest buy order**: The current highest buy order, fetched before submission; usually lower, requiring a wait for a fill.
 
 The final unit price is “price base + buy price adjustment,” with a floor at Steam's market minimum for the current currency. Orders are not placed if the currency cannot be verified.
@@ -132,14 +132,15 @@ The wall anchor and the offsets with and without a wall can be changed separatel
 - **Craft to maximum**: Submit all currently available crafts for each game in one operation.
 - Set quantities individually, or set all to 1, all to maximum, or all to zero. Confirmation is required before submission.
 
-## Surplus items, selling, and gem conversion
+## Item processing
 
-- Surplus card detection reserves the sets still needed for the target badge level, then lists the remaining excess copies.
+- Select another app to price and list its marketable items in bulk.
+- For Steam Community cards, the scan reserves the sets still needed for the target badge level, then lists the remaining excess copies.
 - Set default quantities to retain for backgrounds and emoticons, and choose whether to include Points Shop items.
 - Recommendations compare the after-fee proceeds from selling an item at its current market price with the after-fee value of its gems, converted using the Sack of Gems price.
 - Gem conversion is suggested when the after-fee market value is lower, no usable market price is available, or the item cannot be sold. Selling is suggested when the after-fee market value is higher.
-- Selling supports the lowest sale price, average price, and highest buy order as price bases, followed by the “Sell price adjustment.”
-- Gem conversion cannot be undone. Actual sales and gem conversions always run sequentially after confirmation.
+- Selling supports the lowest sale price, median sale price, and highest buy order as price bases, followed by the “Sell price adjustment.”
+- After confirmation, items are submitted one at a time. When Steam accepts a listing or gem conversion, the item turns gray. Scanning again on the same page skips quantities awaiting mobile confirmation. If part of a group succeeds, the remaining quantity stays available. Gem conversion is irreversible.
 
 Adding an item to **Item favorites** excludes that item type from sale and gem-conversion candidates. Favorites use an item-type identifier rather than an individual inventory asset ID.
 
@@ -147,12 +148,12 @@ Adding an item to **Item favorites** excludes that item type from sale and gem-c
 
 | Setting | Default | Purpose |
 | --- | --- | --- |
-| Concurrent HTML requests | Disabled, concurrency 4 | Listing-page price lookups, price scans, crafting scans, price refreshes, surplus item detection, and more; enabling this provides the largest speedup |
+| Concurrent HTML requests | Disabled, concurrency 4 | Listing-page price lookups, price scans, crafting scans, price refreshes, item scanning, and more; enabling this provides the largest speedup |
 | Other concurrent requests | Enabled, concurrency 8 | Reading gem values for items such as backgrounds and emoticons |
 
 Concurrency can be set from 1–20. Higher values increase short bursts of network traffic, page parsing, CPU usage, and memory usage, and may make temporary Steam errors more likely. Midrange and higher-end devices generally experience only a minor impact. Paginated reads and write operations such as placing or canceling orders, selling, converting to gems, and crafting do not run in parallel.
 
-Regardless of which feature triggers it, `priceoverview` uses the same counter of 20 requests per minute. The Sack of Gems price is fetched automatically once each time the script panel opens. Clicking refresh forces a new lookup.
+Regardless of which feature triggers it, `priceoverview` uses the same counter of 20 requests per minute. The Sack of Gems price is fetched on demand and reused on the same page. Refresh the sidebar to look it up again.
 
 ## Personalization and data
 
@@ -173,35 +174,17 @@ Regardless of which feature triggers it, `priceoverview` uses the same counter o
 
 ### Choosing and building a version
 
-The standard edition focuses on badges, cards, buy orders, price estimates, crafting, and surplus item processing. **Plus** includes all standard features and will gradually add more modifications and enhancements to Steam's native pages, extending beyond the script's original small panel. It currently supports valuation on the native trade offer page, showing each side's unique item count, total quantity, estimated total value, and the difference.
+The Chinese and English releases include the full feature set.
 
-Language and edition are selected at build time. Plus offers two builds:
+The default build includes trade-page compatibility styles for Steam Economy Enhancer and Augmented Steam. Standalone omits those styles. Run `npm ci` before your first build.
 
-- **Compatibility edition (default)**: Removes some conflicts or duplicate displays with other extensions. Currently supports only Steam Economy Enhancer (SEE) and Augmented Steam. It hides SEE's trade summaries, itemized name lists, and total counts, as well as Augmented Steam's yellow item count bars. Unit price labels, select-all controls, and Steam's native trade confirmations and risk notices are preserved.
-- **Standalone edition (`--standalone`)**: Does not include the compatibility rules above.
-
-The compatibility edition does not disable other extensions' background requests. The standard edition does not enhance Steam's native content pages, so it has no separate compatibility build. All versions require Tampermonkey. Enable only one version of this project in the same browser, and disable the old version before switching.
-
-After installing Node.js and npm, install build dependencies from the repository root, then choose a build command:
-
-```sh
-npm ci
-```
-
-| Version | Build command | Output file |
+| Edition | Build command | File |
 | --- | --- | --- |
-| Standard · Chinese | `npm run build` | `build/steam-trading-card-helper.user.js` |
-| Plus · Chinese · Compatibility | `npm run build:plus` | `steam-trading-card-helper.user.js` |
-| Plus · English · Compatibility | `npm run build:plus:en` | `steam-trading-card-helper-plus-en.user.js` |
-| Standard · English | `npm run build:en` | `build/steam-trading-card-helper-en.user.js` |
-| Plus · Chinese · Standalone | `npm run build:plus:standalone` | `build/steam-trading-card-helper-plus-standalone.user.js` |
-| Plus · English · Standalone | `npm run build:plus:standalone:en` | `build/steam-trading-card-helper-plus-standalone-en.user.js` |
+| Chinese | `npm run build` | `steam-trading-card-helper.user.js` |
+| English | `npm run build:en` | `steam-trading-card-helper-en.user.js` |
+| Chinese Standalone | `npm run build:plus:standalone` | `build/steam-trading-card-helper-standalone.user.js` |
+| English Standalone | `npm run build:plus:standalone:en` | `build/steam-trading-card-helper-standalone-en.user.js` |
 
-You can also build the Plus English compatibility edition with `npm run build -- --plus --en` or `node scripts/build.mjs --plus --en`. Add `--standalone` to generate the standalone edition. `--standalone` must be used with `--plus`.
-
-After building, import the full contents of your chosen `.user.js` file into a new Tampermonkey script and save it. Plus compatibility builds use the default name; standalone builds include “独立版” or `(Standalone)` in the name.
-
-- `npm test`: Run standard-edition unit tests.
 - `npm run test:plus`: Run Plus tests.
 - `npm run test:locales`: Check English translations.
 - `npm run check`: Run the tests above, then build and validate all versions.

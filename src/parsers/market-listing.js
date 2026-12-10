@@ -4,7 +4,7 @@ import { parseCompactBuyOrderLevels } from "../services/order-wall.js";
   const HISTORY_LAG_TOLERANCE_SECONDS = 2 * 60 * 60;
 
   export function getMarketListingUrl(marketHashName, appid = 753) {
-    return `https://steamcommunity.com/market/listings/${appid}/${encodeURIComponent(marketHashName)}?l=english`;
+    return `https://steamcommunity.com/market/listings/${appid}/${encodeURIComponent(marketHashName)}`;
   }
 
   function parseCount(value) {
@@ -24,25 +24,18 @@ import { parseCompactBuyOrderLevels } from "../services/order-wall.js";
       && /^[+-]?(?:0+(?:\.0*)?|\.0+)(?:e[+-]?\d+)?$/i.test(value.trim()));
   }
 
-  function getRenderQueries(listingHtml) {
+  export function readMarketPage(listingHtml) {
     const html = String(listingHtml || "");
     const ssrDataMatch = html.match(
       /<script\b(?=[^>]*\sid\s*=\s*["']valve-ssr-data["'])(?=[^>]*\stype\s*=\s*["']application\/json["'])[^>]*>([\s\S]*?)<\/script\s*>/i
     );
-    const renderContextMatch = !ssrDataMatch && html.match(
-      /window\.SSR\.renderContext\s*=\s*JSON\.parse\(\s*("(?:\\.|[^"\\])*")\s*\)\s*;/
-    );
-    if (!ssrDataMatch && !renderContextMatch) return [];
-
+    if (!ssrDataMatch) return { queries: [] };
     try {
-      // Read only Steam's data envelope; never execute the hydration script.
-      const renderContext = ssrDataMatch
-        ? JSON.parse(ssrDataMatch[1])?.renderContext
-        : JSON.parse(JSON.parse(renderContextMatch[1]));
-      const queryData = JSON.parse(renderContext?.queryData || "{}");
-      return Array.isArray(queryData?.queries) ? queryData.queries : [];
+      const envelope = JSON.parse(ssrDataMatch[1]);
+      const queryData = JSON.parse(envelope?.renderContext?.queryData);
+      return { user: envelope.UserConfig, queries: Array.isArray(queryData?.queries) ? queryData.queries : [] };
     } catch (_) {
-      return [];
+      return { queries: [] };
     }
   }
 
@@ -53,35 +46,7 @@ import { parseCompactBuyOrderLevels } from "../services/order-wall.js";
     return `https://community.fastly.steamstatic.com/economy/image/${icon}`;
   }
 
-  function findTargetQuery(queries, marketHashName, queryType, hasExpectedData, appid) {
-    const exact = queries.find(query => {
-      const key = query?.queryKey;
-      return Array.isArray(key)
-        && key[0] === "market"
-        && key[1] === queryType
-        && String(key[2]) === String(appid ?? 753)
-        && key[3] === marketHashName;
-    });
-    if (exact || appid !== undefined) return exact;
-
-    // Compatibility is limited to a single truly unkeyed payload. Never use a
-    // query that identifies another market item as a fallback for this item.
-    const unkeyed = queries.filter(query => {
-      const key = query?.queryKey;
-      return (!Array.isArray(key) || key.length === 0) && hasExpectedData(query?.state?.data);
-    });
-    return unkeyed.length === 1 ? unkeyed[0] : null;
-  }
-
-  function parseRecentPriceHistory(queries, marketHashName, appid) {
-    const historyQuery = findTargetQuery(
-      queries,
-      marketHashName,
-      "pricehistory",
-      data => data && Array.isArray(data.prices),
-      appid
-    );
-    const history = historyQuery?.state?.data;
+  function parseRecentPriceHistory(history) {
     if (!Array.isArray(history?.prices)) return null;
 
     const points = [];
@@ -119,57 +84,47 @@ import { parseCompactBuyOrderLevels } from "../services/order-wall.js";
     };
   }
 
-  function parseMarketListingSnapshot(queries, marketHashName, options) {
-    try {
-      const orderbookQuery = findTargetQuery(
-        queries,
-        marketHashName,
-        "orderbook",
-        data => data && Object.prototype.hasOwnProperty.call(data, "amtMaxBuyOrder"),
-        options.appid
-      );
-      const orderbook = orderbookQuery?.state?.data;
-      const highestBuyCents = parseNonnegativeNumber(orderbook?.amtMaxBuyOrder);
-      const lowestSellCents = parseNonnegativeNumber(orderbook?.amtMinSellOrder);
-      const currency = parseNonnegativeNumber(orderbook?.eCurrency);
-      const descriptionQuery = findTargetQuery(
-        queries,
-        marketHashName,
-        "description",
-        data => data && (data.icon_url || data.icon_url_large) && data.name,
-        options.appid
-      );
-      const description = descriptionQuery?.state?.data;
-      const recentHistory = options.includeHistory !== false
-        ? parseRecentPriceHistory(queries, marketHashName, options.appid)
-        : null;
-      if (!orderbook && !description && !recentHistory) return null;
-      return {
-        highestBuyCents,
-        lowestSellCents,
-        currency,
-        noBuyOrders: isExplicitZero(orderbook?.cBuyOrders)
-          && (orderbook?.amtMaxBuyOrder == null || isExplicitZero(orderbook.amtMaxBuyOrder))
-          && (orderbook?.rgCompactBuyOrders === undefined
-            || (Array.isArray(orderbook.rgCompactBuyOrders) && orderbook.rgCompactBuyOrders.length === 0)),
-        sellOrderCount: parseCount(
-          orderbook?.cSellOrders ?? orderbook?.sell_order_count
-        ),
-        displayName: String(description?.name || "").trim(),
-        imageUrl: getDescriptionImageUrl(description),
-        ...(recentHistory || {}),
-      };
-    } catch (_) {
-      return null;
+  function getListingData(listingHtml, marketHashName, options) {
+    const { queries } = readMarketPage(listingHtml);
+    const appid = String(options.appid ?? 753);
+    function find(type) {
+      return queries.find(query => {
+        const key = query?.queryKey;
+        return Array.isArray(key) && key[0] === "market" && key[1] === type
+          && String(key[2]) === appid && key[3] === marketHashName;
+      })?.state?.data;
     }
+    return {
+      orderbook: find("orderbook"),
+      description: find("description"),
+      recentHistory: options.includeHistory !== false ? parseRecentPriceHistory(find("pricehistory")) : null,
+    };
+  }
+
+  function parseMarketListingSnapshot({ orderbook, description, recentHistory }) {
+    const highestBuyCents = parseNonnegativeNumber(orderbook?.amtMaxBuyOrder);
+    const lowestSellCents = parseNonnegativeNumber(orderbook?.amtMinSellOrder);
+    const currency = parseNonnegativeNumber(orderbook?.eCurrency);
+    if (!orderbook && !description && !recentHistory) return null;
+    return {
+      highestBuyCents,
+      lowestSellCents,
+      currency,
+      noBuyOrders: isExplicitZero(orderbook?.cBuyOrders)
+        && (orderbook?.amtMaxBuyOrder == null || isExplicitZero(orderbook.amtMaxBuyOrder))
+        && (orderbook?.rgCompactBuyOrders === undefined
+          || (Array.isArray(orderbook.rgCompactBuyOrders) && orderbook.rgCompactBuyOrders.length === 0)),
+      sellOrderCount: parseCount(
+        orderbook?.cSellOrders ?? orderbook?.sell_order_count
+      ),
+      displayName: String(description?.name || "").trim(),
+      imageUrl: getDescriptionImageUrl(description),
+      ...(recentHistory || {}),
+    };
   }
 
   export function parseMarketListingSnapshotFromHtml(listingHtml, marketHashName, options = {}) {
-    return parseMarketListingSnapshot(
-      getRenderQueries(listingHtml),
-      marketHashName,
-      options
-    );
+    return parseMarketListingSnapshot(getListingData(listingHtml, marketHashName, options));
   }
 
   export function parseMarketOrderbookFromListingHtml(listingHtml, marketHashName) {
@@ -182,16 +137,8 @@ import { parseCompactBuyOrderLevels } from "../services/order-wall.js";
     return snapshot;
   }
 
-  function parseMarketOrderDepth(queries, marketHashName, { sell, appid }) {
+  function parseMarketOrderDepth(orderbook, { sell }) {
     const levelsKey = sell ? "rgCompactSellOrders" : "rgCompactBuyOrders";
-    const orderbookQuery = findTargetQuery(
-      queries,
-      marketHashName,
-      "orderbook",
-      data => data && Array.isArray(data[levelsKey]),
-      appid
-    );
-    const orderbook = orderbookQuery?.state?.data;
     if (!orderbook) return null;
     const highestBuyMinor = parseCount(orderbook.amtMaxBuyOrder);
     const lowestSellValue = parseCount(orderbook.amtMinSellOrder);
@@ -221,18 +168,31 @@ import { parseCompactBuyOrderLevels } from "../services/order-wall.js";
   }
 
   export function parseMarketOrderDepthFromListingHtml(listingHtml, marketHashName, options = {}) {
-    return parseMarketOrderDepth(getRenderQueries(listingHtml), marketHashName, options);
+    return parseMarketOrderDepth(getListingData(listingHtml, marketHashName, { ...options, includeHistory: false }).orderbook, options);
   }
 
   export function parseMarketListingWithDepthFromHtml(listingHtml, marketHashName, options = {}) {
-    const queries = getRenderQueries(listingHtml);
+    const data = getListingData(listingHtml, marketHashName, options);
+    return { snapshot: parseMarketListingSnapshot(data), depth: parseMarketOrderDepth(data.orderbook, options) };
+  }
+
+  export async function fetchMarketListing(queue, marketHashName, options = {}) {
+    const appid = Number(options.appid ?? 753);
+    const page = await queue.fetch(getMarketListingUrl(marketHashName, appid) + "?l=english", { requestPolicy: "default" });
+    if (page?.status >= 400) throw page;
+    const data = getListingData(page?.text, marketHashName, options);
+    if (!data.orderbook && data.description?.market_bucket_group_id && data.description.market_hash_name === marketHashName) {
+      const params = new URLSearchParams({ q: "Load", qp: JSON.stringify([appid, marketHashName]) });
+      const reply = await queue.fetch("https://steamcommunity.com/market/orderbook?" + params, {
+        requestPolicy: "default", headers: { "x-valve-request-type": "queryAction" },
+      });
+      if (reply?.status >= 400) throw reply;
+      const result = reply?.data?.data;
+      if (result?.success === true) data.orderbook = result.data;
+    }
     return {
-      snapshot: parseMarketListingSnapshot(
-        queries,
-        marketHashName,
-        options
-      ),
-      depth: parseMarketOrderDepth(queries, marketHashName, options),
+      snapshot: parseMarketListingSnapshot(data),
+      depth: options.includeDepth ? parseMarketOrderDepth(data.orderbook, options) : null,
     };
   }
 

@@ -102,8 +102,10 @@ test("order caches reject conflicting currencies and keep legacy AUD values in t
   const item = { appid: "10", currencyId: 21, currencyCode: "STEAM-21", cachedAt: now, cards: [{ currencyId: 21 }] };
   const saved = normalizeOrderResult(item, now, 21);
   assert.equal(saved.currencyCode, "AUD");
+  assert.equal("cardPrices" in saved, false);
   assert.equal(normalizeOrderResult(item, now, 1), null);
   assert.equal(normalizeOrderResult({ ...item, cards: [{ currencyId: 23 }] }, now, 21), null);
+  assert.equal(normalizeOrderResult({ ...item, cardPrices: [{ currencyId: 23 }] }, now, 21), null);
   assert.equal(normalizeOrderResult({ ...item, currencyCode: "USD" }, now, 21), null);
   const index = new Map([["10_0", saved]]);
   state.currencyContext = { currencyId: 1 };

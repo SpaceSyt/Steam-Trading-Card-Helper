@@ -1,4 +1,5 @@
 import { state } from "../state.js";
+import { summarizeProcessingItem } from "../services/processed-assets.js";
 
 import { RequestQueue } from "../request/queue.js";
 
@@ -21,12 +22,10 @@ import { persistMarketObservations } from "../services/market-observations.js";
 
 import { isGemSackDescription, isLooseGemDescription, getCardGameAppid, getCardGameName, getCommunityItemType, getCommunityItemCategory, getDescriptionImageUrl, getDescriptionColor, getAssetAmount, parseGemValueFromDescription, parseGooValueParams, getDescriptionKey, isPointsShopCommunityItemDescription } from "../parsers/inventory.js";
 
-import { getGemBreakEvenBuyerPrice, getGemSackSellerNetCents } from "../utils/market-fees.js";
+import { getGemSackSellerNetCents } from "../utils/market-fees.js";
 
 import { applyItemRecommendation } from "../services/item-recommendation.js";
 import { isItemCollected } from "../services/item-collection.js";
-
-import { summarizeAssetIds } from "../parsers/inventory.js";
 
 import {
   isPriceOverviewProbeBlocked,
@@ -37,7 +36,7 @@ import {
 import { grindStatus } from "../status-controllers.js";
 import { enableTileDragSelection } from "../ui/checkbox-drag.js";
 import { appendInventoryTileText, createInventoryTile, renderInventoryTiles, createFrameScheduler } from "../utils/dom.js";
-import { countSelected, pruneSelection, setItemsSelected } from "../utils/selection.js";
+import { countSelected, getInventoryResultKey as getGrindResultKey, pruneSelection, setItemsSelected } from "../utils/selection.js";
 import { getProcessingDecorationCategories } from "../services/processing-mode.js";
 import { syncProcessingView } from "../ui/processing-view.js";
 import {
@@ -67,22 +66,8 @@ const { log: grindLog, setStatus: setGrindStatus, setProgress: setGrindProgress,
     return !!appid && readBlacklistAppids().has(String(appid));
   }
 
-  export function addGrindItem(groupMap, asset, description, amount, source, gemValue, pointsShop = false, category = "") {
-    if (!description || amount <= 0) return "skipped";
-    if (isGemSackDescription(description) || isLooseGemDescription(description)) return "gem";
-
-    const unitGemValue = Math.max(0, parseInt(gemValue, 10) || 0);
-    if (unitGemValue <= 0 && !pointsShop) return "noGemValue";
-
-    const appid = getCardGameAppid(description);
-    if (isBlacklistedAppid(appid)) return "blacklisted";
-
-    const marketHashName = String(description.market_hash_name || "").trim();
-    const key = [
-      appid || "0",
-      marketHashName || getDescriptionKey(description),
-      source,
-    ].join("|");
+  function addGrindItem(groupMap, candidate, gemValue) {
+    const { key, appid, marketHashName, asset, description, assetAmount, pointsShop, category } = candidate;
     let item = groupMap.get(key);
     if (!item) {
       item = {
@@ -96,63 +81,40 @@ const { log: grindLog, setStatus: setGrindStatus, setProgress: setGrindProgress,
         imageUrl: getDescriptionImageUrl(description),
         nameColor: getDescriptionColor(description, "name_color"),
         backgroundColor: getDescriptionColor(description, "background_color"),
-        gemValue: unitGemValue,
+        gemValue,
         quantity: 0,
-        totalGems: 0,
-        marketableCount: 0,
-        tradableCount: 0,
-        pointsShopCount: 0,
-        source,
         descriptionKey: getDescriptionKey(description),
         assets: [],
       };
       groupMap.set(key, item);
     }
-    if (unitGemValue > item.gemValue) item.gemValue = unitGemValue;
-    if (!item.category && category) item.category = category;
+    if (gemValue > item.gemValue) item.gemValue = gemValue;
     if (!item.gameName) item.gameName = getCardGameName(description);
 
-    const marketable = Number(description.marketable) === 1;
-    const tradable = Number(description.tradable) === 1;
-    item.quantity += amount;
-    item.totalGems += amount * unitGemValue;
-    if (marketable) item.marketableCount += amount;
-    if (tradable) item.tradableCount += amount;
-    if (pointsShop) item.pointsShopCount += amount;
+    item.quantity += assetAmount;
     item.assets.push({
       assetid: String(asset.assetid || ""),
       contextid: String(asset.contextid || "6"),
-      amount,
-      originalAmount: getAssetAmount(asset),
-      marketable,
-      tradable,
+      amount: assetAmount,
+      originalAmount: assetAmount,
+      pendingQuantity: asset.pendingQuantity,
+      marketable: Number(description.marketable) === 1,
+      tradable: Number(description.tradable) === 1,
       pointsShop,
     });
-    return "added";
   }
 
-  export function selectDuplicateSurplusItem(item, reserveCopies, preferPointsShop = false) {
-    const sourceAssets = item.assets || [];
-    const inventoryCount = (item.assets || []).reduce(
-      (sum, asset) => sum + Math.max(0, Number(asset.amount) || 0),
-      0
-    );
-    const hasPointsShopCopy = sourceAssets.some(asset => asset.pointsShop);
-    const reserveAtLeastOnePointsShop = preferPointsShop
-      && inventoryCount > 1
-      && hasPointsShopCopy;
-    const reservedCount = Math.min(
-      inventoryCount,
-      Math.max(
-        0,
-        Math.floor(Number(reserveCopies) || 0),
-        reserveAtLeastOnePointsShop ? 1 : 0
-      )
-    );
-    let remaining = Math.max(0, inventoryCount - reservedCount);
-    if (remaining <= 0) return null;
+  function selectDuplicateSurplusItem(item, reserveCopies, preferPointsShop) {
+    const sourceAssets = item.assets;
+    const inventoryCount = item.quantity;
+    const pendingQuantity = sourceAssets.reduce((sum, asset) => sum + (asset.pendingQuantity || 0), 0);
+    const available = inventoryCount - pendingQuantity;
+    const keepPointsCopy = preferPointsShop && available > 1 && sourceAssets.some(asset => asset.pointsShop);
+    const reservedCount = Math.min(available, Math.max(reserveCopies, Number(keepPointsCopy)));
+    let remaining = available - reservedCount;
+    if (!remaining && !pendingQuantity) return null;
 
-    const assets = [...(item.assets || [])]
+    const assets = [...sourceAssets]
       .sort((left, right) => {
         const marketCompare = Number(right.marketable) - Number(left.marketable);
         if (marketCompare) return marketCompare;
@@ -166,10 +128,10 @@ const { log: grindLog, setStatus: setGrindStatus, setProgress: setGrindProgress,
         return String(left.assetid || "").localeCompare(String(right.assetid || ""), "en");
       })
       .flatMap(asset => {
-        if (remaining <= 0) return [];
-        const amount = Math.min(Math.max(0, Number(asset.amount) || 0), remaining);
+        const pending = asset.pendingQuantity || 0;
+        const amount = Math.min(Math.max(0, Number(asset.amount) - pending || 0), remaining);
         remaining -= amount;
-        return amount > 0 ? [{ ...asset, amount }] : [];
+        return amount || pending ? [{ ...asset, amount: amount + pending }] : [];
       });
     const usableAssets = preferPointsShop
       ? assets.filter(asset => !asset.pointsShop)
@@ -177,35 +139,24 @@ const { log: grindLog, setStatus: setGrindStatus, setProgress: setGrindProgress,
     const quantity = usableAssets.reduce((sum, asset) => sum + asset.amount, 0);
     if (quantity <= 0) return null;
 
-    return {
+    return summarizeProcessingItem({
       ...item,
       inventoryCount,
       reservedCount,
       quantity,
-      totalGems: quantity * item.gemValue,
-      marketableCount: usableAssets.reduce(
-        (sum, asset) => sum + (asset.marketable ? asset.amount : 0),
-        0
-      ),
-      tradableCount: usableAssets.reduce(
-        (sum, asset) => sum + (asset.tradable ? asset.amount : 0),
-        0
-      ),
-      pointsShopCount: usableAssets.reduce(
-        (sum, asset) => sum + (asset.pointsShop ? asset.amount : 0),
-        0
-      ),
       assets: usableAssets,
-    };
+    });
   }
 
   export async function loadGrindInventoryItems(steamId, queue, snapshot) {
     const groupMap = new Map();
+    const candidates = [];
+    const inventoryCounts = new Map();
+    const pendingGroups = new Set();
     const gemValues = new Map();
     const reserveCopies = Math.max(0, Math.floor(Number(state.cfg.grindReserveCopies) || 0));
     const preferPointsShopItems = !!state.cfg.grindIncludePointsShopItems;
     const itemCategories = getProcessingDecorationCategories(state.cfg.surplusItemMode);
-    let page = 0;
     let totalInventoryCount = 0;
     let totalAssetsSeen = 0;
     const skipped = {
@@ -219,23 +170,23 @@ const { log: grindLog, setStatus: setGrindStatus, setProgress: setGrindProgress,
     for await (const inventoryPage of readInventoryPages(steamId, queue, {
       snapshot,
       shouldStop: () => state.grindStopRequested,
-      onPage: number => setGrindStatus(`读取库存第 ${number} 页`),
+      onPage: number => setGrindProgress(0, 1, `读取库存第 ${number} 页`),
     })) {
-      page++;
       totalInventoryCount = inventoryPage.totalInventoryCount || totalInventoryCount;
       const { assets, descriptions } = inventoryPage;
       totalAssetsSeen += assets.length;
-      const candidates = [];
       for (const asset of assets) {
         if (state.grindStopRequested) break;
         const description = descriptions.get(getDescriptionKey(asset));
         if (!description) continue;
         const assetAmount = getAssetAmount(asset);
+        if (!assetAmount) continue;
         if (isGemSackDescription(description) || isLooseGemDescription(description)) {
           skipped.gems += assetAmount;
           continue;
         }
-        if (isBlacklistedAppid(getCardGameAppid(description))) {
+        const appid = getCardGameAppid(description);
+        if (isBlacklistedAppid(appid)) {
           skipped.blacklisted += assetAmount;
           continue;
         }
@@ -248,36 +199,25 @@ const { log: grindLog, setStatus: setGrindStatus, setProgress: setGrindProgress,
           skipped.pointsShop += assetAmount;
           continue;
         }
-        candidates.push({ asset, description, assetAmount, pointsShop, category });
+        const marketHashName = String(description.market_hash_name || "").trim();
+        const key = `${appid || "0"}|${marketHashName || getDescriptionKey(description)}`;
+        inventoryCounts.set(key, (inventoryCounts.get(key) || 0) + assetAmount);
+        if (asset.pendingQuantity) pendingGroups.add(key);
+        candidates.push({ key, appid, marketHashName, asset, description, assetAmount, pointsShop, category });
       }
-      await runWithConcurrency(
-        candidates,
-        getOtherRequestConcurrency(state.cfg),
-        async ({ asset, description, assetAmount, pointsShop, category }) => {
-          if (state.grindStopRequested) return;
-          const gemValue = pointsShop ? 0 : parseGemValueFromDescription(description)
-            || await fetchItemTypeGemValue(parseGooValueParams(description), queue, gemValues);
-          const result = addGrindItem(
-            groupMap,
-            asset,
-            description,
-            assetAmount,
-            "item",
-            gemValue,
-            pointsShop,
-            category
-          );
-          if (result === "noGemValue") skipped.noGemValue += assetAmount;
-          else if (result === "blacklisted") skipped.blacklisted += assetAmount;
-          else if (result === "gem") skipped.gems += assetAmount;
-        }
-      );
-
-      grindLog(
-        `库存第 ${page} 页：读取 ${assets.length} 件，累计候选 ${groupMap.size} 种`,
-        "info"
-      );
     }
+    await runWithConcurrency(candidates, getOtherRequestConcurrency(state.cfg), async candidate => {
+      if (state.grindStopRequested) return;
+      const { key, asset, description, assetAmount, pointsShop } = candidate;
+      if (inventoryCounts.get(key) <= reserveCopies && !pendingGroups.has(key)) {
+        skipped.reserved += assetAmount;
+        return;
+      }
+      const gemValue = pointsShop || asset.pendingQuantity === assetAmount ? 0 : parseGemValueFromDescription(description)
+        || await fetchItemTypeGemValue(parseGooValueParams(description), queue, gemValues);
+      if (!gemValue && !pointsShop && !asset.pendingQuantity) skipped.noGemValue += assetAmount;
+      else if (!isBlacklistedAppid(candidate.appid)) addGrindItem(groupMap, candidate, gemValue);
+    });
 
     const items = [...groupMap.values()].flatMap(item => {
       const surplus = selectDuplicateSurplusItem(item, reserveCopies, preferPointsShopItems);
@@ -299,50 +239,67 @@ const { log: grindLog, setStatus: setGrindStatus, setProgress: setGrindProgress,
     };
   }
 
-  export function applyGrindRecommendation(item, gemSackPriceCents) {
-    return applyItemRecommendation(item, gemSackPriceCents);
+  async function loadMarketableItems(app, steamId, queue) {
+    const items = new Map();
+    const contexts = Object.values(app.rgContexts).filter(context =>
+      /^\d+$/.test(context.id) && !context.hide_context && Number(context.asset_count) !== 0
+    );
+    await runWithConcurrency(contexts, getOtherRequestConcurrency(state.cfg), async context => {
+      const contextid = String(context.id);
+      for await (const { assets, descriptions } of readInventoryPages(steamId, queue, {
+        appid: String(app.appid), contextid, shouldStop: () => state.grindStopRequested,
+      })) {
+        for (const asset of assets) {
+          const description = descriptions.get(getDescriptionKey(asset));
+          const hash = description?.market_hash_name;
+          const marketable = Number(description?.marketable) === 1;
+          const originalAmount = getAssetAmount(asset);
+          const amount = marketable ? originalAmount : asset.pendingQuantity;
+          if (!hash || !amount || !asset.assetid) continue;
+          let item = items.get(hash);
+          if (!item) {
+            item = {
+              category: "market", marketAppid: String(app.appid), marketHashName: hash,
+              gameName: app.name, itemName: description.name || hash, publisherFeeRate: description.market_fee,
+              imageUrl: getDescriptionImageUrl(description), nameColor: getDescriptionColor(description, "name_color"),
+              quantity: 0, assets: [],
+            };
+            items.set(hash, item);
+          }
+          item.assets.push({ assetid: String(asset.assetid), contextid, amount, originalAmount, marketable,
+            pendingQuantity: asset.pendingQuantity });
+          item.quantity += amount;
+        }
+      }
+    });
+    return [...items.values()].map(summarizeProcessingItem);
   }
 
   export function getVisibleGrindResults() {
     const categories = getProcessingDecorationCategories(state.cfg.surplusItemMode);
     return (state.grindResults || []).filter(item => {
+      if (item.category === "market") return !!state.processingApp;
       const category = item.category || "background";
       if (!categories.includes(category)) return false;
       if (isItemCollected(item, category)) return false;
-      if (state.cfg.surplusOnlyRecommended && item.recommendationKey !== "grind") return false;
-      if (state.cfg.surplusOnlyTradable && item.tradableCount <= 0) return false;
+      if (state.cfg.surplusOnlyRecommended && !item.processed && item.recommendationKey !== "grind") return false;
+      if (state.cfg.surplusOnlyMarketable && !item.marketableCount && !item.processed) return false;
       return true;
     });
   }
 
-  export function getGrindResultKey(item) {
-    const assetKey = (item.assets || [])
-      .map(asset => `${asset.assetid || ""}x${asset.amount ?? ""}`)
-      .join(",");
-    return [
-      "item",
-      item.appid || "",
-      item.marketHashName || item.itemName || "",
-      item.gemValue || 0,
-      item.source || "",
-      assetKey,
-    ].join("|");
-  }
+  export { getGrindResultKey };
 
   export function getSelectedGrindResults() {
     return (state.grindResults || []).filter(item =>
-      state.selectedGrindResults.has(getGrindResultKey(item))
+      !item.processed && state.selectedGrindResults.has(getGrindResultKey(item))
       && !isItemCollected(item, item.category || "background")
     );
   }
 
   export function setAllVisibleGrindSelection(selected) {
-    setItemsSelected(state.selectedGrindResults, getVisibleGrindResults(), getGrindResultKey, selected);
+    setItemsSelected(state.selectedGrindResults, getVisibleGrindResults().filter(item => !item.processed), getGrindResultKey, selected);
     renderGrindResults();
-  }
-
-  function pruneSelectedGrindResults(visible) {
-    pruneSelection(state.selectedGrindResults, visible, getGrindResultKey);
   }
 
   export function updateGrindSummary(visible = getVisibleGrindResults()) {
@@ -355,7 +312,7 @@ const { log: grindLog, setStatus: setGrindStatus, setProgress: setGrindProgress,
       return;
     }
 
-    const recommended = (state.grindResults || []).filter(item => item.recommendationKey === "grind");
+    const recommended = visible.filter(item => !item.processed && item.recommendationKey === "grind");
     const visibleQuantity = visible.reduce((sum, item) => sum + item.quantity, 0);
     const recommendedQuantity = recommended.reduce((sum, item) => sum + item.quantity, 0);
     const recommendedGems = recommended.reduce((sum, item) => sum + item.totalGems, 0);
@@ -365,10 +322,9 @@ const { log: grindLog, setStatus: setGrindStatus, setProgress: setGrindProgress,
       ? `宝石袋 ${formatMoney(gemPrice.priceCents)} / 税后 ${formatMoney(getGemSackSellerNetCents(gemPrice.priceCents))}`
       : "暂无宝石袋价格";
     summary.innerHTML =
-      `显示 <b>${visible.length}</b> 种 / <b>${visibleQuantity}</b> 件 · ` +
-      `建议分解 <b>${recommended.length}</b> 种 / <b>${recommendedQuantity}</b> 件 · ` +
-      `预计 <b>${formatInt(recommendedGems)}</b> 宝石 · ` +
-      `已选择 <b>${selectedCount}</b> 项 · ${priceText}`;
+      `显示 <b>${visible.length}</b> 种 / <b>${visibleQuantity}</b> 件` +
+      (selectedCount ? ` · 已选择 <b>${selectedCount}</b> 项` : "") +
+      (state.processingApp ? "" : ` · 建议分解 <b>${recommendedQuantity}</b> 件 · <b>${formatInt(recommendedGems)}</b> 宝石 · ${priceText}`);
     syncProcessingView();
   }
 
@@ -390,12 +346,8 @@ const { log: grindLog, setStatus: setGrindStatus, setProgress: setGrindProgress,
     });
 
     const visible = getVisibleGrindResults();
-    pruneSelectedGrindResults(visible);
+    pruneSelection(state.selectedGrindResults, visible.filter(item => !item.processed), getGrindResultKey);
     renderInventoryTiles(list, visible, state.selectedGrindResults, getGrindResultKey, (item, key) => {
-      const assetSummary = summarizeAssetIds(item.assets.map(asset => ({
-        assetid: asset.assetid,
-        selectedAmount: asset.amount,
-      })));
       const marketText = item.priceCents
         ? formatMoney(item.priceCents)
         : item.marketHashName && item.marketableCount > 0
@@ -408,18 +360,16 @@ const { log: grindLog, setStatus: setGrindStatus, setProgress: setGrindProgress,
         ? formatMoney(item.breakEvenPriceCents)
         : "—";
 
-      const title = [
+      const saleOnly = item.category === "market";
+      const label = item.itemName || item.marketHashName;
+      const title = item.processed ? label : saleOnly ? `${item.itemName}\n可出售 ${item.quantity}` : [
         `${item.gameName || "未知游戏"} · ${item.itemName || item.marketHashName || "未知物品"}`,
         `类型 ${item.type || "物品"}；库存 ${item.inventoryCount}，保留 ${item.reservedCount}，多余 ${item.quantity}`,
-        item.pointsShopCount ? `多余数量中含点数商店类副本 ${item.pointsShopCount} 件` : "",
         `${item.gemValue} 宝石/件，共 ${formatInt(item.totalGems)} 宝石`,
         `市场 ${marketText}${marketTitle ? `；${marketTitle}` : ""}`,
         `分解临界 ${breakEvenText}`,
         item.recommendationReason ? `建议：${item.recommendationLabel || "—"}，${item.recommendationReason}` : "",
-        "按住并拖动可连续选择或取消",
-        assetSummary.title ? `资产ID:\n${assetSummary.title}` : "",
       ].filter(Boolean).join("\n");
-      const label = item.itemName || item.marketHashName;
       const tile = createInventoryTile({
         key,
         selected: state.selectedGrindResults?.has(key),
@@ -430,9 +380,11 @@ const { log: grindLog, setStatus: setGrindStatus, setProgress: setGrindProgress,
         nameColor: item.nameColor,
         backgroundColor: item.backgroundColor,
       });
-      appendInventoryTileText(tile, "span", "stch-inv-badge", item.priceCents ? formatMoney(item.priceCents) : `x${item.quantity}`, marketTitle || "数量");
-      appendInventoryTileText(tile, "span", `stch-inv-badge stch-inv-badge-left ${item.recommendationClass || ""}`.trim(), item.recommendationLabel || "—", item.recommendationReason || "");
-      appendInventoryTileText(tile, "span", "stch-inv-gems", `${formatInt(item.totalGems)} 宝石`, `${item.gemValue} 宝石/件`);
+      appendInventoryTileText(tile, "span", "stch-inv-badge", item.priceCents ? formatMoney(item.priceCents) : `x${item.quantity || item.processedQuantity}`, marketTitle || "数量");
+      if (!saleOnly && !item.processed) {
+        appendInventoryTileText(tile, "span", `stch-inv-badge stch-inv-badge-left ${item.recommendationClass || ""}`.trim(), item.recommendationLabel || "—", item.recommendationReason || "");
+        appendInventoryTileText(tile, "span", "stch-inv-gems", `${formatInt(item.totalGems)} 宝石`, `${item.gemValue} 宝石/件`);
+      }
       appendInventoryTileText(tile, "div", "stch-inv-name", label || "未知物品");
 
       return tile;
@@ -446,7 +398,7 @@ const { log: grindLog, setStatus: setGrindStatus, setProgress: setGrindProgress,
     if (isPriceOverviewProbeBlocked(state.surplusScanning || state.grindScanning)) return;
 
     if (location.hostname !== "steamcommunity.com") {
-      grindLog("请在 Steam 社区徽章页或库存页使用多余物品处理", "warn");
+      grindLog("请在 Steam 社区徽章页或库存页使用物品处理", "warn");
       return;
     }
 
@@ -484,69 +436,55 @@ const { log: grindLog, setStatus: setGrindStatus, setProgress: setGrindProgress,
     const marketRecords = [];
 
     try {
-      grindLog("【阶段 1/3】读取宝石袋市场价格");
-      setGrindProgress(0, 1, "阶段1: 读取宝石价格");
-      const gemPrice = await loadSidebarGemPrice(htmlQueue);
-      state.grindGemPrice = gemPrice;
-      if (gemPrice.priceCents) {
-        const sackNet = getGemSackSellerNetCents(gemPrice.priceCents);
-        const breakEven10 = getGemBreakEvenBuyerPrice(10, gemPrice.priceCents);
-        grindLog(
-          `宝石袋 ${gemPrice.source} ${formatMoney(gemPrice.priceCents)}，税后到手约 ${formatMoney(sackNet)}；10宝石临界价 ${formatMoney(breakEven10)}`,
-          "ok"
-        );
-      } else {
-        grindLog("宝石袋价格不可用；继续检测，但不会给出分解或出售建议", "warn");
+      if (state.processingApp) {
+        setGrindProgress(0, 1, "正在读取库存");
+        state.grindResults = await loadMarketableItems(state.processingApp, steamId, otherQueue);
+        grindLog(state.grindStopRequested ? "已停止扫描" : `可出售物品 ${state.grindResults.length} 种`);
+        return;
       }
-
-      const itemModeLabel = getProcessingDecorationCategories(state.cfg.surplusItemMode)
-        .map(category => category === "emoticon" ? "表情" : "背景")
-        .join("和");
-      grindLog(`本次分析${itemModeLabel}类社区物品`, "info");
-
-      grindLog("【阶段 2/3】读取社区库存并识别可分解物品");
-      setGrindProgress(0, 1, "阶段2: 读取库存");
+      setGrindProgress(0, 1, "正在读取库存");
       const inventory = await loadGrindInventoryItems(steamId, otherQueue, options.inventorySnapshot);
       if (state.grindStopRequested) {
         grindLog("已停止扫描", "warn");
         return;
       }
 
-      grindLog(
-        `库存读取完成：库存 ${inventory.totalInventoryCount || inventory.totalAssetsSeen} 件，` +
-        `候选 ${inventory.items.length} 种；` +
-        `跳过无宝石值 ${inventory.skipped.noGemValue} 件，` +
-        `默认保留 ${inventory.skipped.reserved} 件，` +
-        (state.cfg.grindIncludePointsShopItems
-          ? "优先保留点数商店副本，"
-          : `跳过点数商店类 ${inventory.skipped.pointsShop} 件，`) +
-        `游戏黑名单 ${inventory.skipped.blacklisted} 件`,
-        "ok"
-      );
+      const { noGemValue, reserved, pointsShop, blacklisted } = inventory.skipped;
+      grindLog([
+        `库存 ${inventory.totalInventoryCount || inventory.totalAssetsSeen} 件，候选 ${inventory.items.length} 种`,
+        noGemValue && `无宝石值 ${noGemValue} 件`,
+        reserved && `保留 ${reserved} 件`,
+        pointsShop && `跳过点数商店物品 ${pointsShop} 件`,
+        blacklisted && `黑名单 ${blacklisted} 件`,
+      ].filter(Boolean).join(" · "), "ok");
 
       if (inventory.items.length === 0) {
-        renderGrindResults();
         grindLog("没有找到可用于分解建议的物品", "warn");
         return;
       }
 
-      grindLog("【阶段 3/3】查询市场价格并计算建议");
-      const pricedCandidates = inventory.items.filter(item => item.marketHashName && item.marketableCount > 0);
+      const toPrice = inventory.items.filter(item => !item.processed);
+      state.grindResults = inventory.items.filter(item => item.processed);
+      if (!toPrice.length) return;
+      setGrindProgress(0, 1, "查询宝石袋价格");
+      const gemPrice = await loadSidebarGemPrice(htmlQueue);
+      state.grindGemPrice = gemPrice;
+      if (!gemPrice.priceCents) grindLog("宝石袋价格不可用；继续检测，但不会给出分解或出售建议", "warn");
+      const pricedCandidates = toPrice.filter(item => item.marketHashName && item.marketableCount > 0);
       let priced = 0;
       let failed = 0;
 
       let completed = 0;
       await runWithConcurrency(
-        inventory.items,
+        toPrice,
         getHtmlRequestConcurrency(cfg),
         async item => {
           if (state.grindStopRequested) return;
           setGrindProgress(
             completed,
-            inventory.items.length,
-            `阶段3: ${completed + 1}/${inventory.items.length} · ${item.itemName || item.marketHashName}`
+            toPrice.length,
+            `查价 ${completed + 1}/${toPrice.length} · ${item.itemName || item.marketHashName}`
           );
-          setGrindStatus(`查询价格: ${item.itemName || item.marketHashName}`);
 
           if (item.marketHashName && item.marketableCount > 0) {
             const price = await priceCard(item.marketHashName, htmlQueue, {
@@ -554,11 +492,12 @@ const { log: grindLog, setStatus: setGrindStatus, setProgress: setGrindProgress,
               persistMarketCache: false,
             });
             if (price?.record) marketRecords.push(price.record);
+            item.marketRecord = price.record;
             item.volume = price.record?.volume ?? null;
             if (isPriceCardPriced(price)) {
               item.priceCents = price.lowestSellCents;
               item.medianCents = price.medianCents;
-              item.priceSource = price.priceSource === "lowest" ? "在售最低" : "平均价格";
+              item.priceSource = price.priceSource === "lowest" ? "在售最低" : "成交中位价";
               priced++;
             } else if (isPriceCardNoPrice(price)) {
               item.priceSource = "无可用价格";
@@ -573,7 +512,7 @@ const { log: grindLog, setStatus: setGrindStatus, setProgress: setGrindProgress,
             item.priceLookupFailed = true;
           }
 
-          applyGrindRecommendation(item, gemPrice.priceCents);
+          applyItemRecommendation(item, gemPrice.priceCents);
           state.grindResults.push(item);
           completed++;
           if (completed === 1 || completed % 5 === 0) renderGrindResults();
@@ -598,8 +537,8 @@ const { log: grindLog, setStatus: setGrindStatus, setProgress: setGrindProgress,
         const recommendedQuantity = recommended.reduce((sum, item) => sum + item.quantity, 0);
         const recommendedGems = recommended.reduce((sum, item) => sum + item.totalGems, 0);
         grindLog(
-          `扫描完成：查价 ${priced}/${pricedCandidates.length} 种，失败 ${failed} 种；` +
-          `建议分解 ${recommended.length} 种 / ${recommendedQuantity} 件 / ${formatInt(recommendedGems)} 宝石`,
+          `扫描完成：查价 ${priced}/${pricedCandidates.length} 种，建议分解 ${recommended.length} 种 / ${recommendedQuantity} 件 / ${formatInt(recommendedGems)} 宝石`
+          + (failed ? `，查价失败 ${failed} 种` : ""),
           failed ? "warn" : "ok"
         );
       }

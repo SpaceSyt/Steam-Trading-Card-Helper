@@ -3,5 +3,5 @@ if (window.location.pathname.startsWith("/tradeoffer/")) {
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start, { once: true });
   else start();
 } else {
-  void import("../index.js");
+  void import("../browser.js");
 }

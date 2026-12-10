@@ -12,7 +12,6 @@ export const DATA_BACKUP_STORAGE_KEYS = Object.freeze([
   "stch_item_collection",
   "stch_sidebar_gem_price",
   "stch_sidebar_pinned",
-  "stch_onboarding_seen",
 ]);
 
 function isObject(value) {
@@ -30,7 +29,7 @@ function normalizeBackup(value) {
   }
 
   const unknownKeys = Object.keys(value.storage)
-    .filter(key => !DATA_BACKUP_STORAGE_KEYS.includes(key));
+    .filter(key => key !== "stch_onboarding_seen" && !DATA_BACKUP_STORAGE_KEYS.includes(key));
   if (unknownKeys.length) {
     throw new Error(`备份包含未知数据项：${unknownKeys.join(", ")}`);
   }

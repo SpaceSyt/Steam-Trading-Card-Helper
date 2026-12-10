@@ -17,7 +17,8 @@ globalThis.GM_getValue = (_key, fallback) => fallback;
 globalThis.GM_setValue = () => {};
 
 const { state } = await import("../../src/state.js");
-const { startSurplusScan } = await import("../../src/features/surplus.js");
+const { getSurplusResultKey, startSurplusScan, updateSurplusSummary } = await import("../../src/features/surplus.js");
+const { loadGrindInventoryItems } = await import("../../src/features/grind.js");
 
 function card(itemType, name, value = "") {
   return {
@@ -30,6 +31,61 @@ function card(itemType, name, value = "") {
     ],
   };
 }
+
+test("card summary describes the remaining copies and current selection", t => {
+  const summary = {};
+  const row = { style: {} };
+  t.mock.method(document, "getElementById", id =>
+    id === "stch-surplus-summary" ? summary : id === "stch-surplus-summary-row" ? row : null);
+  const previous = state.cfg;
+  state.cfg = { ...previous, surplusKeepMaxLevelCards: true };
+  const item = { appid: 730, marketHashName: "730-SWAT", surplusCount: 12, marketableCount: 12 };
+  const processed = { appid: 730, marketHashName: "730-FBI", surplusCount: 0, marketableCount: 0, processedQuantity: 3 };
+  const key = getSurplusResultKey(item);
+  t.after(() => { state.cfg = previous; state.selectedSurplusResults.delete(key); });
+  function text(items) {
+    updateSurplusSummary(items);
+    return summary.innerHTML.replace(/<\/?b>/g, "");
+  }
+  assert.equal(text([item]), "共 1 个徽章 · 1 种卡牌 · 多余 12 张可出售");
+  state.selectedSurplusResults.add(key);
+  item.marketableCount = 11;
+  assert.equal(text([item, processed]), "共 1 个徽章 · 2 种卡牌 · 多余 12 张 · 1 张不可出售 · 已选择 1 项");
+  item.marketableCount = 0;
+  assert.match(text([item]), /多余 12 张不可出售/);
+  assert.equal(text([processed]), "共 1 个徽章 · 1 种卡牌 · 已处理 3 张");
+  state.cfg.surplusKeepMaxLevelCards = false;
+  assert.match(text([item]), /个卡牌组 · 1 种卡牌 · 12 张不可出售/);
+});
+
+test("decoration scanning queries only types with surplus across all inventory pages", async t => {
+  const previous = state.cfg;
+  state.cfg = { ...previous, surplusItemMode: "background", grindReserveCopies: 1 };
+  t.after(() => { state.cfg = previous; });
+  const lookups = [];
+  const queue = { async fetch(rawUrl) {
+    const url = new URL(rawUrl);
+    if (url.pathname.startsWith("/inventory/")) {
+      const second = url.searchParams.has("start_assetid");
+      const types = second ? ["2"] : ["1", "2"];
+      return { data: { success: 1, more_items: !second, last_assetid: "2",
+        assets: types.map(type => ({ classid: type, assetid: second ? "3" : type, amount: "1" })),
+        descriptions: types.map(type => ({
+          classid: type, market_fee_app: 730, marketable: 1, market_hash_name: `730-Background ${type}`,
+          tags: [{ category: "item_class", internal_name: "item_class_3" }],
+          actions: [{ link: `GetGooValue(1, 2, 730, ${type}, 0)` }],
+        })),
+      } };
+    }
+    lookups.push(url.searchParams.get("item_type"));
+    return { data: { success: 1, goo_value: 40 } };
+  } };
+  const { items, skipped } = await loadGrindInventoryItems("76561198000000000", queue);
+  assert.deepEqual(lookups, ["2"]);
+  assert.deepEqual(items.map(item => [item.marketHashName, item.quantity, item.totalGems]),
+    [["730-Background 2", 1, 40]]);
+  assert.equal(skipped.reserved, 2);
+});
 
 test("surplus scan compares per-card gem proceeds and leaves unavailable yields unknown", async t => {
   const cards = [card(2, "Anarchist"), card(3, "Balkan"), card(4, "FBI", "可分解为 40 宝石")];

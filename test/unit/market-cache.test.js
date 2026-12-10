@@ -275,6 +275,8 @@ test("stored bulk upsert persists multiple observations in one transaction", () 
     makeRecord({ marketHashName: "new", observedAt: 300 }),
     makeRecord({ marketHashName: "existing", observedAt: 400, lowestSellMinor: 20 }),
   ];
+  // Prototype.js on Steam aliases Array#entries to a copy of the values.
+  updates.entries = () => updates.slice();
   const options = { ttlMs: Infinity, maxEntries: 2 };
   const expected = updates.reduce(
     (cache, record) => pruneMarketCache(upsertMarketCache(cache, record), options),

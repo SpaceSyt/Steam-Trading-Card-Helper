@@ -11,7 +11,7 @@ import {
   toLegacyPriceResult,
 } from "../services/market-data.js";
 import { persistMarketObservations } from "../services/market-observations.js";
-import { getMarketListingUrl, parseMarketListingSnapshotFromHtml, parseMarketListingWithDepthFromHtml } from "./market-listing.js";
+import { fetchMarketListing } from "./market-listing.js";
 
 export const PRICE_CARD_OUTCOMES = Object.freeze({
   PRICED: "priced",
@@ -112,7 +112,6 @@ export function applyPriceCardResult(card, result, fallbackCurrencyId = null) {
   target.priceOutcome = normalized.outcome;
   target.currencyId = normalized.currencyId ?? fallbackCurrencyId;
   target.observedAt = normalized.observedAt ?? null;
-  target.marketRecord = normalized.record ?? null;
   delete target.priceErrorKind;
   delete target.priceErrorStatus;
 
@@ -203,14 +202,10 @@ export async function priceCard(marketHashName, queue, options = {}) {
     }
     const appid = String(options.appid || 753);
     try {
-      const listingUrl = getMarketListingUrl(normalizedMarketHashName, appid);
-      const listingResponse = await queue.fetch(listingUrl, { requestPolicy: "default" });
-      if (listingResponse?.status >= 400) throw listingResponse;
-      const html = listingResponse?.text || "";
-      const parseOptions = { appid: options.appid, includeHistory: Boolean(options.includeHistory || options.requireMedian || options.requireVolume) };
-      const { snapshot, depth } = options.includeBuyDepth
-        ? parseMarketListingWithDepthFromHtml(html, normalizedMarketHashName, parseOptions)
-        : { snapshot: parseMarketListingSnapshotFromHtml(html, normalizedMarketHashName, parseOptions) };
+      const { snapshot, depth } = await fetchMarketListing(queue, normalizedMarketHashName, {
+        appid: options.appid, includeDepth: options.includeBuyDepth,
+        includeHistory: Boolean(options.includeHistory || options.requireMedian || options.requireVolume),
+      });
       const observedAt = Date.now();
       if (snapshot && typeof options.onMetadata === "function") {
         options.onMetadata({

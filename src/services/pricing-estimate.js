@@ -9,7 +9,8 @@ function quantity(value) {
 
 /** Recalculate the three displayed totals from already available card data. */
 export function calculateResultPricingTotals(info, options = {}) {
-  if (info?.hasIncompletePricing) {
+  const minimumPriceMinor = positiveMinor(options.minimumPriceMinor);
+  if (info?.hasIncompletePricing || minimumPriceMinor === null) {
     return {
       completionCents: null,
       fullCents: null,
@@ -24,14 +25,6 @@ export function calculateResultPricingTotals(info, options = {}) {
   const adjustmentMinor = Number.isFinite(Number(options.adjustmentMinor))
     ? Math.round(Number(options.adjustmentMinor))
     : 0;
-  const minimumPriceMinor = positiveMinor(options.minimumPriceMinor);
-  if (minimumPriceMinor === null) {
-    return {
-      completionCents: null,
-      fullCents: null,
-      levelCents: null,
-    };
-  }
   const increment = positiveMinor(options.incrementMinor) ?? 1;
   const adjust = base => Math.max(minimumPriceMinor, Math.round((base + adjustmentMinor) / increment) * increment);
   const source = String(options.priceSource || "lowest");

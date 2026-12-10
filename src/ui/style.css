@@ -162,7 +162,7 @@
       width: 0;
       background: linear-gradient(90deg, #75b022, #66c0f4);
     }
-    .stch-sidebar-status {
+    .stch-sidebar-status:not(:empty) {
       color: #8f98a0;
       font-size: 12px;
       margin-top: 9px;
@@ -442,7 +442,12 @@
       font-size: 11px;
       font-family: inherit;
     }
-    .stch-game-row:hover { background: rgba(103,193,245,0.08); }
+    .stch-game-row:hover,
+    .stch-active-order-row:hover,
+    .stch-bl-row:hover { background: rgba(103,193,245,0.08); }
+    .stch-game-row[data-appid] { cursor: pointer; }
+    .stch-buy-link { text-decoration: underline; color: #66c0f4; cursor: pointer; }
+    .stch-sort-help { cursor: help; color: #8f98a0; font-size: 11px; }
     .stch-game-row.stch-order-covered { filter: grayscale(1); opacity: 0.45; }
     .stch-game-row .stch-appid {
       width: 56px;
@@ -552,15 +557,14 @@
       position: relative;
       z-index: 2;
     }
-    .stch-craft-list {
+    .stch-craft-list,
+    .stch-surplus-list,
+    .stch-order-page-list {
       flex: 1;
       min-height: 0;
       max-height: none;
     }
     .stch-order-page-list {
-      flex: 1;
-      min-height: 0;
-      max-height: none;
       width: 100%;
       box-sizing: border-box;
     }
@@ -599,22 +603,20 @@
     .stch-craft-row .stch-craft-status.ok { color: #75b022; }
     .stch-craft-row .stch-craft-status.warn { color: #ffc902; }
     .stch-craft-row .stch-craft-status.err { color: #c04040; }
-    .stch-craft-actions {
+    .stch-craft-actions,
+    .stch-bulk-actions {
       display: flex;
       align-items: center;
       gap: 10px;
       margin-left: auto;
     }
-    .stch-surplus-list {
-      flex: 1;
-      min-height: 0;
-      max-height: none;
-    }
     .stch-processing-results { display: contents; }
     .stch-processing-summary:empty { display: none; }
+    .stch-market-items .stch-community-only { display: none; }
+    #stch-inventory-app { max-width: 150px; }
     .stch-surplus-main-toolbar {
       gap: 12px;
-      flex-wrap: nowrap;
+      flex-wrap: wrap;
     }
     .stch-surplus-action-row {
       gap: 12px;
@@ -686,7 +688,12 @@
       box-shadow: inset 0 0 12px rgba(0, 0, 0, 0.32);
       user-select: none;
     }
-    .stch-inv-tile:hover {
+    .stch-inv-tile[aria-disabled="true"] {
+      filter: grayscale(1);
+      opacity: .65;
+      cursor: default;
+    }
+    .stch-inv-tile:not([aria-disabled="true"]):hover {
       border-color: #66c0f4;
       box-shadow: inset 0 0 14px rgba(102, 192, 244, 0.22), 0 0 0 1px rgba(102, 192, 244, 0.22);
     }
@@ -799,12 +806,6 @@
       align-items: center;
       gap: 10px;
       margin-bottom: 8px;
-    }
-    .stch-bulk-actions {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      margin-left: auto;
     }
     .stch-selected-count {
       color: #8f98a0;
@@ -964,7 +965,9 @@
       font-weight: bold;
     }
     .stch-active-order-header span:not(:first-child) { text-align: center; }
-    .stch-active-order-select-all { cursor: pointer; accent-color: #75b022; }
+    .stch-active-order-select-all,
+    .stch-active-order-cb,
+    .stch-bl-cb { cursor: pointer; accent-color: #75b022; }
     .stch-active-order-game-separator {
       position: sticky;
       top: 29px;
@@ -981,7 +984,6 @@
       border-bottom: 1px solid rgba(69,85,107,0.4);
       transition: background 100ms ease, box-shadow 100ms ease;
     }
-    .stch-active-order-row:hover { background: rgba(103,193,245,0.08); }
     .stch-active-order-row.selected {
       background: rgba(117,176,34,0.22);
       box-shadow: inset 4px 0 #8ed629, inset 0 0 0 1px rgba(142,214,41,0.45);
@@ -993,7 +995,6 @@
       justify-content: center;
       cursor: pointer;
     }
-    .stch-active-order-cb { cursor: pointer; accent-color: #75b022; }
     .stch-active-order-item {
       min-width: 0;
       display: flex;
@@ -1047,10 +1048,7 @@
 
     .stch-history-toolbar { flex-wrap: wrap; }
     .stch-history-source { width: 132px; }
-    .stch-history-card {
-      width: 330px;
-      max-width: 32vw;
-    }
+    .stch-history-card,
     .stch-history-manual {
       width: 330px;
       max-width: 32vw;
@@ -1100,7 +1098,6 @@
       border: 1px dashed #2a3f5a;
       background: rgba(0, 0, 0, 0.16);
     }
-    .stch-history-list-empty.error { color: #e06b65; }
     .stch-history-row {
       position: relative;
       display: grid;
@@ -1277,51 +1274,11 @@
       }
     }
 
-    .stch-onboarding {
-      position: absolute;
-      inset: 0;
-      z-index: 10;
-      display: flex;
-      flex-direction: column;
-      overflow-y: auto;
-      background: #1b2838;
-      padding: 24px 28px;
-    }
-    .stch-onboarding h3 {
-      margin: 0 0 8px;
-      color: #fff;
-      font-size: 22px;
-    }
-    .stch-onboarding-intro {
-      margin: 0 0 20px;
-      color: #8db7d7;
-      line-height: 1.7;
-    }
-    .stch-onboarding-step {
-      padding: 12px 0;
-      border-top: 1px solid #2a3f5a;
-      line-height: 1.65;
-    }
-    .stch-onboarding-step b {
-      display: block;
-      margin-bottom: 2px;
-      color: #fff;
-      font-size: 15px;
-    }
-    .stch-onboarding-note {
+    .stch-help {
       margin-top: 8px;
-      padding: 10px 12px;
-      border-left: 3px solid #ffc902;
-      background: rgba(0,0,0,0.2);
-      color: #c6d4df;
       line-height: 1.6;
     }
-    .stch-onboarding-actions {
-      display: flex;
-      justify-content: flex-end;
-      margin-top: auto;
-      padding-top: 20px;
-    }
+    .stch-help summary { cursor: pointer; }
 
     .stch-bl-form {
       display: flex;
@@ -1346,7 +1303,6 @@
       gap: 12px;
       font-size: 14px;
     }
-    .stch-bl-row:hover { background: rgba(103,193,245,0.08); }
     .stch-bl-row .stch-bl-id { width: 70px; color: #66c0f4; font-family: monospace; }
     .stch-bl-row .stch-bl-name { flex: 1; color: #e2e2e2; }
     .stch-bl-row .stch-bl-source { width: 50px; color: #8f98a0; font-size: 12px; text-align: center; }
@@ -1356,7 +1312,6 @@
     .stch-bl-row .stch-bl-fixed-col { width: 40px; color: #75b022; font-size: 12px; text-align: center; }
     .stch-bl-row .stch-bl-days { width: 45px; color: #8f98a0; font-size: 12px; text-align: center; }
     .stch-bl-row .stch-bl-cb-hd { width: 24px; flex-shrink: 0; text-align: center; }
-    .stch-bl-cb { cursor: pointer; accent-color: #75b022; }
     .stch-bl-count { color: #8f98a0; font-size: 12px; margin-top: 6px; }
     .stch-bl-sep { color: #45556b; font-size: 12px; margin: 4px 0; padding-left: 8px; }
     .stch-bl-fixed { color: #75b022; }
@@ -1536,7 +1491,7 @@
       grid-template-columns: minmax(0, 1fr) 58px 95px 95px;
     }
     .stch-processing-dialog-item.gem {
-      grid-template-columns: minmax(0, 1fr) 115px 78px;
+      grid-template-columns: minmax(0, 1fr) 78px;
     }
     .stch-craft-dialog-item {
       grid-template-columns: minmax(0, 1fr) 70px 70px 70px;

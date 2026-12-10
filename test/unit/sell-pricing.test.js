@@ -19,9 +19,9 @@ const { getSurplusResultKey } = await import("../../src/features/surplus.js");
 const { getBuyerPriceForSellerReceive } = await import("../../src/utils/market-fees.js");
 const hash = "123-Test Card";
 const wall = [100, 10, 101, 10, 102, 40, 103, 60, 104, 10, 110, 1000];
-function html(data, name = hash) {
-  const ctx = { queryData: JSON.stringify({ queries: [{ queryKey: ["market", "orderbook", 753, name], state: { data } }] }) };
-  return `<script>window.SSR.renderContext=JSON.parse(${JSON.stringify(JSON.stringify(ctx))});</script>`;
+function html(data, name = hash, appid = 753) {
+  const ctx = { queryData: JSON.stringify({ queries: [{ queryKey: ["market", "orderbook", appid, name], state: { data } }] }) };
+  return `<script type="application/json" id="valve-ssr-data">${JSON.stringify({ renderContext: ctx })}</script>`;
 }
 const book = (overrides = {}) => ({ eCurrency: 23, amtMinSellOrder: 100, amtMaxBuyOrder: 90, cSellOrders: 1130, rgCompactSellOrders: wall, rgCompactBuyOrders: [90, 5], cBuyOrders: 5, ...overrides });
 const ui = { log() {}, setStatus() {} };
@@ -160,6 +160,22 @@ test("manual sell pricing remains available after automatic pricing is disabled"
   assert.equal(result.plan[0].targetBuyerCents, 92);
 });
 
+test("manual listing reuses a fresh matching scan quote and refreshes stale or mismatched quotes", async () => {
+  state.cfg.sellAutomaticPricingEnabled = false;
+  state.cfg.surplusSellPriceSource = "lowest";
+  const record = { appid: "753", marketHashName: hash, currencyId: 23, lowestSellMinor: 123, observedAt: Date.now() };
+  for (const [overrides, expectedCalls] of [
+    [{}, 0], [{ observedAt: Date.now() - 30001 }, 1], [{ currencyId: 1 }, 1],
+    [{ appid: "730" }, 1], [{ marketHashName: "Other" }, 1], [{ lowestSellMinor: null }, 1],
+  ]) {
+    state.surplusResults.forEach(row => row.marketRecord = { ...record, ...overrides });
+    const calls = [];
+    const { plan } = await buildSellPlan("card", ui, queue(book(), calls));
+    assert.equal(calls.length, expectedCalls);
+    assert.deepEqual(plan.map(row => row.basePriceCents), Array(2).fill(expectedCalls ? 100 : 123));
+  }
+});
+
 test("new sale settings migrate old modes without opting into instant sale", () => {
   for (const strategy of ["balanced", "aggressive"]) {
     const cfg = normalizeConfig({ configVersion: 34, sellAutomaticPricingEnabled: true, sellAutomaticPriceStrategy: strategy, sellAutomaticBalancedNoWallOffset: 0.01, automaticAggressiveWallAnchor: "bottom" });
@@ -205,4 +221,77 @@ test("conservative previous step respects CNY fee gaps and falls back to the eff
   assert.equal(bottom.plan[0].unitBuyerCents, 95);
   const noWall = calculateAutomaticSellPrice({ lowestSellMinor: 80, sellLevels: [80, 1, 100, 10, 101, 12, 102, 15] }, { strategy: "conservative", strategyRule: { wallAnchor: "previous" } });
   assert.equal(noWall.finalPriceMinor, 100);
+});
+
+test("game inventories price only selected marketable assets and retry only failed listings", async t => {
+  const { RequestQueue } = await import("../../src/request/queue.js");
+  const { startGrindScan, getGrindResultKey, getSelectedGrindResults } = await import("../../src/features/grind.js");
+  const { submitSelectedProcessingSell, submitSelectedProcessingGems } = await import("../../src/features/item-actions.js");
+  const originalDocument = globalThis.document;
+  function element() {
+    return { appendChild() {}, remove() {}, addEventListener() {}, querySelector(selector) {
+      if (selector === '[data-action="confirm"]') return { addEventListener(_, callback) { queueMicrotask(callback); } };
+      return element();
+    } };
+  }
+  globalThis.document = { ...originalDocument, body: element(), createElement: element };
+  globalThis.location = new URL("https://steamcommunity.com/my/inventory/");
+  unsafeWindow.g_sessionID = "session";
+  unsafeWindow.g_steamID = "76561198000000000";
+  state.processingApp = { appid: 730, name: "CS2", rgContexts: {
+    2: { id: "2", asset_count: 2 }, 3: { id: "3", asset_count: 2 },
+    16: { id: "16", asset_count: 1, hide_context: true },
+  } };
+  t.after(() => {
+    globalThis.document = originalDocument;
+    delete globalThis.location;
+    delete unsafeWindow.g_sessionID;
+    delete unsafeWindow.g_steamID;
+    delete window.fetch;
+    state.processingApp = null;
+  });
+  const paths = [];
+  t.mock.method(RequestQueue.prototype, "fetch", async url => {
+    const path = new URL(url).pathname;
+    paths.push(path);
+    if (path.startsWith("/inventory/")) {
+      const contextid = path.split("/").at(-1);
+      return { data: { success: 1, descriptions: [
+        { classid: "1", market_hash_name: hash, marketable: 1, tradable: 1 },
+        { classid: "2", market_hash_name: "Restricted", marketable: 0 },
+      ], assets: [
+        { classid: "1", assetid: contextid, amount: "2" }, { classid: "2", assetid: "99", amount: "1" },
+      ] } };
+    }
+    assert.match(path, /^\/market\/listings\/730\//);
+    return { text: html(book(), hash, 730) };
+  });
+  await startGrindScan();
+  assert.deepEqual(paths.sort(), ["/inventory/76561198000000000/730/2", "/inventory/76561198000000000/730/3"]);
+  const [row] = state.grindResults;
+  assert.deepEqual(state.grindResults.map(item => item.quantity), [4]);
+  state.selectedGrindResults.add(getGrindResultKey(row));
+  const submitted = [];
+  window.fetch = async (url, options) => {
+    assert.equal(new URL(url).pathname, "/market/sellitem/");
+    const { appid, contextid, assetid, amount } = Object.fromEntries(new URLSearchParams(options.body));
+    submitted.push([appid, contextid, assetid, amount]);
+    return Response.json({ success: submitted.length !== 2, needs_mobile_confirmation: true });
+  };
+  await submitSelectedProcessingGems();
+  assert.deepEqual(submitted, []);
+  await submitSelectedProcessingSell();
+  assert.equal(row.quantity, 2);
+  assert.equal(row.processed, false);
+  await submitSelectedProcessingSell();
+  assert.equal(row.processed, true);
+  assert.equal(row.processedQuantity, 4);
+  assert.deepEqual(getSelectedGrindResults(), []);
+  await submitSelectedProcessingSell();
+  assert.deepEqual(submitted, [["730", "2", "2", "2"], ["730", "3", "3", "2"], ["730", "3", "3", "2"]]);
+  assert.equal(paths.length, 3);
+  await startGrindScan();
+  assert.equal(state.grindResults[0].processedQuantity, 4);
+  assert.equal(state.grindResults[0].processed, true);
+  assert.equal(paths.length, 5);
 });

@@ -1,19 +1,6 @@
 import { state } from "../state.js";
 import { DEFAULT_CONFIG } from "../config.js";
 
-export function setScanPhase(phase) {
-  const btn = document.getElementById("stch-scan-btn");
-  if (!btn) return;
-  btn.textContent = "开始扫描";
-  switch (phase) {
-    case "phase1": btn.textContent = "扫描中: 徽章列表"; break;
-    case "phase2": btn.textContent = "扫描中: 卡牌详情+查价"; break;
-    case "phase3": btn.textContent = "扫描完成"; break;
-    case "scanning": btn.textContent = "扫描中..."; break;
-    case "done": btn.textContent = "扫描完成"; break;
-  }
-}
-
 export function applyScanModeTheme() {
   const enabled = !!state.cfg.foilScanMode;
   document.getElementById("stch-tab-scan")?.classList.toggle("stch-foil-mode", enabled);

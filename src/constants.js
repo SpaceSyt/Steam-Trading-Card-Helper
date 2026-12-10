@@ -22,8 +22,6 @@
     4: { factor: 0.84, highWeight: 0.25 },
   };
 
-  export const ONBOARDING_SEEN_KEY = "stch_onboarding_seen";
-
   export const MULTIBUY_DATA_KEY = "stch_multibuy_data";
 
   export const MULTIBUY_DATA_TTL = 5 * 60 * 1000;
@@ -37,7 +35,7 @@
     Object.freeze({ id: "history", label: "价格走势" }),
     Object.freeze({ id: "craft", label: "徽章合成" }),
     Object.freeze({ id: "blacklist", label: "黑名单" }),
-    Object.freeze({ id: "surplus", label: "多余物品" }),
+    Object.freeze({ id: "surplus", label: "物品处理" }),
     Object.freeze({ id: "collection", label: "物品收藏" }),
     Object.freeze({ id: "settings", label: "设置" }),
   ]);

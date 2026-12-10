@@ -10,6 +10,10 @@
       const key = getKey(item);
       if (!tile) {
         tile = createTile(item, key);
+        if (item.processedQuantity) {
+          tile.title += `\n已处理 ${item.processedQuantity}`;
+          if (item.processed) tile.setAttribute("aria-disabled", "true");
+        }
         inventoryTiles.set(item, tile);
       }
       tile.classList.toggle("selected", selected.has(key));

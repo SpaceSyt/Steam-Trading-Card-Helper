@@ -5,7 +5,7 @@ import { getSteamId } from "../utils/steam.js";
 let pending;
 
 async function readMarketWallet(queue, account) {
-  const { text } = await queue.fetch("https://steamcommunity.com/market/", { cache: "no-store" });
+  const { text } = await queue.fetch("https://steamcommunity.com/my/inventory/", { cache: "no-store" });
   let owner, embedded;
   for (const [, script] of (text || "").matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)) {
     owner ??= script.match(/(?:^|;)\s*(?:(?:var|let|const)\s+|window\.)?g_steamID\s*=\s*['"](\d{17})['"]/m)?.[1];

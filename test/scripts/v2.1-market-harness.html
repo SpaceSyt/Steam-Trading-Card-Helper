@@ -166,9 +166,14 @@
           statusHistory.push({ text: currentStatus, scanning: Boolean(scanning) });
         };
         const fetchImpl = async (url, options = {}) => {
+          const parsedUrl = new URL(String(url));
+          if (parsedUrl.pathname.startsWith("/market/listings/")) {
+            calls.push({ url: parsedUrl.href, status: 200 });
+            return new Response("<html></html>", { headers: { "Content-Type": "text/html" } });
+          }
+          ensure(parsedUrl.pathname === "/market/priceoverview/", `unexpected request: ${parsedUrl.pathname}`);
           const response = responses[responseIndex++];
           ensure(response, `synthetic response sequence exhausted for ${String(url)}`);
-          const parsedUrl = new URL(String(url));
           calls.push({
             url: parsedUrl.href,
             currency: parsedUrl.searchParams.get("currency"),
@@ -262,8 +267,8 @@
         try {
           const result = await priceCard(sharedMarketHashName, runtime.queue);
           await waitUntil(() => !runtime.queue.running, "CNY queue to become idle");
-          ensure(runtime.calls.length === 1, "CNY request count was not 1");
-          ensure(runtime.calls[0].currency === "23", "CNY request did not use currency=23");
+          ensure(runtime.calls.length === 2, "CNY listing and fallback request count was not 2");
+          ensure(runtime.calls[1].currency === "23", "CNY request did not use currency=23");
           ensure(result?.lowestSellCents === 32, "CNY legacy lowest price mismatch");
           ensure(result?.medianCents === 35, "CNY legacy median price mismatch");
           ensure(result?.volume === 1234, "CNY legacy volume mismatch");
@@ -278,7 +283,7 @@
             volume: 1234,
           });
           return {
-            request: runtime.calls[0],
+            requests: runtime.calls,
             legacy: {
               lowestSellCents: result.lowestSellCents,
               medianCents: result.medianCents,
@@ -309,8 +314,8 @@
         try {
           const result = await priceCard(sharedMarketHashName, runtime.queue);
           await waitUntil(() => !runtime.queue.running, "USD queue to become idle");
-          ensure(runtime.calls.length === 1, "USD request count was not 1");
-          ensure(runtime.calls[0].currency === "1", "USD request did not use currency=1");
+          ensure(runtime.calls.length === 2, "USD listing and fallback request count was not 2");
+          ensure(runtime.calls[1].currency === "1", "USD request did not use currency=1");
           ensure(result?.lowestSellCents === 3, "USD legacy lowest price mismatch");
           ensure(result?.medianCents === 4, "USD legacy median price mismatch");
           ensure(result?.volume === 987, "USD legacy volume mismatch");
@@ -337,7 +342,7 @@
           ensure(cnyRecord?.lowestSellMinor === 32, "CNY cache record was overwritten");
           ensure(usdRecord?.lowestSellMinor === 3, "USD cache record was not isolated");
           return {
-            request: runtime.calls[0],
+            requests: runtime.calls,
             legacy: {
               lowestSellCents: result.lowestSellCents,
               medianCents: result.medianCents,
@@ -378,7 +383,7 @@
             volume: null,
           });
           return {
-            request: runtime.calls[0],
+            requests: runtime.calls,
             noPriceData: result.noPriceData,
             volume: result.volume,
             record: result.record,
@@ -409,9 +414,9 @@
         try {
           const result = await priceCard(marketHashName, runtime.queue);
           await waitUntil(() => !runtime.queue.running, "retried queue to become idle");
-          ensure(runtime.calls.length === 2, "429 request was not retried exactly once");
+          ensure(runtime.calls.length === 3, "429 fallback request was not retried exactly once");
           ensure(
-            JSON.stringify(runtime.calls.map(call => call.status)) === JSON.stringify([429, 200]),
+            JSON.stringify(runtime.calls.map(call => call.status)) === JSON.stringify([200, 429, 200]),
             "429 retry response sequence mismatch"
           );
           ensure(
@@ -433,19 +438,10 @@
         initializeActiveCurrency(23);
         const runtime = createSyntheticQueue({
           limitBeforeRequest: true,
-          responses: [{
-            status: 200,
-            data: {
-              success: true,
-              lowest_price: "\u00a5 0.40",
-              median_price: "\u00a5 0.41",
-              volume: "12",
-            },
-          }],
+          responses: [],
         });
         try {
-          const result = await priceCard("570-v2.1 Stop Card", runtime.queue);
-          ensure(result?.lowestSellCents === 40, "pre-cooldown price result mismatch");
+          const pending = priceCard("570-v2.1 Stop Card", runtime.queue);
           await waitUntil(() => runtime.queue.cooling, "proactive cooldown to start");
           ensure(
             runtime.currentStatus.startsWith("主动冷却中"),
@@ -453,6 +449,8 @@
           );
           const statusAtStop = runtime.currentStatus;
           runtime.queue.stop();
+          await pending;
+          ensure(runtime.calls.length === 1 && !runtime.calls[0].currency, "stopped fallback reached Steam");
           runtime.clearStatus();
           const statusCountAfterClear = runtime.statusHistory.length;
           await waitUntil(() => !runtime.queue.running, "stopped queue to become idle");
@@ -497,11 +495,11 @@
           const result = await priceCard("570-v2.1 Recovery Card", runtime.queue);
           await waitUntil(() => !runtime.queue.running, "new queue to become idle");
           ensure(result?.lowestSellCents === 9, "new queue price result mismatch");
-          ensure(runtime.calls.length === 1, "new queue did not make exactly one request");
+          ensure(runtime.calls.length === 2, "new queue did not finish the listing and fallback requests");
           ensure(!runtime.queue.stopped, "new queue inherited stopped state");
           ensure(!runtime.queue.cooling && !runtime.queue.running, "new queue did not settle cleanly");
           return {
-            request: runtime.calls[0],
+            requests: runtime.calls,
             lowestSellCents: result.lowestSellCents,
             queueStateBeforeCleanup: {
               stopped: runtime.queue.stopped,

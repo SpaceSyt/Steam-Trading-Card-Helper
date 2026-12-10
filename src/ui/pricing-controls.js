@@ -3,7 +3,7 @@ import { createAutomaticPricingDraft, getActiveOrderPricingProfile, saveConfig }
 import { getActiveCurrencyContext } from "../services/currency.js";
 
 const priceOptions = [
-  [["lowest", "在售最低"], ["median", "平均价格"], ["highest", "求购最高"]],
+  [["lowest", "在售最低"], ["median", "成交中位价"], ["highest", "求购最高"]],
   [["conservative", "保守"], ["balanced", "平衡"], ["aggressive", "抢单"]],
   [["instant", "速售"], ["follow", "跟价"], ["conservative", "保守"]],
 ];
@@ -40,7 +40,7 @@ export function priceControlsHtml(pricePrefix, adjustmentPrefix, sell = false) {
       <input id="${adjustmentPrefix}price-wall-adjustment" class="stch-input" type="number" step="0.01" value="${(strategyRule?.wallOffsetMinor || 0) / 100}" style="width:68px"></label>
     <label id="${adjustmentPrefix}price-adjustment-label" class="stch-primary-label ${activeClass}"><span id="${adjustmentPrefix}price-adjustment-text">${automatic && !sell ? "无墙调整" : sell ? "售价调整" : "买价调整"}</span> ${currency}
       <input id="${adjustmentPrefix}price-adjustment" class="stch-input" type="number" step="0.01" value="${automatic ? strategyRule.noWallOffsetMinor / 100 : profile.adjustment}" style="width:68px"></label>
-    <label class="stch-auto-pricing-toggle ${activeClass}"><input id="${adjustmentPrefix}auto-pricing" type="checkbox" ${automatic ? "checked" : ""}> 智能定价模式</label>`;
+    <label class="stch-auto-pricing-toggle ${activeClass}"><input id="${adjustmentPrefix}auto-pricing" type="checkbox" ${automatic ? "checked" : ""}> 智能定价</label>`;
 }
 
 export function bindPricingControls(refreshBuySummaries) {
@@ -109,7 +109,7 @@ export function getOrderPriceSourceLabel(priceSource) {
   if (priceSource === "conservative") return "保守";
   if (priceSource === "balanced") return "平衡";
   if (priceSource === "aggressive") return "抢单";
-  if (priceSource === "median") return "平均价格";
+  if (priceSource === "median") return "成交中位价";
   if (priceSource === "highest") return "求购最高";
   return "在售最低";
 }

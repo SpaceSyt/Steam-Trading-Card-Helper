@@ -11,7 +11,7 @@ for (const plus of [false, true]) {
   for (const compatibility of plus ? [false, true] : [false]) {
     for (const english of [false, true]) {
       const standalone = plus && !compatibility;
-      const filename = `steam-trading-card-helper${plus && (english || standalone) ? "-plus" : ""}${standalone ? "-standalone" : ""}${english ? "-en" : ""}.user.js`;
+      const filename = `steam-trading-card-helper${standalone ? "-standalone" : ""}${english ? "-en" : ""}.user.js`;
       const directory = compatibility ? "" : "build/";
       test(`${filename}: language, feature scope, and compatibility exclusion`, () => {
         const source = readFileSync(new URL(`../../${directory}${filename}`, import.meta.url), "utf8");
@@ -31,7 +31,7 @@ for (const plus of [false, true]) {
         assert.equal(source.includes("stch-trade-comparison"), plus);
         for (const selector of selectors) assert.equal(source.includes(selector), compatibility, selector);
         if (plus) {
-          assert.equal(source.includes("对方物品价值比你高"), !english);
+          assert.equal(source.includes("对方估值高"), !english);
           assert.equal(source.includes("you_cantready"), true, "Positioning belongs to both Plus variants");
         }
       });

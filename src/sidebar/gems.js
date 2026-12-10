@@ -69,7 +69,7 @@ import { getActiveCurrencyContext } from "../services/currency.js";
         source: priced && price.priceSource === "lowest"
           ? "在售最低"
           : priced && price.priceSource === "median"
-            ? "平均价格"
+            ? "成交中位价"
             : "暂无价格",
         volume: priced ? price.volume || 0 : 0,
         currencyId: currencyContext.currencyId,

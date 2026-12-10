@@ -11,16 +11,16 @@ const metadata = (source, field) => [...source.matchAll(new RegExp(`^// @${field
 for (const plus of [false, true]) {
   for (const standalone of plus ? [false, true] : [false]) {
     for (const english of [false, true]) {
-      const filename = `steam-trading-card-helper${plus && (english || standalone) ? "-plus" : ""}${standalone ? "-standalone" : ""}${english ? "-en" : ""}.user.js`;
+      const filename = `steam-trading-card-helper${standalone ? "-standalone" : ""}${english ? "-en" : ""}.user.js`;
       const directory = plus && !standalone ? "" : "build/";
-      const published = plus && !standalone && !english;
-      test(`${filename}: only the published Chinese Plus build uses the existing master update entry`, () => {
+      const published = plus && !standalone;
+      test(`${filename}: updates follow the published language`, () => {
         const source = readFileSync(new URL(directory + filename, root), "utf8");
         assert.deepEqual(metadata(source, "namespace"), [namespace]);
         assert.deepEqual(metadata(source, "version"), [version]);
-        assert.deepEqual(metadata(source, "downloadURL"), published ? [releaseUrl] : []);
-        assert.deepEqual(metadata(source, "updateURL"), published ? [releaseUrl] : []);
-        if (published) {
+        assert.deepEqual(metadata(source, "downloadURL"), published ? [releaseUrl.replace("steam-trading-card-helper.user.js", filename)] : []);
+        assert.deepEqual(metadata(source, "updateURL"), published ? [releaseUrl.replace("steam-trading-card-helper.user.js", filename)] : []);
+        if (published && !english) {
           assert.deepEqual(metadata(source, "name"), ["Steam Trading Card Helper"]);
           assert.deepEqual(metadata(source, "name:zh-CN"), ["Steam 卡牌助手"]);
         }

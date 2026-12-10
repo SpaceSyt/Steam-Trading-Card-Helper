@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test, { afterEach, beforeEach } from "node:test";
+import { buyOrdersPage } from "../fixtures-public/market/buy-orders-fixture.js";
 
 globalThis.GM_getValue = () => null;
 globalThis.GM_setValue = () => {};
@@ -36,10 +37,11 @@ const {
   createLongTermBuyOrder,
   submitBuyOrdersForSelection,
 } = await import("../../src/features/orders.js");
-const { getOrderWalletRules } = await import("../../src/services/market-orders.js");
+const { getCurrencyMarketKey, getOrderWalletRules } = await import("../../src/services/market-orders.js");
 const { RequestQueue } = await import("../../src/request/queue.js");
 
 beforeEach(() => {
+  unsafeWindow.g_steamID = "76561198000000001";
   unsafeWindow.g_rgWalletInfo = { wallet_currency: 23, wallet_market_minimum: 7 };
   state.cfg.currencyId = 23;
   setActiveCurrencyContext(getCurrencyContextById(23));
@@ -65,7 +67,7 @@ const noBuyOrderHtml = (() => {
       }],
     }),
   };
-  return `<script>window.SSR.renderContext=JSON.parse(${JSON.stringify(JSON.stringify(renderContext))});</script>`;
+  return `<script type="application/json" id="valve-ssr-data">${JSON.stringify({ renderContext })}</script>`;
 })();
 
 const selected = [{
@@ -98,7 +100,7 @@ function makeOrderbookHtml(data, marketHashName = MARKET_HASH_NAME) {
       }],
     }),
   };
-  return `<script>window.SSR.renderContext=JSON.parse(${JSON.stringify(JSON.stringify(renderContext))});</script>`;
+  return `<script type="application/json" id="valve-ssr-data">${JSON.stringify({ renderContext })}</script>`;
 }
 
 test("optional order pricing limits parallel listing requests to the configured concurrency", async () => {
@@ -302,21 +304,24 @@ test("ordering is blocked when neither the wallet nor settings identify a curren
   );
 });
 
-test("preview fetches matching market wallet rules only when missing", async () => {
+test("preview reads wallet rules from the signed-in inventory only when missing", async () => {
   const id = "76561198000000000";
   unsafeWindow.g_steamID = id;
   unsafeWindow.g_rgWalletInfo = { wallet_currency: 21 };
   setActiveCurrencyContext(getCurrencyContextById(21));
   const requests = [];
   const wallet = { wallet_currency: 21, wallet_market_minimum: 2, wallet_fee_minimum: 2, wallet_currency_increment: 1 };
-  let marketAccount = "76561198000000001";
+  let inventoryAccount = "";
   const queue = { fetch: async url => {
     requests.push(url);
-    return { text: `<script>var g_steamID='${marketAccount}';var g_rgWalletInfo=${JSON.stringify(wallet)};</script>` };
+    const owner = inventoryAccount ? `var g_steamID='${inventoryAccount}';` : "";
+    return { text: `<script>${owner}var g_rgWalletInfo=${JSON.stringify(wallet)};</script>` };
   } };
   try {
     await assert.rejects(getOrderWalletRules(queue), /无法确认 Steam 钱包币种/);
-    marketAccount = id;
+    inventoryAccount = "76561198000000001";
+    await assert.rejects(getOrderWalletRules(queue), /无法确认 Steam 钱包币种/);
+    inventoryAccount = id;
     wallet.wallet_currency = 1;
     await assert.rejects(getOrderWalletRules(queue), /钱包币种已改变/);
     wallet.wallet_currency = 21;
@@ -324,11 +329,11 @@ test("preview fetches matching market wallet rules only when missing", async () 
     assert.equal(rules.currencyId, 21);
     assert.equal(rules.minimumBuyerMinor, 6);
     assert.equal((await getOrderWalletRules(queue)).currencyId, 21);
-    assert.deepEqual(requests, Array(3).fill("https://steamcommunity.com/market/"));
+    assert.deepEqual(requests, Array(4).fill("https://steamcommunity.com/my/inventory/"));
     setActiveCurrencyContext({ wallet_currency: 999 });
     state.cfg.currencyId = 23;
     await assert.rejects(getOrderWalletRules(queue), /无法确认 Steam 钱包币种/);
-    assert.equal(requests.length, 3);
+    assert.equal(requests.length, 4);
   } finally { delete unsafeWindow.g_steamID; }
 });
 
@@ -343,9 +348,10 @@ test("a fresh ambiguous wallet shares the first authenticated read across pricin
   let cacheLoads = 0;
   state.loadOrderCache = currencyId => { cacheLoads++; return [{ appid: "123", currencyId }]; };
   let reads = 0;
-  const queue = { fetch: async url => {
+  const queue = { fetch: async (url, options) => {
     reads++;
-    assert.equal(url, "https://steamcommunity.com/market/");
+    assert.equal(url, "https://steamcommunity.com/my/inventory/");
+    assert.equal(options.cache, "no-store");
     return { text: `<div>var g_rgWalletInfo={"wallet_currency":1};</div><script>g_steamID='${unsafeWindow.g_steamID}'; g_rgWalletInfo={"wallet_currency":21,"wallet_market_minimum":1};</script>` };
   } };
   try {
@@ -426,15 +432,31 @@ test("a whole-unit wallet applies its increment before quantity and guards the l
 
 test("existing-order parse diagnostics block order planning", async () => {
   const fixtureUrl = new URL(
-    "../fixtures-public/market/mylistings-buy-orders.json",
+    "../fixtures-public/market/buy-orders.json",
     import.meta.url,
   );
   const data = JSON.parse(await readFile(fixtureUrl, "utf8"));
 
   await assert.rejects(
-    () => loadActiveBuyOrders({ fetch: async () => ({ data }) }),
+    () => loadActiveBuyOrders({ fetch: async () => ({ text: buyOrdersPage(data) }) }),
     /无法完整解析现有 Steam 订购单（1 项）/,
   );
+});
+
+test("new orders deduct the authenticated remaining quantity and recently submitted units", async t => {
+  const { data } = JSON.parse(await readFile(new URL("../fixtures-public/market/buy-orders.json", import.meta.url)));
+  const items = data.rgItems.slice(0, 3);
+  const active = await loadActiveBuyOrders({ fetch: async () => ({ text: buyOrdersPage({ data: { ...data, rgItems: items, cTotal: items.length } }) }) });
+  const hash = "100-Test Card";
+  assert.deepEqual([...active], [[hash, { quantity: 3, orderIds: ["10001", "10002"] }]]);
+  const key = getCurrencyMarketKey(hash);
+  t.after(() => state.pendingOrderQuantities.delete(key));
+  Object.assign(state.cfg, { buyMode: "buy5", automaticPricingEnabled: false, orderPriceSource: "lowest", priceAdjustment: 0 });
+  const info = [{ ...selected[0], cards: [{ name: "Test", marketHashName: hash, priceSource: "lowest", lowestCents: 26 }] }];
+  const plan = async () => (await buildBuyOrderPlan(info, active, makeUi())).plan;
+  assert.deepEqual((await plan()).map(item => [item.quantity, item.totalPriceCents]), [[2, 52]]);
+  state.pendingOrderQuantities.set(key, { expectedQuantity: 5, createdAt: Date.now() });
+  assert.deepEqual(await plan(), []);
 });
 
 test("unknown or contradictory buy data never enables the no-buy fallback", async () => {
@@ -556,7 +578,7 @@ test("empty submission preserves pricing errors and distinguishes missing identi
   document.getElementById = id => id === "stch-order-status" ? status : null;
   RequestQueue.prototype.fetch = async (url, options = {}) => {
     assert.equal(options.method || "GET", "GET");
-    if (url.includes("/market/mylistings?")) return { data: { success: true, results_html: "" } };
+    if (new URL(url).pathname === "/market/buyorders") return { text: buyOrdersPage({ data: { eResult: 1, cTotal: 0, rgItems: [] } }) };
     assert.ok(url.includes("/market/listings/753/"));
     listingRequests++;
     throw { status: 429, text: "PRIVATE_RESPONSE_SENTINEL" };
@@ -599,9 +621,8 @@ test("modern SSR supports order pricing with one listing GET and no fallback", a
       requests++;
       assert.equal(options.method || "GET", "GET");
       assert.ok(url.includes(encodeURIComponent(MARKET_HASH_NAME)));
-      const legacy = makeOrderbookHtml({ eCurrency: 23, amtMaxBuyOrder: 45, cBuyOrders: 10, rgCompactBuyOrders: [45, 10] });
-      const context = JSON.parse(JSON.parse(legacy.match(/JSON\.parse\((.*)\);/)[1]));
-      return { status: 200, text: `<script type="application/json" id="valve-ssr-data">${JSON.stringify({ renderContext: context })}</script>` };
+      const text = makeOrderbookHtml({ eCurrency: 23, amtMaxBuyOrder: 45, cBuyOrders: 10, rgCompactBuyOrders: [45, 10] });
+      return { status: 200, text };
     };
     const result = await buildBuyOrderPlan(selected, new Map(), ui);
     assert.equal(requests, 1);
@@ -624,13 +645,12 @@ test("modern SSR mismatches and incomplete depth never trigger minimum-price fal
       const data = { eCurrency: kind === "currency" ? 1 : 23, amtMaxBuyOrder: 45, cBuyOrders: 10, rgCompactBuyOrders: [45, kind === "truncated" ? 9 : 10] };
       if (kind === "contradictory-zero") { data.cBuyOrders = 0; data.amtMaxBuyOrder = 0; }
       if (kind === "invalid-zero") { data.cBuyOrders = false; data.amtMaxBuyOrder = 0; data.rgCompactBuyOrders = []; }
-      const legacy = makeOrderbookHtml(data, kind === "item" ? "123-Other Card" : MARKET_HASH_NAME);
-      const context = JSON.parse(JSON.parse(legacy.match(/JSON\.parse\((.*)\);/)[1]));
+      const text = makeOrderbookHtml(data, kind === "item" ? "123-Other Card" : MARKET_HASH_NAME);
       const ui = makeUi();
       let requests = 0;
       ui.queue.fetch = async () => {
         requests++;
-        return { status: 200, text: `<script type="application/json" id="valve-ssr-data">${JSON.stringify({ renderContext: context })}</script>` };
+        return { status: 200, text };
       };
       const result = await buildBuyOrderPlan(selected, new Map(), ui);
       assert.equal(requests, 1);
@@ -646,10 +666,9 @@ test("modern SSR explicit zero buy orders retain the configured minimum-price fa
     Object.assign(state.cfg, {
       buyMode: "buy1", automaticPricingEnabled, orderPriceSource: "highest", minimumPriceFallback: true,
     });
-    const legacy = makeOrderbookHtml({ eCurrency: 23, cBuyOrders: 0, amtMaxBuyOrder: 0, rgCompactBuyOrders: [] });
-    const context = JSON.parse(JSON.parse(legacy.match(/JSON\.parse\((.*)\);/)[1]));
+    const text = makeOrderbookHtml({ eCurrency: 23, cBuyOrders: 0, amtMaxBuyOrder: 0, rgCompactBuyOrders: [] });
     const ui = makeUi();
-    ui.queue.fetch = async () => ({ status: 200, text: `<script type="application/json" id="valve-ssr-data">${JSON.stringify({ renderContext: context })}</script>` });
+    ui.queue.fetch = async () => ({ status: 200, text });
     const result = await buildBuyOrderPlan(selected, new Map(), ui);
     assert.equal(result.plan.length, 1);
     assert.equal(result.plan[0].minimumFallbackReason, "no-buy-orders");

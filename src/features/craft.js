@@ -376,10 +376,6 @@ const { log: craftLog, setStatus: setCraftStatus, setProgress: setCraftProgress,
             return;
           }
           results[index] = result;
-          craftLog(
-            `[${result.appid}] ${result.gameName}: Lv${result.level}，可合成 ${result.maxCraftable} 次`,
-            "ok"
-          );
         } catch (error) {
           if (!state.craftStopRequested) {
             craftLog(
@@ -432,7 +428,7 @@ const { log: craftLog, setStatus: setCraftStatus, setProgress: setCraftProgress,
       title: "确认批量合成徽章",
       confirmLabel: "开始合成",
       summaryHtml: `游戏 <b>${plan.length}</b> 个 · 合成 <b>${totalLevels}</b> 次 · 预计增加 <b>${totalLevels * 100}</b> XP · 模式 <b>${craftMode === "max" ? "一次升满" : "逐级升级"}</b>`,
-      note: `${craftMode === "max" ? "每个游戏一次请求" : "每级一次请求"}；结果不明时停止。`,
+      note: "合成结果不明时停止。",
     }, list => {
       plan.forEach(item => {
         const row = document.createElement("div");

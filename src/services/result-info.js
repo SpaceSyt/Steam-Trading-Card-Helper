@@ -3,7 +3,7 @@ import { state } from "../state.js";
 
 import { getProfileUrl } from "../utils/steam.js";
 
-import { getGameCardsUrl, getBadgeTargetLevel } from "../utils/badge.js";
+import { getGameCardsUrl } from "../utils/badge.js";
 
 import { parseGameCardsHtml } from "../parsers/gamecards.js";
 
@@ -32,11 +32,11 @@ import { getHtmlRequestConcurrency, runWithConcurrency } from "../utils/concurre
   }
 
   export function getSelectedResults() {
-    return state.results.filter(info => state.selectedResults.has(getResultKey(info)));
+    return state.selectedResults.size ? state.results.filter(info => state.selectedResults.has(getResultKey(info))) : [];
   }
 
   export function getSelectedOrderResults() {
-    return state.orderResults.filter(info => state.selectedOrderResults.has(getResultKey(info)));
+    return state.selectedOrderResults.size ? state.orderResults.filter(info => state.selectedOrderResults.has(getResultKey(info))) : [];
   }
 
   export async function refreshResultInfo(existing, queue, observations) {
@@ -53,28 +53,22 @@ import { getHtmlRequestConcurrency, runWithConcurrency } from "../utils/concurre
     const info = parseGameCardsHtml(res.text, existing.appid, existing.isFoil);
     info.appid = existing.appid;
     info.isFoil = existing.isFoil;
-    info.targetLevel = getBadgeTargetLevel(info);
     info.gameName = existing.gameName || info.gameName || "";
-    info.cardPrices = [];
     info.currencyId = (await getWalletForPricing(queue)).currencyId;
-    info.cheapestSetCostCents = 0;
-    info.fullSetCostCents = 0;
-    info.level5CostCents = 0;
 
     let setCostCents = 0;
     let fullSetCostCents = 0;
     let level5CostCents = 0;
     const setsToTarget = Math.max(0, info.targetLevel - info.level);
-    const noPriceCards = [];
+    let noPriceDataCount = 0;
     const marketRecords = observations || [];
-    const cardPrices = new Array(info.cards.length);
     let failedPriceCount = 0;
 
     try {
       await runWithConcurrency(
         info.cards,
         getHtmlRequestConcurrency(state.cfg),
-        async (card, index) => {
+        async card => {
         if (!card.marketHashName) {
           applyPriceCardResult(card, {
             outcome: PRICE_CARD_OUTCOMES.ERROR,
@@ -96,24 +90,13 @@ import { getHtmlRequestConcurrency, runWithConcurrency } from "../utils/concurre
           return;
         }
         if (appliedPrice.outcome === PRICE_CARD_OUTCOMES.NO_PRICE) {
-          noPriceCards.push(card);
+          noPriceDataCount++;
           return;
         }
         if (pk.estimated) {
           info.hasEstimated = true;
           info.hasMedianFallback = true;
         }
-        cardPrices[index] = {
-          name: card.name,
-          lowestCents: pk.lowestSellCents,
-          medianCents: pk.medianCents,
-          volume: pk.volume,
-          marketHashName: card.marketHashName,
-          priceSource: pk.priceSource,
-          currencyId: pk.currencyId,
-          observedAt: pk.observedAt,
-        };
-
         const need1 = Math.max(0, 1 - card.owned);
         const need5 = Math.max(0, setsToTarget - card.owned);
         setCostCents += pk.lowestSellCents * need1;
@@ -127,11 +110,9 @@ import { getHtmlRequestConcurrency, runWithConcurrency } from "../utils/concurre
       if (!observations) persistMarketObservations(marketRecords);
     }
 
-    info.cardPrices = cardPrices.filter(Boolean);
-
-    info.noPriceDataCount = noPriceCards.length;
+    info.noPriceDataCount = noPriceDataCount;
     info.failedPriceCount = failedPriceCount;
-    info.hasIncompletePricing = noPriceCards.length + failedPriceCount > 0;
+    info.hasIncompletePricing = noPriceDataCount + failedPriceCount > 0;
     info.cheapestSetCostCents = info.hasIncompletePricing ? null : setCostCents;
     info.fullSetCostCents = info.hasIncompletePricing ? null : fullSetCostCents;
     info.level5CostCents = info.hasIncompletePricing ? null : level5CostCents;

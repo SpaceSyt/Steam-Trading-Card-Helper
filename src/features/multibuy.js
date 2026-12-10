@@ -4,7 +4,7 @@ import { $J, unsafeWindow } from "../globals.js";
 
 import { getBadgeTargetLevel, getBadgeUrlSuffix } from "../utils/badge.js";
 
-import { getProfileUrl, getMarketMinimumPriceCents } from "../utils/steam.js";
+import { getSteamId, getProfileUrl, getMarketMinimumPriceCents } from "../utils/steam.js";
 
 import { getMarketHashNameFromLink } from "../parsers/market-listing.js";
 
@@ -15,10 +15,6 @@ import { scanStatus } from "../status-controllers.js";
 import { getActiveCurrencyContext, roundMarketAmount } from "../services/currency.js";
 
 const { log } = scanStatus;
-
-  export function clearMultibuyData() {
-    GM_setValue(MULTIBUY_DATA_KEY, null);
-  }
 
   export function getMultibuyQuantity(mode, badgeLevel, owned, targetLevel = 5) {
     const maxLevel = Math.max(1, Math.floor(Number(targetLevel) || 5));
@@ -127,7 +123,8 @@ const { log } = scanStatus;
     field.dispatchEvent(new Event("input", { bubbles: true }));
     field.dispatchEvent(new Event("change", { bubbles: true }));
     field.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: "0" }));
-    $J(field).trigger("blur");
+    if ($J?.fn?.jquery) $J(field).trigger("blur");
+    else field.dispatchEvent(new Event("blur"));
     return true;
   }
 
@@ -174,6 +171,7 @@ const { log } = scanStatus;
       return;
     }
     const buyData = {
+      account: getSteamId(),
       appid: info.appid,
       isFoil: !!info.isFoil,
       gameName: info.gameName,
@@ -196,91 +194,57 @@ const { log } = scanStatus;
     GM_setValue(MULTIBUY_DATA_KEY, JSON.stringify(buyData));
 
     const multibuyUrl = `https://steamcommunity.com/market/multibuy?${params.toString()}`;
-    const totalQty = toBuy.reduce((s, q) => s + q.qty, 0);
-    log(`${info.gameName}: 打开批量购买 (${totalQty} 张, 模式: ${mode})`, "ok");
-    window.open(multibuyUrl, "_blank");
+    if (window.open(multibuyUrl, "_blank")) {
+      const totalQty = toBuy.reduce((sum, entry) => sum + entry.qty, 0);
+      log(`${info.gameName}: 已打开 Steam 购买页 · ${totalQty} 张`, "ok");
+    } else {
+      log("请允许弹出 Steam 购买页", "warn");
+    }
   }
 
   export function initMultibuyAutoFill() {
+    const raw = GM_getValue(MULTIBUY_DATA_KEY, null);
+    if (!raw) return;
+    const clearDraft = () => {
+      if (GM_getValue(MULTIBUY_DATA_KEY, null) === raw) GM_setValue(MULTIBUY_DATA_KEY, null);
+    };
     let data;
     try {
-      const raw = GM_getValue(MULTIBUY_DATA_KEY, null);
-      if (!raw) return;
       data = JSON.parse(raw);
     } catch (_) {
-      clearMultibuyData();
+      clearDraft();
       return;
     }
 
     const currentItems = getMultibuyItemsFromUrl(window.location.href);
     const storedItems = Array.isArray(data?.items) ? data.items : [];
     const sameItems = sameMarketItems(currentItems, storedItems);
-    const isFresh = Number.isFinite(data?.createdAt)
-      && Date.now() - data.createdAt <= MULTIBUY_DATA_TTL;
+    const age = Date.now() - data?.createdAt;
+    const isFresh = age >= 0 && age <= MULTIBUY_DATA_TTL;
     const currencyContext = getActiveCurrencyContext();
     const sameCurrency = currencyContext?.verified
       && Number(data?.currencyId) === currencyContext.currencyId;
 
-    if (
-      !data
-      || !Array.isArray(data.cards)
-      || data.cards.length === 0
-      || !sameItems
-      || !isFresh
-      || !sameCurrency
-    ) {
-      console.warn("[STCH] Ignoring stale or mismatched multibuy data", {
-        currentItems,
-        storedItems,
-        isFresh,
-        storedCurrencyId: data?.currencyId,
-        activeCurrencyId: currencyContext?.currencyId,
-      });
-      clearMultibuyData();
+    if (!isFresh || !Array.isArray(data?.cards) || !data.cards.length) {
+      clearDraft();
       return;
     }
+    if (!sameItems || !sameCurrency) return;
 
     const bufferCents = data.bufferCents || 0;
     const minimumPriceMinor = getMarketMinimumPriceCents(currencyContext);
-    if (!Number.isSafeInteger(minimumPriceMinor) || minimumPriceMinor <= 0) {
-      console.warn("[STCH] Ignoring multibuy data because the market minimum is unavailable");
-      clearMultibuyData();
-      return;
-    }
-
-    // Inject "恢复默认价格" button next to Steam's title
-    const injectResetBtn = () => {
-      const heading = document.querySelector("h2, h1, .market_multibuy_header, .pageheader");
-      if (heading && !document.getElementById("stch-reset-btn")) {
-        const btn = document.createElement("span");
-        btn.id = "stch-reset-btn";
-        btn.textContent = "恢复默认价格";
-        btn.style.cssText = "margin-left:12px;padding:4px 12px;background:rgba(67,137,179,0.85);color:#fff;border-radius:3px;cursor:pointer;font-size:13px;";
-        btn.addEventListener("click", () => { location.reload(); });
-        heading.appendChild(btn);
-      }
-    };
-    injectResetBtn();
+    if (!(minimumPriceMinor > 0)) return;
 
     const cardsByHash = new Map(data.cards.map(card => [card.marketHashName, card]));
     const filledCards = new Set();
-    const warnedCards = new Set();
-    let finished = false;
-    let completionTimer = null;
-    let deadlineTimer = null;
-    let observer = null;
-    const finish = () => {
-      if (finished) return;
-      finished = true;
-      if (completionTimer) clearTimeout(completionTimer);
-      if (deadlineTimer) clearTimeout(deadlineTimer);
-      clearMultibuyData();
-      observer?.disconnect();
-    };
-
-    const tryFill = () => {
-      if (finished) return;
-
+    const observer = new MutationObserver(tryFill);
+    const deadline = setTimeout(() => observer.disconnect(), MULTIBUY_FILL_TIMEOUT);
+    function tryFill() {
+      if (!data.account || data.account !== getSteamId()) {
+        clearTimeout(deadline);
+        observer.disconnect();
+        return;
+      }
       let changed = false;
       const listingLinks = document.querySelectorAll('a[href*="/market/listings/753/"]');
       listingLinks.forEach(listingLink => {
@@ -292,13 +256,7 @@ const { log } = scanStatus;
         const row = findMultibuyRow(listingLink);
         if (!row) return;
         const { quantity, price } = findMultibuyFields(row);
-        if (!price) {
-          if (!warnedCards.has(marketHashName)) {
-            warnedCards.add(marketHashName);
-            console.warn(`[STCH] Price input not found for ${marketHashName}`);
-          }
-          return;
-        }
+        if (!quantity || !price) return;
 
         if (card.lowestCents > 0) {
           changed = setMultibuyFieldValue(
@@ -309,9 +267,7 @@ const { log } = scanStatus;
             ).toFixed(currencyContext.decimalDigits)
           ) || changed;
         }
-        if (quantity) {
-          changed = setMultibuyFieldValue(quantity, card.qty || 0) || changed;
-        }
+        changed = setMultibuyFieldValue(quantity, card.qty || 0) || changed;
         filledCards.add(marketHashName);
       });
 
@@ -319,29 +275,24 @@ const { log } = scanStatus;
         unsafeWindow.UpdateOrderTotal();
       }
 
-      if (filledCards.size === data.cards.length && !completionTimer) {
-        completionTimer = setTimeout(() => {
-          tryFill();
-          finish();
-        }, 750);
+      if (filledCards.size > 0 && !document.getElementById("stch-reset-btn")) {
+        const heading = document.querySelector("h2, h1, .market_multibuy_header, .pageheader");
+        if (heading) {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.id = "stch-reset-btn";
+          button.textContent = "恢复默认价格";
+          button.style.cssText = "margin-left:12px;padding:4px 12px;background:#4389b3;color:#fff;border:0;border-radius:3px;cursor:pointer;font-size:13px";
+          button.addEventListener("click", () => { clearDraft(); location.reload(); });
+          heading.appendChild(button);
+        }
       }
-    };
-
-    let pollCount = 0;
-    const poll = () => {
-      tryFill();
-      if (finished) return;
-      if (++pollCount >= MULTIBUY_FILL_TIMEOUT / 500) {
-        finish();
-        return;
+      if (filledCards.size === cardsByHash.size) {
+        clearTimeout(deadline);
+        observer.disconnect();
+        clearDraft();
       }
-      setTimeout(poll, 500);
-    };
-    setTimeout(poll, 600);
-
-    observer = new MutationObserver(() => {
-      if (!finished) tryFill();
-    });
+    }
     observer.observe(document.body, { childList: true, subtree: true });
-    deadlineTimer = setTimeout(finish, MULTIBUY_FILL_TIMEOUT);
+    tryFill();
   }

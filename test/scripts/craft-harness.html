@@ -6,7 +6,6 @@
 </head>
 <body>
   <div class="profile_xp_block"></div>
-  <script src="../fixtures/dmc-craft-fixture.js"></script>
   <script>
     window.unsafeWindow = window;
     window.g_strProfileURL = "https://steamcommunity.com/id/FixtureUser";
@@ -27,7 +26,6 @@
     }
     window.__gmStore = new Map([
       ["stch_sidebar_gem_price", { priceCents: 446, observedAt: Date.now() - 60000 }],
-      ["stch_onboarding_seen", true],
     ]);
     if (fixtureParams.get("order") === "1") {
       window.__gmStore.set("stch_order_cache", JSON.stringify([{
@@ -118,9 +116,12 @@
         });
       }
       if (target.includes("/gamecards/329050/")) {
-        const fixtureHtml = typeof window.__dmcCraftFixture === "string"
-          ? window.__dmcCraftFixture
-          : window.__dmcCraftFixture?.value || "";
+        const fixtureHtml = `<div class="badge_title">Devil May Cry 4 Special Edition</div>
+          <div class="gamecard_badge_craftbtn_ctn"><a class="badge_craft_button multicraft"
+            onclick="Profile_CraftGameBadge(329050,1,2)"></a></div>`
+          + ["A", "B"].map(name => `<div class="badge_card_set_card">
+              <span class="badge_card_set_title">${name}<span class="badge_card_set_text_qty">(2)</span></span>
+              <a href="/market/listings/753/329050-${name}">Market</a></div>`).join("");
         return new Response(fixtureHtml, {
           status: 200,
           headers: { "Content-Type": "text/html; charset=utf-8" },

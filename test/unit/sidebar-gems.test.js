@@ -33,7 +33,7 @@ function makeListingHtml(price = 450, currencyId = 23) {
       } },
     }] }),
   };
-  return `<script>window.SSR.renderContext=JSON.parse(${JSON.stringify(JSON.stringify(renderContext))});</script>`;
+  return `<script type="application/json" id="valve-ssr-data">${JSON.stringify({ renderContext })}</script>`;
 }
 
 beforeEach(() => {

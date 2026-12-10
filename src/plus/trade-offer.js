@@ -16,7 +16,7 @@ export function initTradeOffer() {
     const row = doc.createElement("div");
     row.className = "stch-trade-summary";
     row.setAttribute("role", "status");
-    for (let i = 0; i < 3; i++) row.appendChild(doc.createElement("span"));
+    row.append(doc.createElement("span"), doc.createElement("span"));
     slot.before(row);
     return row;
   });
@@ -59,8 +59,7 @@ export function initTradeOffer() {
       }
       const side = summarizeTradeSide(readTradeSide(status?.[index ? "them" : "me"], descriptions), item => prices.get(item));
       const fields = summaries[index].children;
-      setText(fields[0], `物品种类：${side?.uniqueCount ?? "—"}`);
-      setText(fields[1], `总数量：${side?.quantity ?? "—"}`);
+      setText(fields[0], `${side?.uniqueCount ?? "—"} 种 · ${side?.quantity ?? "—"} 件`);
       let value = "交易数据未就绪";
       if (side) {
         value = side.totalMinor !== null ? money(side.totalMinor)
@@ -68,16 +67,16 @@ export function initTradeOffer() {
           : side.pending ? `估价中（${side.pending} 件待查${side.missing ? `，${side.missing} 件缺价` : ""}）`
           : side.quantity === null ? "物品数量异常" : `—（${side.missing} 件缺价）`;
       }
-      setText(fields[2], `估算总价：${value}`);
-      fields[2].title = `Steam 市场在售最低价（含手续费）${Number.isFinite(side?.observedAt) ? ` · ${new Date(side.observedAt).toLocaleString("zh-CN")}` : ""}`;
+      setText(fields[1], `估算总价：${value}`);
+      fields[1].title = `Steam 市场在售最低价（含手续费）${Number.isFinite(side?.observedAt) ? ` · ${new Date(side.observedAt).toLocaleString("zh-CN")}` : ""}`;
       return side;
     });
     const difference = compareTradeSides(...sides);
     comparison.hidden = sides.every(side => side?.quantity === 0);
     comparison.dataset.direction = difference === null || difference === 0 ? "equal" : difference > 0 ? "gain" : "loss";
     const message = difference === null ? "价格未齐，暂不比较"
-      : difference === 0 ? "双方物品价值相同"
-      : `${difference > 0 ? "对方物品价值比你高" : "你的物品价值比对方高"} ${money(Math.abs(difference))}`;
+      : difference === 0 ? "双方估值相同"
+      : `${difference > 0 ? "对方估值高" : "你方估值高"} ${money(Math.abs(difference))}`;
     setText(text, message + (prices.storageError ? " · 价格缓存读写失败" : ""));
     retry.hidden = Boolean(prices.currencyContext?.currencyId && !prices.currencyContext.verified) || !sides.some(side => side?.retryable && !side.pending);
     const expiresAt = Math.min(...sides.map(side => side?.observedAt ?? Infinity)) + TRADE_PRICE_TTL;

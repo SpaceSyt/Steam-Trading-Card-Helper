@@ -1,3 +1,5 @@
+import { createFrameScheduler } from "./utils/dom.js";
+
   export function createStatusController({
     tag,
     logId = null,
@@ -6,8 +8,10 @@
     progressBarId = null,
     progressTextId = null,
   }) {
-    let statusTimer = null;
-
+    const scrollToLatest = createFrameScheduler(() => {
+      const box = document.getElementById(logId);
+      if (box) box.scrollTop = box.scrollHeight;
+    });
     function log(msg, type = "") {
       const box = logId ? document.getElementById(logId) : null;
       if (!box) { console.log(`[${tag}]`, msg); return; }
@@ -15,23 +19,15 @@
       if (type) line.className = type;
       line.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
       box.appendChild(line);
-      box.scrollTop = box.scrollHeight;
+      scrollToLatest();
     }
 
-    function setStatus(text, animate = true) {
+    function setStatus(text) {
       if (!statusId) return;
       const el = document.getElementById(statusId);
       if (!el) return;
-      if (statusTimer) { clearInterval(statusTimer); statusTimer = null; }
-      if (!text) { el.textContent = ""; el.style.display = "none"; return; }
-      el.style.display = "";
-      el.textContent = text;
-      if (!animate) return;
-      let dots = 0;
-      statusTimer = setInterval(() => {
-        dots = (dots + 1) % 4;
-        el.textContent = text + " " + ".".repeat(dots);
-      }, 500);
+      el.textContent = text || "";
+      el.style.display = text ? "" : "none";
     }
 
     function setProgress(done, total, text = "") {

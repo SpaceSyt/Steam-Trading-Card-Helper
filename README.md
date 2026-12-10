@@ -5,7 +5,7 @@
 Steam 卡牌助手是一款 Tampermonkey 脚本，用于扫描 Steam 卡牌价格、估算徽章成本、辅助购买、自动购买、管理订购单，以及批量处理社区物品。
 
 > [!IMPORTANT]
-> **v2.7.4** 修复了澳元等 Steam 钱包在卡牌扫描、订购单预览和交易估值中的币种识别。价格和手续费按当前钱包计算，币种未确认时会暂停相关操作。
+> **v2.7.6** 适配新版 Steam 市场买单页，修正合并商品页的分款报价，并在批量购买和撤单时核对账号。
 
 ## 功能一览
 
@@ -17,7 +17,7 @@ Steam 卡牌助手是一款 Tampermonkey 脚本，用于扫描 Steam 卡牌价�
 | 价格走势 | 保存卡牌或其他市场物品，查看现价、在售量、24 小时销量和价格变化 |
 | 徽章合成 | 扫描可合成卡组，逐级升级或一次升到当前可合成的最高等级 |
 | 黑名单 | 手动、固定或按价格自动跳过游戏，支持过期清理 |
-| 多余物品 | 检测多余卡牌、背景和表情，比较出售与分解价值后批量处理 |
+| 物品处理 | 比较 Steam 社区物品的出售与分解价值，或选择游戏库存批量定价出售 |
 | 物品收藏 | 保护指定物品，使其不进入出售或分解候选 |
 | 设置 | 并发、缓存、预测、个性化、数据导入导出等全局选项 |
 
@@ -26,11 +26,11 @@ Steam 卡牌助手是一款 Tampermonkey 脚本，用于扫描 Steam 卡牌价�
 ## 安装
 
 1. 安装 [Tampermonkey](https://www.tampermonkey.net/)。
-2. 安装 [中文版](https://raw.githubusercontent.com/SpaceSyt/Steam-Trading-Card-Helper/master/steam-trading-card-helper.user.js) 或 [英文版](./steam-trading-card-helper-plus-en.user.js?raw=1)。
+2. 安装 [中文版](https://raw.githubusercontent.com/SpaceSyt/Steam-Trading-Card-Helper/master/steam-trading-card-helper.user.js) 或 [英文版](./steam-trading-card-helper-en.user.js?raw=1)。
 3. 进入自己的 Steam 徽章页，例如 `steamcommunity.com/id/xxx/badges/`。
 4. 点击页面中的 **Steam Trading Card Helper**。
 
-首次打开会显示使用说明，之后可以在 **设置 → 使用说明** 中再次查看。
+使用说明位于 **设置 → 常规 → 使用说明**。
 
 ## 基本使用
 
@@ -49,7 +49,7 @@ Steam 卡牌助手是一款 Tampermonkey 脚本，用于扫描 Steam 卡牌价�
 | 价格 | 算法与适用场景 | 可能的偏差 |
 | --- | --- | --- |
 | 在售最低 | Steam 返回的 lowest（当前最低卖价） | 按挂单价购买一张时大概率符合估价；连续购买多张时可能因低价库存不足而偏低 |
-| 平均价格 | Steam 返回的 median（近期成交中位价） | 更稳定；上涨时可能偏低、下跌时可能偏高，成交很少时参考性较弱 |
+| 成交中位价 | Steam 返回的近期成交中位价 | 更稳定；上涨时可能偏低、下跌时可能偏高，成交很少时参考性较弱 |
 | 求购最高 | 当前最高买单 | — |
 
 缺失价格不会按零元计算；币种不一致、响应损坏或请求失败时会保留为缺价。
@@ -64,7 +64,7 @@ Steam 卡牌助手是一款 Tampermonkey 脚本，用于扫描 Steam 卡牌价�
 | --- | --- | --- |
 | 补全总价 | 每种缺少的卡牌购买 1 张，使用在售最低价 | 接近补齐当前一套的即时成本 |
 | 全套总价 | 每种卡牌各购买 1 张，使用在售最低价 | 接近当前一整套的最低在售价 |
-| 满级总价 | 每种卡牌需要 `max(0, sets - owned)` 张；第 1 张用在售最低，其余使用 `max(在售最低, 平均价格)` | 比全部按最低价更保守，通常更接近多张购买；可能略高，也可能因卖单深度不足而偏低 |
+| 满级总价 | 每种卡牌需要 `max(0, sets - owned)` 张；第 1 张用在售最低，其余使用 `max(在售最低, 成交中位价)` | 比全部按最低价更保守，通常更接近多张购买；可能略高，也可能因卖单深度不足而偏低 |
 
 三个顶部总价只合计选中项。任一选中游戏存在缺价时，合计显示 `-`，避免用不完整数据制造看似准确的金额。
 
@@ -86,7 +86,7 @@ Steam 卡牌助手是一款 Tampermonkey 脚本，用于扫描 Steam 卡牌价�
 长期订购单可选择以下基准：
 
 - **在售最低**：以扫描取得的最低卖价为基准，通常偏高、成交更快。
-- **平均价格**：以近期成交中位价为基准，价格较平滑，可能随市场趋势偏低或偏高。
+- **成交中位价**：以近期成交中位价为基准，价格较平滑，可能随市场趋势偏低或偏高。
 - **求购最高**：提交前读取当前最高买单，通常偏低、需要等待成交。
 
 最终单价为“价格基准 + 买价调整”，并保证不低于当前币种的 Steam 市场最低价。无法确认币种时不会继续下单。
@@ -132,14 +132,15 @@ Steam multibuy 始终使用扫描到的在售最低价加手动买价调整，�
 - **一次升满**：对每个游戏一次提交当前可合成次数。
 - 可逐项填写次数，也可全部设为 1、全部最大或全部清零；提交前必须确认。
 
-## 多余物品、出售与分解
+## 物品处理
 
-- 多余卡牌按目标徽章等级预留仍需要的套数，再列出真正多余的数量。
+- 选择其他应用时，仅列出该游戏可上架的物品，供批量定价和出售。
+- Steam 社区卡牌按目标徽章等级预留仍需要的套数，再列出真正多余的数量。
 - 背景和表情可设置默认保留份数，并选择是否包含点数商店物品。
 - 建议会比较物品按当前市场价出售后的税后金额，与对应宝石按宝石袋价格折算后的税后价值。
 - 市场税后价值较低、无可用市场价格或物品不可出售时建议分解；市场税后价值较高时建议出售。
-- 出售支持在售最低、平均价格和求购最高三种基准，再应用“售价调整”。
-- 分解不可恢复；实际出售和分解始终在确认后串行提交。
+- 出售支持在售最低、成交中位价和求购最高三种基准，再应用“售价调整”。
+- 确认后逐件提交。Steam 接受上架或分解后，物品在本页变灰。等待手机确认期间，在同一页面重扫也会跳过已提交的数量。部分成功时可继续处理剩余物品。分解不可恢复。
 
 将物品加入 **物品收藏** 后，同类物品不会再进入出售或分解候选。收藏使用物品类型标识，不依赖单个库存 asset ID。
 
@@ -147,12 +148,12 @@ Steam multibuy 始终使用扫描到的在售最低价加手动买价调整，�
 
 | 设置 | 默认值 | 作用 |
 | --- | --- | --- |
-| HTML 类请求并发 | 关闭，并发数 4 | 商品页查价、价格扫描、合成扫描、价格刷新、多余物品检测等；开启后提速最明显 |
+| HTML 类请求并发 | 关闭，并发数 4 | 商品页查价、价格扫描、合成扫描、价格刷新、物品检测等；开启后提速最明显 |
 | 其他请求并发 | 开启，并发数 8 | 背景、表情等物品的宝石值读取 |
 
 并发数可设为 1–20。提高并发数会增加瞬时网络、页面解析、CPU 和内存占用，也可能更容易遇到 Steam 临时错误；中高端设备通常只会有轻微影响。分页读取以及下单、撤单、出售、分解和合成等写操作不会并行。
 
-`priceoverview` 无论由哪个功能触发，都使用同一个每分钟 20 次计数器。宝石袋价格每次打开插件自动读取一次；用户点击刷新会强制重新读取。
+`priceoverview` 无论由哪个功能触发，都使用同一个每分钟 20 次计数器。宝石袋价格在需要时读取，同一页面复用结果。点击侧栏的刷新按钮可重新查价。
 
 ## 个性化与数据
 
@@ -173,35 +174,17 @@ Steam multibuy 始终使用扫描到的在售最低价加手动买价调整，�
 
 ### 选择与构建版本
 
-普通版专注徽章、卡牌、订购、价格估算、制作和多余物品处理；**Plus** 包含普通版全部功能，并将逐步增加更多 Steam 原生页面的修改与增强，不仅限于原有的脚本小面板。目前已支持原生交易报价页估价，显示双方物品种类、数量、估算总价和差额。
+默认发布中文和英文两个完整功能版本。
 
-语言和功能版本在构建时选择，Plus 提供两种构建：
+默认版包含与 Steam Economy Enhancer 和 Augmented Steam 的交易界面兼容样式，Standalone 不包含这些样式。首次构建先运行 `npm ci`。
 
-- **兼容版（默认）**：取消与其他插件的部分冲突或重复显示，目前仅兼容 Steam Economy Enhancer（SEE）和 Augmented Steam。当前会隐藏 SEE 的交易摘要、逐项名称清单和总数量，以及 Augmented Steam 的黄色物品数量栏；保留单价标签、全选及 Steam 原生交易确认和风险提示。
-- **独立版（`--standalone`）**：不包含上述兼容规则。
-
-兼容版不会关闭其他插件的后台请求。普通版不增强 Steam 原生内容页，因此不另生成兼容版。所有版本均需 Tampermonkey；同一浏览器只启用本项目的一个版本，切换版本时先停用旧版。
-
-安装 Node.js 和 npm 后，在仓库根目录安装构建依赖，然后选择一条构建命令：
-
-```sh
-npm ci
-```
-
-| 版本 | 构建命令 | 输出文件 |
+| 版本 | 构建命令 | 文件 |
 | --- | --- | --- |
-| 普通版 · 中文 | `npm run build` | `build/steam-trading-card-helper.user.js` |
-| Plus · 中文 · 兼容 | `npm run build:plus` | `steam-trading-card-helper.user.js` |
-| Plus · 英文 · 兼容 | `npm run build:plus:en` | `steam-trading-card-helper-plus-en.user.js` |
-| 普通版 · 英文 | `npm run build:en` | `build/steam-trading-card-helper-en.user.js` |
-| Plus · 中文 · 独立 | `npm run build:plus:standalone` | `build/steam-trading-card-helper-plus-standalone.user.js` |
-| Plus · 英文 · 独立 | `npm run build:plus:standalone:en` | `build/steam-trading-card-helper-plus-standalone-en.user.js` |
+| 中文 | `npm run build` | `steam-trading-card-helper.user.js` |
+| English | `npm run build:en` | `steam-trading-card-helper-en.user.js` |
+| 中文 Standalone | `npm run build:plus:standalone` | `build/steam-trading-card-helper-standalone.user.js` |
+| English Standalone | `npm run build:plus:standalone:en` | `build/steam-trading-card-helper-standalone-en.user.js` |
 
-也可通过 `npm run build -- --plus --en` 或 `node scripts/build.mjs --plus --en` 构建 Plus 英文兼容版；加上 `--standalone` 则生成独立版。`--standalone` 必须配合 `--plus` 使用。
-
-构建后，将所选 `.user.js` 文件的完整内容导入 Tampermonkey 的新脚本并保存。Plus 兼容版使用默认名称，独立版名称带有“独立版”或 `(Standalone)`。
-
-- `npm test`：运行普通版单元测试。
 - `npm run test:plus`：运行 Plus 测试。
 - `npm run test:locales`：检查英文翻译。
 - `npm run check`：运行上述测试，构建并校验全部版本。

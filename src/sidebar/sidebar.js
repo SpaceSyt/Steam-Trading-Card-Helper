@@ -110,9 +110,7 @@ import { isPriceOverviewProbeBlocked, updateAllActionStates } from "../ui/action
 
     const status = document.getElementById("stch-sidebar-status");
     if (status) {
-      status.textContent = sidebarLoading
-        ? "正在刷新账号信息、库存宝石和市场价格..."
-        : sidebarData.error || (profile.name ? "已同步当前账号信息" : "鼠标移入侧栏后可查看信息");
+      status.textContent = sidebarLoading ? "正在刷新…" : sidebarData.error;
     }
     const refresh = document.getElementById("stch-sidebar-refresh");
     if (refresh) refresh.disabled = sidebarLoading;
@@ -128,12 +126,12 @@ import { isPriceOverviewProbeBlocked, updateAllActionStates } from "../ui/action
     renderSidebar();
     updateAllActionStates();
     try {
-      const profile = await loadSidebarProfileInfo();
-      sidebarData.profile = profile;
-      renderSidebar();
-
       const [gemsResult, priceResult] = await Promise.allSettled([
-        pricesOnly ? sidebarData.gems : loadSidebarGemInfo(profile.steamId),
+        pricesOnly ? sidebarData.gems : loadSidebarProfileInfo().then(profile => {
+          sidebarData.profile = profile;
+          renderSidebar();
+          return loadSidebarGemInfo(profile.steamId);
+        }),
         loadSidebarGemPrice(),
       ]);
       if (gemsResult.status === "fulfilled") {
@@ -223,7 +221,7 @@ import { isPriceOverviewProbeBlocked, updateAllActionStates } from "../ui/action
           <div class="stch-sidebar-row"><span class="stch-sidebar-key">当前宝石</span><span id="stch-sidebar-gems" class="stch-sidebar-value">—</span></div>
           <div class="stch-sidebar-row"><span class="stch-sidebar-key">宝石价格参考</span><span id="stch-sidebar-gem-price" class="stch-sidebar-value">—</span></div>
           <div class="stch-sidebar-row"><span class="stch-sidebar-key">分解临界点</span><span id="stch-sidebar-grind-threshold" class="stch-sidebar-value">—</span></div>
-          <div id="stch-sidebar-status" class="stch-sidebar-status">正在准备侧栏信息...</div>
+          <div id="stch-sidebar-status" class="stch-sidebar-status"></div>
           <div class="stch-sidebar-actions"><button id="stch-sidebar-refresh" class="stch-sidebar-refresh" type="button">刷新</button></div>
         </div>
       </div>

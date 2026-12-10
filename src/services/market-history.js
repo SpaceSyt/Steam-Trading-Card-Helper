@@ -1,4 +1,7 @@
 import {
+  decodeObservationStore, getInputRecords, isObject, loadObservationStore, resolveGMSetValue, saveObservationStore,
+} from "./market-storage.js";
+import {
   MARKET_DATA_SCHEMA_VERSION,
   normalizeMarketRecord,
 } from "./market-data.js";
@@ -10,28 +13,6 @@ export const DEFAULT_MARKET_HISTORY_TTL_MS = 365 * 24 * 60 * 60 * 1000;
 export const DEFAULT_MARKET_HISTORY_MAX_ENTRIES = 20000;
 export const DEFAULT_MARKET_HISTORY_MAX_POINTS = 480;
 export const DEFAULT_MARKET_HISTORY_FUTURE_TOLERANCE_MS = 5 * 60 * 1000;
-
-function isObject(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-function diagnostic(code, message, severity = "error", details = undefined) {
-  return details === undefined
-    ? { code, message, severity }
-    : { code, message, severity, details };
-}
-
-function emptyEnvelope() {
-  return {
-    schemaVersion: MARKET_HISTORY_SCHEMA_VERSION,
-    records: [],
-  };
-}
-
-function getInputRecords(value) {
-  if (Array.isArray(value)) return value;
-  return isObject(value) && Array.isArray(value.records) ? value.records : [];
-}
 
 function getSampleIntervalMs(options = {}) {
   const value = options.sampleIntervalMs === undefined
@@ -135,158 +116,25 @@ export function normalizeMarketHistory(value, options = {}) {
 
 /** Decode persisted history without rewriting damaged or legacy storage. */
 export function decodeMarketHistory(raw, options = {}) {
-  if (raw === null || raw === undefined || raw === "") {
-    const envelope = emptyEnvelope();
-    return {
-      ok: true,
-      envelope,
-      history: envelope,
-      diagnostics: [],
-      needsMigration: false,
-    };
-  }
+  return decodeObservationStore(raw, "history", MARKET_HISTORY_SCHEMA_VERSION, records => normalizeHistoryRecords(records, options));
+}
 
-  let parsed = raw;
-  if (typeof raw === "string") {
-    if (!raw.trim()) {
-      const envelope = emptyEnvelope();
-      return {
-        ok: true,
-        envelope,
-        history: envelope,
-        diagnostics: [],
-        needsMigration: false,
-      };
-    }
-    try {
-      parsed = JSON.parse(raw);
-    } catch (error) {
-      return {
-        ok: false,
-        envelope: null,
-        history: null,
-        diagnostics: [diagnostic(
-          "invalid-json",
-          "Market history is not valid JSON; the stored value was left untouched.",
-          "error",
-          { error: String(error?.message || error) }
-        )],
-        needsMigration: false,
-      };
-    }
-  }
-
-  const diagnostics = [];
-  let needsMigration = false;
-  let records;
-  if (Array.isArray(parsed)) {
-    records = parsed;
-    needsMigration = true;
-    diagnostics.push(diagnostic(
-      "legacy-array-envelope",
-      "Legacy market history was decoded in memory and has not been rewritten.",
-      "warning"
-    ));
-  } else if (!isObject(parsed) || !Array.isArray(parsed.records)) {
-    return {
-      ok: false,
-      envelope: null,
-      history: null,
-      diagnostics: [diagnostic(
-        "invalid-envelope",
-        "Market history must contain a records array; the stored value was left untouched."
-      )],
-      needsMigration: false,
-    };
-  } else {
-    const schemaVersion = Number(parsed.schemaVersion);
-    if (schemaVersion !== MARKET_HISTORY_SCHEMA_VERSION) {
-      return {
-        ok: false,
-        envelope: null,
-        history: null,
-        diagnostics: [diagnostic(
-          "unsupported-schema-version",
-          `Market history schema ${parsed.schemaVersion} is not supported.`,
-          "error",
-          { schemaVersion: parsed.schemaVersion, supportedSchemaVersion: MARKET_HISTORY_SCHEMA_VERSION }
-        )],
-        needsMigration: false,
-      };
-    }
-    records = parsed.records;
-  }
-
-  const normalized = normalizeHistoryRecords(records, options);
-  const envelope = {
-    schemaVersion: MARKET_HISTORY_SCHEMA_VERSION,
-    records: normalized.records,
-  };
-  if (normalized.invalidCount > 0) {
-    needsMigration = true;
-    diagnostics.push(diagnostic(
-      "invalid-records-dropped",
-      `${normalized.invalidCount} invalid market history record(s) were excluded in memory.`,
-      "error",
-      { count: normalized.invalidCount }
-    ));
-  }
-  if (normalized.unsupportedSchemaCount > 0) {
-    needsMigration = true;
-    diagnostics.push(diagnostic(
-      "unsupported-record-schema",
-      `${normalized.unsupportedSchemaCount} market history record(s) use an unsupported schema.`,
-      "error",
-      { count: normalized.unsupportedSchemaCount, supportedSchemaVersion: MARKET_DATA_SCHEMA_VERSION }
-    ));
-  }
-  if (normalized.migratedSchemaCount > 0) {
-    needsMigration = true;
-    diagnostics.push(diagnostic(
-      "record-schema-normalized",
-      `${normalized.migratedSchemaCount} legacy record schema(s) were normalized in memory only.`,
-      "warning",
-      { count: normalized.migratedSchemaCount }
-    ));
-  }
-  if (normalized.duplicateCount > 0) {
-    needsMigration = true;
-    diagnostics.push(diagnostic(
-      "duplicate-samples-collapsed",
-      `${normalized.duplicateCount} duplicate market history sample(s) were collapsed.`,
-      "warning",
-      { count: normalized.duplicateCount }
-    ));
-  }
-
+function historyTimeBounds({ now = Date.now(), ttlMs = DEFAULT_MARKET_HISTORY_TTL_MS,
+  futureToleranceMs = DEFAULT_MARKET_HISTORY_FUTURE_TOLERANCE_MS }) {
+  const time = Number(now);
+  const ttl = Number(ttlMs);
   return {
-    ok: !diagnostics.some(item => item.severity === "error"),
-    envelope,
-    history: envelope,
-    diagnostics,
-    needsMigration,
+    from: Number.isFinite(time) && Number.isFinite(ttl) ? time - Math.max(0, ttl) : -Infinity,
+    to: Number.isFinite(time) ? time + Math.max(0, Number(futureToleranceMs) || 0) : Infinity,
   };
 }
 
-function pruneNormalizedMarketHistory(envelope, options = {}) {
-  const now = options.now === undefined ? Date.now() : Number(options.now);
-  const ttlMs = options.ttlMs === undefined
-    ? DEFAULT_MARKET_HISTORY_TTL_MS
-    : Number(options.ttlMs);
-  const maxEntries = options.maxEntries === undefined
-    ? DEFAULT_MARKET_HISTORY_MAX_ENTRIES
-    : Number(options.maxEntries);
-  const futureToleranceMs = options.futureToleranceMs === undefined
-    ? DEFAULT_MARKET_HISTORY_FUTURE_TOLERANCE_MS
-    : Math.max(0, Number(options.futureToleranceMs) || 0);
-  const ttlEnabled = ttlMs !== Infinity && Number.isFinite(ttlMs) && Number.isFinite(now);
-  const effectiveTtl = ttlEnabled ? Math.max(0, ttlMs) : Infinity;
-  let records = envelope.records.filter(record => (
-    (effectiveTtl === Infinity || now - record.observedAt <= effectiveTtl)
-    && (!Number.isFinite(now) || record.observedAt <= now + futureToleranceMs)
-  ));
+function pruneNormalizedMarketHistory(envelope, options) {
+  const { from, to } = historyTimeBounds(options);
+  const maxEntries = Number(options.maxEntries === undefined ? DEFAULT_MARKET_HISTORY_MAX_ENTRIES : options.maxEntries);
+  let records = envelope.records.filter(record => record.observedAt >= from && record.observedAt <= to);
 
-  if (maxEntries !== Infinity && Number.isFinite(maxEntries)) {
+  if (Number.isFinite(maxEntries)) {
     const limit = Math.max(0, Math.floor(maxEntries));
     if (records.length > limit) {
       const groups = new Map();
@@ -323,15 +171,10 @@ export function pruneMarketHistory(history, options = {}) {
   return pruneNormalizedMarketHistory(normalizeMarketHistory(history, options), options);
 }
 
-export function upsertManyMarketHistory(history, records, options = {}) {
-  if (!Array.isArray(records)) throw new TypeError("Market history records must be an array.");
+function mergeMarketHistoryRecords(envelope, records, options) {
   const sampleIntervalMs = getSampleIntervalMs(options);
-  const envelope = normalizeMarketHistory(history, options);
-  const nextRecords = [...envelope.records];
-  const indexByKey = new Map(nextRecords.map((record, index) => [
-    getNormalizedSampleKey(record, sampleIntervalMs),
-    index,
-  ]));
+  const byKey = new Map();
+  for (const record of envelope.records) byKey.set(getNormalizedSampleKey(record, sampleIntervalMs), record);
 
   records.forEach(record => {
     const normalized = normalizeHistoryRecord(record);
@@ -341,104 +184,25 @@ export function upsertManyMarketHistory(history, records, options = {}) {
         "A history record requires appid, marketHashName, currencyId, source, and observedAt."
       );
     }
-    const index = indexByKey.get(key);
-    if (index === undefined) {
-      indexByKey.set(key, nextRecords.length);
-      nextRecords.push(normalized);
-    } else if (nextRecords[index].observedAt <= normalized.observedAt) {
-      nextRecords[index] = normalized;
-    }
+    const previous = byKey.get(key);
+    if (!previous || previous.observedAt <= normalized.observedAt) byKey.set(key, normalized);
   });
 
-  return pruneNormalizedMarketHistory({ ...envelope, records: nextRecords }, options);
+  return pruneNormalizedMarketHistory({ ...envelope, records: [...byKey.values()] }, options);
+}
+
+export function upsertManyMarketHistory(history, records, options = {}) {
+  if (!Array.isArray(records)) throw new TypeError("Market history records must be an array.");
+  return mergeMarketHistoryRecords(normalizeMarketHistory(history, options), records, options);
 }
 
 export function upsertMarketHistory(history, record, options = {}) {
   return upsertManyMarketHistory(history, [record], options);
 }
 
-function resolveGMGetValue(explicit) {
-  if (typeof explicit === "function") return explicit;
-  return typeof GM_getValue === "function" ? GM_getValue : null;
-}
-
-function resolveGMSetValue(explicit) {
-  if (typeof explicit === "function") return explicit;
-  return typeof GM_setValue === "function" ? GM_setValue : null;
-}
-
-function saveNormalizedMarketHistory(envelope, options = {}) {
-  const storageKey = options.storageKey || options.key || MARKET_HISTORY_STORAGE_KEY;
-  const setValue = resolveGMSetValue(options.setValue);
-  if (!setValue) {
-    return {
-      ok: false,
-      envelope: null,
-      history: null,
-      storageKey,
-      diagnostics: [diagnostic("gm-set-unavailable", "GM_setValue is not available.")],
-    };
-  }
-  const raw = JSON.stringify(envelope);
-  try {
-    setValue(storageKey, raw);
-  } catch (error) {
-    return {
-      ok: false,
-      envelope,
-      history: envelope,
-      raw,
-      storageKey,
-      diagnostics: [diagnostic(
-        "gm-write-failed",
-        "Failed to write market history.",
-        "error",
-        { error: String(error?.message || error) }
-      )],
-    };
-  }
-  return {
-    ok: true,
-    envelope,
-    history: envelope,
-    raw,
-    storageKey,
-    diagnostics: [],
-  };
-}
-
 export function loadMarketHistory(options = {}) {
-  const storageKey = options.storageKey || options.key || MARKET_HISTORY_STORAGE_KEY;
-  const getValue = resolveGMGetValue(options.getValue);
-  if (!getValue) {
-    return {
-      ok: false,
-      envelope: null,
-      history: null,
-      storageKey,
-      diagnostics: [diagnostic("gm-get-unavailable", "GM_getValue is not available.")],
-      needsMigration: false,
-    };
-  }
-  let raw;
-  try {
-    raw = getValue(storageKey, null);
-  } catch (error) {
-    return {
-      ok: false,
-      envelope: null,
-      history: null,
-      storageKey,
-      diagnostics: [diagnostic(
-        "gm-read-failed",
-        "Failed to read market history.",
-        "error",
-        { error: String(error?.message || error) }
-      )],
-      needsMigration: false,
-    };
-  }
-  return { ...decodeMarketHistory(raw, options), raw, storageKey };
+  const key = options.storageKey || options.key || MARKET_HISTORY_STORAGE_KEY;
+  return loadObservationStore("history", key, options, decodeMarketHistory);
 }
 
 /** Read, sample, prune, and persist observations in one GM storage transaction. */
@@ -448,8 +212,8 @@ export function upsertManyStoredMarketHistory(records, options = {}) {
   if (!loaded.ok || !loaded.envelope || records.length === 0) {
     return { ...loaded, saved: false };
   }
-  const updated = upsertManyMarketHistory(loaded.envelope, records, options);
-  const saved = saveNormalizedMarketHistory(updated, options);
+  const updated = mergeMarketHistoryRecords(loaded.envelope, records, options);
+  const saved = saveObservationStore("history", loaded.storageKey, resolveGMSetValue(options.setValue), updated);
   return { ...saved, saved: saved.ok };
 }
 
@@ -468,22 +232,9 @@ function normalizeIdentity(identity) {
 export function selectMarketHistoryRecords(history, identity, options = {}) {
   const normalizedIdentity = normalizeIdentity(identity);
   if (!normalizedIdentity) return [];
-  const now = options.now === undefined ? Date.now() : Number(options.now);
-  const ttlMs = options.ttlMs === undefined
-    ? DEFAULT_MARKET_HISTORY_TTL_MS
-    : Number(options.ttlMs);
-  const futureToleranceMs = options.futureToleranceMs === undefined
-    ? DEFAULT_MARKET_HISTORY_FUTURE_TOLERANCE_MS
-    : Math.max(0, Number(options.futureToleranceMs) || 0);
-  const retentionFrom = ttlMs === Infinity || !Number.isFinite(ttlMs) || !Number.isFinite(now)
-    ? -Infinity
-    : now - Math.max(0, ttlMs);
-  const requestedFrom = options.from === undefined ? -Infinity : Number(options.from);
-  const requestedTo = options.to === undefined ? Infinity : Number(options.to);
-  const from = Math.max(retentionFrom, requestedFrom);
-  const to = Number.isFinite(now)
-    ? Math.min(requestedTo, now + futureToleranceMs)
-    : requestedTo;
+  const bounds = historyTimeBounds(options);
+  const from = options.from === undefined ? bounds.from : Math.max(bounds.from, Number(options.from));
+  const to = options.to === undefined ? bounds.to : Math.min(bounds.to, Number(options.to));
   return normalizeMarketHistory(history, options).records
     .filter(record => (
       record.appid === normalizedIdentity.appid
@@ -500,17 +251,7 @@ export function groupMarketHistoryRecordsByItem(history, scope, options = {}) {
   const appid = String(scope?.appid ?? "753").trim();
   const currencyId = Number(scope?.currencyId ?? scope?.currency);
   if (!appid || !Number.isSafeInteger(currencyId) || currencyId <= 0) return new Map();
-  const now = options.now === undefined ? Date.now() : Number(options.now);
-  const ttlMs = options.ttlMs === undefined
-    ? DEFAULT_MARKET_HISTORY_TTL_MS
-    : Number(options.ttlMs);
-  const futureToleranceMs = options.futureToleranceMs === undefined
-    ? DEFAULT_MARKET_HISTORY_FUTURE_TOLERANCE_MS
-    : Math.max(0, Number(options.futureToleranceMs) || 0);
-  const from = ttlMs === Infinity || !Number.isFinite(ttlMs) || !Number.isFinite(now)
-    ? -Infinity
-    : now - Math.max(0, ttlMs);
-  const to = Number.isFinite(now) ? now + futureToleranceMs : Infinity;
+  const { from, to } = historyTimeBounds(options);
   const groups = new Map();
   const envelope = options.normalized === true
     ? history

@@ -3,8 +3,8 @@
 // @name:zh-CN   Steam 卡牌助手
 // @namespace    https://github.com/SpaceSyt/Steam-Trading-Card-Helper
 // @version      __VERSION__
-// @description  Scan card prices and trends, estimate badge costs, streamline purchases, craft badges, and process surplus items
-// @description:zh-CN 扫描卡牌价格与走势、估算徽章成本、辅助批量购买、自动合成徽章，并检测和处理多余卡牌/背景/表情
+// @description  Scan card prices and trends, estimate badge costs, streamline purchases, craft badges, and process inventory items
+// @description:zh-CN 扫描卡牌价格与走势、估算徽章成本、辅助批量购买、自动合成徽章，并批量处理库存物品
 // @author       SpaceSyt
 // @homepageURL  https://github.com/SpaceSyt/Steam-Trading-Card-Helper
 // @supportURL   https://github.com/SpaceSyt/Steam-Trading-Card-Helper/issues
@@ -12,6 +12,9 @@
 // @updateURL    https://raw.githubusercontent.com/SpaceSyt/Steam-Trading-Card-Helper/master/steam-trading-card-helper.user.js
 // @match        https://steamcommunity.com/id/*/badges*
 // @match        https://steamcommunity.com/profiles/*/badges*
+// @match        https://steamcommunity.com/id/*/gamecards/*
+// @match        https://steamcommunity.com/profiles/*/gamecards/*
+// @match        https://steamcommunity.com/my/gamecards/*
 // @match        https://steamcommunity.com/id/*/inventory*
 // @match        https://steamcommunity.com/profiles/*/inventory*
 // @match        https://steamcommunity.com/market/multibuy*

@@ -1,161 +1,50 @@
-import { getCurrencyContextById, parseCurrencyAmount } from "./currency.js";
-import { parseMajorAmountToMinor } from "./market-data.js";
+import { getDescriptionImageUrl } from "../parsers/inventory.js";
+import { getMarketListingUrl } from "../parsers/market-listing.js";
 
-const ENTITY_MAP = Object.freeze({
-  amp: "&",
-  apos: "'",
-  gt: ">",
-  lt: "<",
-  nbsp: " ",
-  quot: '"',
-});
-
-function decodeHtmlEntities(value) {
-  return String(value ?? "").replace(
-    /&(#(?:x[0-9a-f]+|\d+)|[a-z]+);/gi,
-    (entity, body) => {
-      if (body[0] !== "#") return ENTITY_MAP[body.toLowerCase()] ?? entity;
-      const hexadecimal = body[1]?.toLowerCase() === "x";
-      const number = Number.parseInt(body.slice(hexadecimal ? 2 : 1), hexadecimal ? 16 : 10);
-      if (!Number.isSafeInteger(number) || number < 0 || number > 0x10ffff) return entity;
-      try {
-        return String.fromCodePoint(number);
-      } catch {
-        return entity;
-      }
-    }
-  );
-}
-
-function textContent(fragment) {
-  return decodeHtmlEntities(String(fragment ?? "").replace(/<[^>]*>/g, " "))
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-function classFragment(rowHtml, className) {
-  const pattern = new RegExp(
-    `<([a-z][\\w:-]*)\\b[^>]*class=["'][^"']*\\b${className}\\b[^"']*["'][^>]*>([\\s\\S]*?)<\\/\\1>`,
-    "i"
-  );
-  return pattern.exec(rowHtml)?.[2] ?? "";
-}
-
-function attributeFromTag(tag, name) {
-  const match = new RegExp(`\\b${name}\\s*=\\s*(["'])([\\s\\S]*?)\\1`, "i").exec(tag);
-  return match ? decodeHtmlEntities(match[2]) : "";
-}
-
-function parseListingHref(rowHtml) {
-  const tags = rowHtml.match(/<a\b[^>]*>/gi) || [];
-  for (const tag of tags) {
-    const href = attributeFromTag(tag, "href");
-    if (/\/market\/listings\/\d+\//i.test(href)) return href;
-  }
-  return "";
-}
-
-function parseListingIdentity(href) {
-  const match = /\/market\/listings\/(\d+)\/([^?#]+)/i.exec(href);
-  if (!match) return null;
-  let marketHashName;
-  try {
-    marketHashName = decodeURIComponent(match[2]);
-  } catch {
-    return null;
-  }
-  return marketHashName ? { appid: match[1], marketHashName } : null;
-}
-
-function parsePositiveInteger(value) {
-  const text = String(value ?? "").trim();
-  if (!/^\d+$/.test(text)) return null;
-  const number = Number(text);
+function positiveInteger(value) {
+  if (typeof value !== "number" && !(typeof value === "string" && /^\d+$/.test(value))) return null;
+  const number = Number(value);
   return Number.isSafeInteger(number) && number > 0 ? number : null;
 }
 
-function parseOrderRow(rowHtml, orderId, options) {
-  const href = parseListingHref(rowHtml);
-  const identity = parseListingIdentity(href);
-  if (!identity) return { error: "missing-listing-identity" };
-
-  const quantity = parsePositiveInteger(textContent(classFragment(rowHtml, "market_listing_buyorder_qty")));
-  if (!quantity) return { error: "invalid-remaining-quantity", identity };
-
-  const inlineQuantity = classFragment(rowHtml, "market_listing_inline_buyorder_qty");
-  const priceCell = classFragment(rowHtml, "market_listing_my_price");
-  const priceText = textContent(priceCell.replace(inlineQuantity, ""));
-  const unitPriceMinor = options.currencyContext
-    ? parseCurrencyAmount(priceText, options.currencyContext)
-    : parseMajorAmountToMinor(priceText, options.minorDigits);
-  if (!Number.isSafeInteger(unitPriceMinor) || unitPriceMinor <= 0) {
-    return { error: "invalid-unit-price", identity };
-  }
-
-  const nameHtml = classFragment(rowHtml, "market_listing_item_name");
-  const displayName = textContent(nameHtml) || identity.marketHashName;
-  const imageTag = /<img\b[^>]*class=["'][^"']*\bmarket_listing_item_img\b[^"']*["'][^>]*>/i.exec(rowHtml)?.[0] || "";
-
-  return {
-    order: {
-      orderId,
-      ...identity,
-      displayName,
-      gameName: textContent(classFragment(rowHtml, "market_listing_game_name")),
-      imageUrl: attributeFromTag(imageTag, "src"),
-      listingUrl: href,
-      remainingQuantity: quantity,
-      unitPriceMinor,
-      frozenMinor: unitPriceMinor * quantity,
-    },
-  };
-}
-
-export function parseActiveBuyOrdersHtml(html, options = {}) {
-  const source = String(html ?? "");
-  const rowPattern = /<div\b[^>]*\bid=["']mybuyorder_(\d+)["'][^>]*>/gi;
-  const starts = [];
-  let match;
-  while ((match = rowPattern.exec(source))) {
-    starts.push({ index: match.index, orderId: match[1] });
-  }
-
-  const currencyContext = options.currencyContext || (options.currencyId && getCurrencyContextById(options.currencyId));
-  const orders = [];
-  const diagnostics = [];
-  const seenOrderIds = new Set();
-  for (let index = 0; index < starts.length; index += 1) {
-    const current = starts[index];
-    if (seenOrderIds.has(current.orderId)) {
-      diagnostics.push({ code: "duplicate-order-id", orderId: current.orderId });
-      continue;
-    }
-    seenOrderIds.add(current.orderId);
-    const end = starts[index + 1]?.index ?? source.length;
-    const parsed = parseOrderRow(source.slice(current.index, end), current.orderId, { ...options, currencyContext });
-    if (parsed.order) orders.push(parsed.order);
-    else diagnostics.push({
-      code: parsed.error || "invalid-order-row",
-      orderId: current.orderId,
-      appid: parsed.identity?.appid || "",
-      marketHashName: parsed.identity?.marketHashName || "",
-    });
-  }
-  return { orders, diagnostics, detectedRowCount: starts.length };
-}
-
-export function parseActiveBuyOrdersResponse(data, options = {}) {
-  if (data?.success !== true && data?.success !== 1) {
+export function parseActiveBuyOrdersResponse({ data } = {}, { currencyContext, seen = new Set() } = {}) {
+  if (data?.eResult !== 1 || !Number.isSafeInteger(data.cTotal) || data.cTotal < 0
+    || !Array.isArray(data.rgItems) || data.rgItems.length > data.cTotal) {
     throw new Error("Steam 未返回现有订购单");
   }
-  const parsed = parseActiveBuyOrdersHtml(data.results_html, options);
-  return {
-    ...parsed,
-    start: Number.isSafeInteger(Number(data.start)) ? Number(data.start) : null,
-    pageSize: Number.isSafeInteger(Number(data.pagesize)) ? Number(data.pagesize) : null,
-    sellListingCount: Number.isSafeInteger(Number(data.total_count)) ? Number(data.total_count) : null,
-    observedAt: Number.isFinite(Number(options.observedAt)) ? Number(options.observedAt) : Date.now(),
-  };
+  const orders = [];
+  const diagnostics = [];
+  for (const item of data.rgItems) {
+    const order = item?.order;
+    const description = item?.description;
+    const id = order?.buy_orderid;
+    const orderId = typeof id === "string" && /^[1-9]\d*$/.test(id) ? id : "";
+    const appid = positiveInteger(order?.appid) ? String(order.appid) : "";
+    const marketHashName = typeof order?.hash_name === "string" ? order.hash_name : "";
+    const remainingQuantity = positiveInteger(order?.quantity_remaining);
+    const quantity = positiveInteger(order?.quantity);
+    const unitPriceMinor = positiveInteger(order?.price);
+    const frozenMinor = unitPriceMinor * remainingQuantity;
+    if (seen.has(orderId)) throw new Error("Steam 未返回现有订购单");
+    if (!orderId || !appid || !marketHashName
+      || order.wallet_currency !== currencyContext?.currencyId || !currencyContext?.verified
+      || !remainingQuantity || !quantity || remainingQuantity > quantity
+      || !unitPriceMinor || !Number.isSafeInteger(frozenMinor)
+      || (description?.appid != null && String(description.appid) !== appid)
+      || (description?.market_hash_name != null && description.market_hash_name !== marketHashName)) {
+      diagnostics.push({ orderId, appid, marketHashName });
+    } else {
+      orders.push({
+        orderId, appid, marketHashName, remainingQuantity, unitPriceMinor, frozenMinor,
+        displayName: description?.name || marketHashName,
+        gameName: description?.tags?.find(tag => tag.category === "Game")?.localized_tag_name || "",
+        imageUrl: getDescriptionImageUrl(description),
+        listingUrl: getMarketListingUrl(marketHashName, appid),
+      });
+    }
+    if (orderId) seen.add(orderId);
+  }
+  return { orders, diagnostics, total: data.cTotal, count: data.rgItems.length };
 }
 
 export function aggregateActiveBuyOrders(orders) {

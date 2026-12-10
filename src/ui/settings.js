@@ -12,7 +12,7 @@ import { renderGrindResults } from "../features/grind.js";
 import { refreshSidebarData, setSidebarEnabled } from "../sidebar/sidebar.js";
 import { applyTabColors } from "./tab-drag.js";
 import { applyScanModeTheme } from "./scan-controls.js";
-import { renderOrderResults, updateResultColumns, updateOrderResultColumns, updateSummary, updateOrderSummary } from "./render.js";
+import { renderOrderResults, updateResultColumns, updateSummary, updateOrderSummary } from "./render.js";
 import { isSharedActionBusy, updateAllActionStates } from "./action-state.js";
 
 function getCurrencySourceLabel(context) {
@@ -133,7 +133,6 @@ export function bindSettingsControls(modal, { applySurplusItemMode, rebuildModal
     ["foil-scan-mode","foilScanMode"],
     ["show-scan-completion-column","showScanCompletionColumn"],
     ["show-scan-sell-set-column","showScanSellSetColumn"],
-    ["show-no-result-logs","showNoResultLogs"],
     ["show-advanced-settings","showAdvancedSettings"],
     ["sidebar-disabled","sidebarDisabled"],
     ["parallel-order-pricing","parallelOrderPricingEnabled"],
@@ -146,7 +145,7 @@ export function bindSettingsControls(modal, { applySurplusItemMode, rebuildModal
     ["settings-early-prediction-auto-blacklist","earlyPredictionAutoBlacklist"],
     ["order-cache-days","orderCacheDays",{"integer":true,"min":0}],
     ["skip-cached-orders","skipCachedOrderResults"],
-    ["surplus-only-tradable","surplusOnlyTradable"],
+    ["surplus-only-marketable","surplusOnlyMarketable"],
     ["surplus-only-recommended","surplusOnlyRecommended"],
     ["surplus-item-mode","surplusItemMode"],
     ["surplus-include-foil","surplusIncludeFoil"],
@@ -183,7 +182,7 @@ export function bindSettingsControls(modal, { applySurplusItemMode, rebuildModal
     }
     if (key === "showScanCompletionColumn" || key === "showScanSellSetColumn" || key === "includeDrops") {
       updateResultColumns();
-      updateOrderResultColumns();
+      updateResultColumns(true);
     }
     if (key === "foilScanMode" || key === "buyMode") applyScanModeTheme();
     if (changedId === "stch-order-cache-days") {
@@ -201,7 +200,7 @@ export function bindSettingsControls(modal, { applySurplusItemMode, rebuildModal
         state.cfg.showAdvancedSettings
       );
     }
-    if (["stch-surplus-only-tradable", "stch-surplus-only-recommended"].includes(changedId)) {
+    if (["stch-surplus-only-marketable", "stch-surplus-only-recommended"].includes(changedId)) {
       renderSurplusResults();
       renderGrindResults();
     }
@@ -375,7 +374,7 @@ export function bindSettingsControls(modal, { applySurplusItemMode, rebuildModal
       updateAllActionStates();
       return;
     }
-    if (!confirm("将恢复所有设置项为默认值。游戏/AppID黑名单和订购缓存会保留，确定？")) return;
+    if (!confirm("恢复默认设置？黑名单和订购缓存会保留。")) return;
     const preservedKeys = [
       "blacklist",
       "blacklistNames",
@@ -393,7 +392,7 @@ export function bindSettingsControls(modal, { applySurplusItemMode, rebuildModal
 
     rebuildModal();
     const status = document.getElementById("stch-settings-action-status");
-    if (status) status.textContent = "已恢复默认设定";
+    if (status) status.textContent = "已恢复默认设置";
   };
 
   document.getElementById("stch-settings-import-data")?.addEventListener("click", () => {

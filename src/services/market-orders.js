@@ -2,7 +2,8 @@ import { state } from "../state.js";
 import { getWalletForPricing } from "./market-wallet.js";
 import { RequestQueue } from "../request/queue.js";
 import { getActiveCurrencyContext, getCurrencyContextById } from "./currency.js";
-import { getMarketListingUrl, parseMarketListingSnapshotFromHtml, parseMarketListingWithDepthFromHtml } from "../parsers/market-listing.js";
+import { getSteamId } from "../utils/steam.js";
+import { fetchMarketListing, readMarketPage } from "../parsers/market-listing.js";
 import { normalizeListingOrderbook } from "./market-data.js";
 import { persistMarketObservations } from "./market-observations.js";
 import { parseActiveBuyOrdersResponse } from "./active-buy-orders.js";
@@ -30,8 +31,8 @@ export function getOrderWalletRules(queue) {
   return getWalletForPricing(queue, true);
 }
 
-export function getCurrencyMarketKey(marketHashName, currencyId = getOrderCurrencyContext().currencyId) {
-  return JSON.stringify([String(currencyId), String(marketHashName || "")]);
+export function getCurrencyMarketKey(marketHashName, currencyId = getOrderCurrencyContext().currencyId, appid = 753) {
+  return JSON.stringify([String(currencyId), String(appid), String(marketHashName || "")]);
 }
 
 export async function fetchActiveBuyOrderSnapshot(queue = null) {
@@ -43,18 +44,41 @@ export async function fetchActiveBuyOrderSnapshot(queue = null) {
     { stopPredicate: () => false }
   );
   const requestQueue = queue || ownedQueue;
-  let data, currencyContext;
   try {
-    currencyContext = await getWalletForPricing(requestQueue);
-    const response = await requestQueue.fetch(
-      "https://steamcommunity.com/market/mylistings?start=0&count=100&l=english",
-      { requestPolicy: "default", cache: "no-store" }
-    );
-    data = response?.data;
+    const account = getSteamId();
+    if (!account) throw new Error("Steam 会话或币种已改变");
+    const currencyContext = await getWalletForPricing(requestQueue);
+    const pageSize = 50;
+    const orders = [];
+    const diagnostics = [];
+    const seen = new Set();
+    let total;
+    for (let page = 0; ; page++) {
+      const response = await requestQueue.fetch(
+        `https://steamcommunity.com/market/buyorders?p=${page + 1}`,
+        { cache: "no-store" }
+      );
+      const { user, queries } = readMarketPage(response?.text);
+      if (user?.logged_in !== true || user.steamid !== account || getSteamId() !== account
+        || (await getWalletForPricing(requestQueue)).currencyId !== currencyContext.currencyId) {
+        throw new Error("Steam 会话或币种已改变");
+      }
+      const query = queries.find(({ queryKey: key }) => Array.isArray(key) && key[0] === "buyorders"
+        && key[1]?.bCountOnly === false && key[2] === page && key[3] === pageSize);
+      if (query?.state?.status !== "success") throw new Error("Steam 未返回现有订购单");
+      const result = parseActiveBuyOrdersResponse(query.state, { currencyContext, seen });
+      total ??= result.total;
+      const remaining = total - page * pageSize;
+      if (total !== result.total || result.count !== Math.min(remaining, pageSize)) {
+        throw new Error("Steam 未返回现有订购单");
+      }
+      orders.push(...result.orders);
+      diagnostics.push(...result.diagnostics);
+      if (remaining <= pageSize) return { account, orders, diagnostics };
+    }
   } finally {
     ownedQueue?.stop();
   }
-  return parseActiveBuyOrdersResponse(data, { currencyContext });
 }
 
 export function getPendingOrderExpectedQuantity(marketHashName) {
@@ -86,7 +110,8 @@ function validateListingSnapshot(snapshot, currencyId) {
 
 export async function fetchHighestBuyPrice(marketHashName, queue = null, options = {}) {
   const currencyContext = getOrderCurrencyContext();
-  const cacheKey = getCurrencyMarketKey(marketHashName, currencyContext.currencyId);
+  const appid = options.appid || "753";
+  const cacheKey = getCurrencyMarketKey(marketHashName, currencyContext.currencyId, appid);
   const cached = state.highestBuyPrices.get(cacheKey);
   if (
     Number.isFinite(cached?.priceCents)
@@ -122,58 +147,32 @@ export async function fetchHighestBuyPrice(marketHashName, queue = null, options
     }
   };
   try {
-    const listingUrl = getMarketListingUrl(marketHashName);
-    const listingResponse = await requestQueue.fetch(listingUrl, {
-      requestPolicy: "default",
+    const { snapshot: listingSnapshot } = await fetchMarketListing(requestQueue, marketHashName, {
+      appid, includeHistory: false,
     });
-    const listingHtml = listingResponse?.text || "";
-    const listingSnapshot = parseMarketListingSnapshotFromHtml(
-      listingHtml,
-      marketHashName,
-      { includeHistory: false }
-    );
-    const metadataObservedAt = Date.now();
+    const observedAt = Date.now();
     if (listingSnapshot && typeof options.onMetadata === "function") {
       options.onMetadata({
         displayName: listingSnapshot.displayName || "",
         imageUrl: listingSnapshot.imageUrl || "",
         sellOrderCount: listingSnapshot.sellOrderCount,
-        observedAt: metadataObservedAt,
+        observedAt,
       });
     }
     validateListingSnapshot(listingSnapshot, currencyContext.currencyId);
-    const newOrderbook = listingSnapshot?.highestBuyCents !== null
-      ? listingSnapshot
-      : null;
-    if (newOrderbook) {
-      if (
-        newOrderbook.currency != null
-        && newOrderbook.currency !== currencyContext.currencyId
-      ) {
-        throw new Error(
-          `商品页币种不一致 (${newOrderbook.currency}/${currencyContext.currencyId})`
-        );
-      }
-      const observedAt = Date.now();
-      observeRecord(normalizeListingOrderbook(newOrderbook, {
-        appid: "753",
-        marketHashName,
-        currencyId: currencyContext.currencyId,
-        currencyCode: currencyContext.code,
-        observedAt,
-      }));
-      state.highestBuyPrices.set(cacheKey, {
-        currencyId: currencyContext.currencyId,
-        priceCents: newOrderbook.highestBuyCents,
-        fetchedAt: observedAt,
-        displayName: listingSnapshot?.displayName || "",
-        imageUrl: listingSnapshot?.imageUrl || "",
-        sellOrderCount: listingSnapshot?.sellOrderCount ?? null,
-      });
-      return newOrderbook.highestBuyCents;
-    }
-
-    throw new Error("商品页缺少可用的 SSR 订单簿数据");
+    observeRecord(normalizeListingOrderbook(listingSnapshot, {
+      appid, marketHashName, currencyId: currencyContext.currencyId,
+      currencyCode: currencyContext.code, observedAt,
+    }));
+    state.highestBuyPrices.set(cacheKey, {
+      currencyId: currencyContext.currencyId,
+      priceCents: listingSnapshot.highestBuyCents,
+      fetchedAt: observedAt,
+      displayName: listingSnapshot.displayName,
+      imageUrl: listingSnapshot.imageUrl,
+      sellOrderCount: listingSnapshot.sellOrderCount,
+    });
+    return listingSnapshot.highestBuyCents;
   } finally {
     ownedQueue?.stop();
   }
@@ -181,7 +180,8 @@ export async function fetchHighestBuyPrice(marketHashName, queue = null, options
 
 export async function fetchMarketOrderDepth(marketHashName, queue = null, options = {}) {
   const currencyContext = getOrderCurrencyContext();
-  const cacheKey = getCurrencyMarketKey(marketHashName, currencyContext.currencyId);
+  const appid = options.appid || "753";
+  const cacheKey = getCurrencyMarketKey(marketHashName, currencyContext.currencyId, appid);
   const depthKey = options.sell ? `${cacheKey}:sell` : cacheKey;
   const cached = state.marketOrderDepths.get(depthKey);
   if (cached?.depth && Date.now() - cached.fetchedAt < 30000) {
@@ -197,14 +197,9 @@ export async function fetchMarketOrderDepth(marketHashName, queue = null, option
   );
   const requestQueue = queue || ownedQueue;
   try {
-    const listingUrl = getMarketListingUrl(marketHashName);
-    const response = await requestQueue.fetch(listingUrl, { requestPolicy: "default" });
-    const listingHtml = response?.text || "";
-    const { snapshot, depth } = parseMarketListingWithDepthFromHtml(
-      listingHtml,
-      marketHashName,
-      { includeHistory: false, sell: options.sell }
-    );
+    const { snapshot, depth } = await fetchMarketListing(requestQueue, marketHashName, {
+      appid, includeHistory: false, includeDepth: true, sell: options.sell,
+    });
     if (!depth) {
       if (!options.sell) validateListingSnapshot(snapshot, currencyContext.currencyId);
       throw new Error(`商品页缺少有效的完整${options.sell ? "卖" : "买"}单深度`);
@@ -221,7 +216,7 @@ export async function fetchMarketOrderDepth(marketHashName, queue = null, option
       amtMaxBuyOrder: depth.highestBuyMinor,
       amtMinSellOrder: depth.lowestSellMinor,
     }, {
-      appid: "753",
+      appid,
       marketHashName,
       currencyId: currencyContext.currencyId,
       currencyCode: currencyContext.code,

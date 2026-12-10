@@ -10,6 +10,7 @@ import {
   normalizeMarketWatchlist,
   removeMarketWatchlistItem,
   removeStoredMarketWatchItem,
+  updateStoredMarketWatchMetadata,
   upsertMarketWatchlist,
   upsertStoredMarketWatchItem,
 } from "../../src/services/market-watchlist.js";
@@ -298,6 +299,20 @@ test("stored identity-only upsert is a no-op when it would not change metadata",
   assert.equal(result.ok, true);
   assert.equal(result.saved, false);
   assert.equal(store.writes.length, 0);
+});
+
+test("refresh writes metadata once and preserves concurrent additions and removals", () => {
+  const entries = ["A", "B", "C"].map(marketHashName => makeItem({ marketHashName }));
+  const initial = normalizeMarketWatchlist(entries);
+  const store = createMemoryStore([[MARKET_WATCHLIST_STORAGE_KEY, JSON.stringify(initial)]]);
+  const updates = ["A", "B", "Removed"].map(marketHashName =>
+    makeItem({ marketHashName, sellOrderCount: 9, metadataObservedAt: BASE_AT + 2000 })
+  );
+  const result = updateStoredMarketWatchMetadata(updates, store);
+  assert.deepEqual(result.envelope.items.map(({ marketHashName, sellOrderCount }) =>
+    [marketHashName, sellOrderCount]), [["A", 9], ["B", 9], ["C", 1200]]);
+  assert.equal(store.reads.length, 1);
+  assert.equal(store.writes.length, 1);
 });
 
 test("stored removal writes once for an existing item and leaves history storage untouched", () => {

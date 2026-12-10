@@ -13,11 +13,9 @@ const fixture = readFileSync(new URL("../fixtures-public/market/listing-ssr-gems
 const source = JSON.parse(readFileSync(new URL("../fixtures-public/market/listing-ssr-gems.source.json", import.meta.url), "utf8"));
 const queries = JSON.parse(JSON.parse(fixture.match(/>([\s\S]*)<\/script>/)[1]).renderContext.queryData).queries;
 
-function makeHtml(data, modern = true) {
+function makeHtml(data) {
   const renderContext = { queryData: JSON.stringify({ queries: data }) };
-  return modern
-    ? `<script nonce="synthetic" id = 'valve-ssr-data' type = 'application/json'>${JSON.stringify({ renderContext })}</script>`
-    : `<script>window.SSR.renderContext = JSON.parse( ${JSON.stringify(JSON.stringify(renderContext))} );</script>`;
+  return `<script nonce="synthetic" id = 'valve-ssr-data' type = 'application/json'>${JSON.stringify({ renderContext })}</script>`;
 }
 
 test("public sanitized SSR fixture retains complete buy and sell depth", () => {
@@ -34,24 +32,13 @@ test("public sanitized SSR fixture retains complete buy and sell depth", () => {
   }
 });
 
-test("legacy and modern envelopes return identical snapshots and depth", () => {
-  for (const sell of [false, true]) {
-    const expected = parseMarketListingWithDepthFromHtml(fixture, MARKET_HASH_NAME, { sell });
-    for (const modern of [false, true]) {
-      assert.deepEqual(parseMarketListingWithDepthFromHtml(makeHtml(queries, modern), MARKET_HASH_NAME, { sell }), expected);
-    }
-  }
-});
-
-test("both envelopes preserve nested JSON escapes without executing page code", () => {
+test("listing data preserves nested JSON escapes", () => {
   const data = structuredClone(queries);
   const description = data.find(query => query.queryKey[1] === "description").state.data;
   description.name = 'Quoted "card" \\ path\n雪 &quot; <tag> \\"';
-  for (const modern of [false, true]) {
-    const html = makeHtml(data, modern).replaceAll("<tag>", "\\u003ctag>")
-      + '<script>throw new Error("page code must not execute")</script>';
-    assert.equal(parseMarketListingSnapshotFromHtml(html, MARKET_HASH_NAME).displayName, description.name);
-  }
+  const html = makeHtml(data).replaceAll("<tag>", "\\u003ctag>")
+    + '<script>throw new Error("page code must not execute")</script>';
+  assert.equal(parseMarketListingSnapshotFromHtml(html, MARKET_HASH_NAME).displayName, description.name);
 });
 
 test("missing or malformed envelope and nested query JSON fail closed", () => {
@@ -60,14 +47,9 @@ test("missing or malformed envelope and nested query JSON fail closed", () => {
     '{"renderContext":{"queryData":"null"}}',
     '{"renderContext":{"queryData":"{\\"queries\\":{}}"}}',
   ]) {
-    for (const html of [
-      `<script type="application/json" id="valve-ssr-data">${content}</script>`,
-      `<script>window.SSR.renderContext=JSON.parse(${JSON.stringify(content)});</script>`,
-    ]) {
-      assert.deepEqual(parseMarketListingWithDepthFromHtml(html, MARKET_HASH_NAME), { snapshot: null, depth: null });
-    }
+    const html = `<script type="application/json" id="valve-ssr-data">${content}</script>`;
+    assert.deepEqual(parseMarketListingWithDepthFromHtml(html, MARKET_HASH_NAME), { snapshot: null, depth: null });
   }
-  assert.equal(parseMarketListingSnapshotFromHtml('<script>window.SSR.renderContext=JSON.parse("bad\\q");</script>', MARKET_HASH_NAME), null);
   assert.equal(parseMarketListingSnapshotFromHtml(fixture.replace("</script>", ""), MARKET_HASH_NAME), null);
 });
 
@@ -82,39 +64,25 @@ test("unrelated JSON or non-data elements are not SSR envelopes", () => {
   }
 });
 
-test("modern envelope is authoritative even when legacy markup contains usable data", () => {
-  const legacy = makeHtml(queries, false);
-  for (const modern of [makeHtml([]), fixture.replace('"renderContext":', '"unrelated":'),
-    '<script type="application/json" id="valve-ssr-data">{</script>',
-  ]) {
-    assert.deepEqual(parseMarketListingWithDepthFromHtml(modern + legacy, MARKET_HASH_NAME), { snapshot: null, depth: null });
+test("listing data requires the matching app and market hash name", () => {
+  for (const key of [[], null, ["market", "orderbook", 730, MARKET_HASH_NAME], ["market", "orderbook", 753, "Other"]]) {
+    const data = queries.map(query => ({ ...query, queryKey: key }));
+    assert.deepEqual(parseMarketListingWithDepthFromHtml(makeHtml(data), MARKET_HASH_NAME), { snapshot: null, depth: null });
   }
 });
 
-test("both envelopes reject queries keyed to another item or app", () => {
-  for (const modern of [false, true]) {
-    for (const [index, value] of [[2, 730], [3, "753-Other Item"]]) {
+test("listing depth rejects truncated, contradictory and unordered levels", () => {
+  for (const sell of [false, true]) {
+    for (const mutation of ["truncated", "odd", "total", "best", "order"]) {
       const data = structuredClone(queries);
-      data.forEach(query => { query.queryKey[index] = value; });
-      assert.deepEqual(parseMarketListingWithDepthFromHtml(makeHtml(data, modern), MARKET_HASH_NAME), { snapshot: null, depth: null });
-    }
-  }
-});
-
-test("both envelopes preserve rejection of truncated, contradictory and unordered depth", () => {
-  for (const modern of [false, true]) {
-    for (const sell of [false, true]) {
-      for (const mutation of ["truncated", "odd", "total", "best", "order"]) {
-        const data = structuredClone(queries);
-        const book = data.find(query => query.queryKey[1] === "orderbook").state.data;
-        const levels = book[sell ? "rgCompactSellOrders" : "rgCompactBuyOrders"];
-        if (mutation === "truncated") levels.splice(-2);
-        if (mutation === "odd") levels.pop();
-        if (mutation === "total") book[sell ? "cSellOrders" : "cBuyOrders"]++;
-        if (mutation === "best") book[sell ? "amtMinSellOrder" : "amtMaxBuyOrder"]++;
-        if (mutation === "order") levels[2] = levels[0];
-        assert.equal(parseMarketOrderDepthFromListingHtml(makeHtml(data, modern), MARKET_HASH_NAME, { sell }), null, `${modern}/${sell}/${mutation}`);
-      }
+      const book = data.find(query => query.queryKey[1] === "orderbook").state.data;
+      const levels = book[sell ? "rgCompactSellOrders" : "rgCompactBuyOrders"];
+      if (mutation === "truncated") levels.splice(-2);
+      if (mutation === "odd") levels.pop();
+      if (mutation === "total") book[sell ? "cSellOrders" : "cBuyOrders"]++;
+      if (mutation === "best") book[sell ? "amtMinSellOrder" : "amtMaxBuyOrder"]++;
+      if (mutation === "order") levels[2] = levels[0];
+      assert.equal(parseMarketOrderDepthFromListingHtml(makeHtml(data), MARKET_HASH_NAME, { sell }), null, `${sell}/${mutation}`);
     }
   }
 });
