@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test, { afterEach, beforeEach } from "node:test";
+import { billingResponse, listingPage, readOrderMutation } from "../fixtures-public/market/native-buy-order.js";
 import { buyOrdersPage } from "../fixtures-public/market/buy-orders-fixture.js";
 
 globalThis.GM_getValue = () => null;
@@ -402,19 +403,98 @@ test("AUD preview and mock submission keep the wallet and amount", async () => {
   assert.equal(plan[0].currencyId, 21);
   const requests = [];
   unsafeWindow.g_sessionID = "fixture";
-  window.fetch = async (url, { body }) => {
-    requests.push([new URL(url).pathname, new URLSearchParams(body)]);
-    return { ok: true, text: async () => JSON.stringify({ success: 1, buy_orderid: "123" }) };
+  window.fetch = async (input, init) => {
+    const url = new URL(input);
+    if (url.pathname.startsWith("/market/listings/")) return new Response(listingPage(753, MARKET_HASH_NAME));
+    if (url.searchParams.get("q") === "QueryUserBillingInfo") {
+      assert.equal(new Headers(init.headers).get("x-valve-request-type"), "queryAction");
+      return billingResponse({ country_code: "AU", wallet_info: { wallet_currency: 21 } });
+    }
+    requests.push(readOrderMutation(input, init));
+    return Response.json({ data: { eResult: 1, buy_orderid: "123" } });
   };
   try {
-    await createLongTermBuyOrder(plan[0]);
-    assert.equal(requests[0][0], "/market/createbuyorder/");
-    assert.equal(requests[0][1].get("currency"), "21");
-    assert.equal(requests[0][1].get("price_total"), "125");
+    const result = await createLongTermBuyOrder(plan[0]);
+    assert.equal(result.buy_orderid, "123");
+    assert.deepEqual(requests, [{ appid: 753, market_hash_name: MARKET_HASH_NAME, eCurrency: 21,
+      quantity: 1, price_total: 125, tradefee_tax: 0, bSaveAddress: false }]);
     unsafeWindow.g_rgWalletInfo.wallet_currency = 1;
     await assert.rejects(createLongTermBuyOrder(plan[0]), /钱包币种已改变/);
     assert.equal(requests.length, 1);
   } finally { delete unsafeWindow.g_sessionID; }
+});
+
+test("a CNY wallet with market minimum 7 requires 21 minor units per card even for multiple copies", async t => {
+  const posted = [];
+  unsafeWindow.g_sessionID = "fixture";
+  t.after(() => { delete unsafeWindow.g_sessionID; });
+  window.fetch = async (input, init) => {
+    const url = new URL(input);
+    if (url.searchParams.get("q") === "QueryUserBillingInfo") {
+      return billingResponse({ wallet_info: { wallet_currency: 23, wallet_market_minimum: "7", wallet_currency_increment: "1" } });
+    }
+    if (url.pathname.startsWith("/market/listings/")) return new Response(listingPage(753, MARKET_HASH_NAME));
+    posted.push(readOrderMutation(input, init));
+    return Response.json({ data: { eResult: 1, buy_orderid: String(posted.length) } });
+  };
+  for (const [quantity, totalPriceCents, canPlace] of [[1, 10, false], [1, 20, false], [1, 21, true], [2, 40, false], [2, 42, true]]) {
+    const order = { marketHashName: MARKET_HASH_NAME, quantity, totalPriceCents, currencyId: 23 };
+    if (canPlace) await createLongTermBuyOrder(order);
+    else await assert.rejects(createLongTermBuyOrder(order));
+  }
+  assert.deepEqual(posted.map(order => [order.quantity, order.price_total]), [[1, 21], [2, 42]]);
+});
+
+test("a grouped listing buys the requested variant, even when Steam initially selects a different one", async t => {
+  const hash = "AK-47 | Redline (Field-Tested)";
+  const other = "AK-47 | Redline (Minimal Wear)";
+  const posted = [];
+  unsafeWindow.g_sessionID = "fixture";
+  t.after(() => { delete unsafeWindow.g_sessionID; });
+  window.fetch = async (input, init) => {
+    const url = new URL(input);
+    if (url.searchParams.get("q") === "QueryUserBillingInfo") return billingResponse();
+    if (url.pathname.startsWith("/market/listings/")) {
+      assert.equal(decodeURIComponent(url.pathname), "/market/listings/730/" + hash);
+      return new Response(listingPage(730, hash, { buckets: [other, hash] }));
+    }
+    posted.push(readOrderMutation(input, init));
+    return Response.json({ data: { eResult: 1, buy_orderid: "123" } });
+  };
+  await createLongTermBuyOrder({ marketAppid: 730, marketHashName: hash, currencyId: 23, totalPriceCents: 1200, quantity: 3 });
+  assert.deepEqual(posted, [{ appid: 730, market_hash_name: hash, eCurrency: 23,
+    price_total: 1200, quantity: 3, tradefee_tax: 0, bSaveAddress: false }]);
+});
+
+test("a temporarily missing listing requires matching item and wallet orderbook evidence", async t => {
+  unsafeWindow.g_sessionID = "fixture";
+  t.after(() => { delete unsafeWindow.g_sessionID; });
+  const item = { marketHashName: MARKET_HASH_NAME, currencyId: 23, totalPriceCents: 30, quantity: 1 };
+  for (const scenario of ["match", "other-item", "other-app", "other-currency", "failed-query", "other-error"]) {
+    let writes = 0;
+    window.fetch = async (input, init) => {
+      const url = new URL(input);
+      if (url.searchParams.get("q") === "QueryUserBillingInfo") return billingResponse();
+      if (!url.pathname.startsWith("/market/listings/")) {
+        readOrderMutation(input, init);
+        writes++;
+        return Response.json({ data: { eResult: 1, buy_orderid: "123" } });
+      }
+      const description = { appid: 753, market_hash_name: scenario === "other-item" ? "123-Other" : MARKET_HASH_NAME };
+      const queries = [
+        { queryKey: ["market", "description", 753, MARKET_HASH_NAME], state: { status: "success", data: description } },
+        { queryKey: ["market", "orderbook", scenario === "other-app" ? 730 : 753, MARKET_HASH_NAME],
+          state: { status: scenario === "failed-query" ? "error" : "success", data: { eCurrency: scenario === "other-currency" ? 1 : 23 } } },
+      ];
+      const envelope = { UserConfig: { logged_in: true, steamid: unsafeWindow.g_steamID },
+        loaderData: [JSON.stringify({ success: false, eResult: scenario === "other-error" ? 2 : 10 })],
+        renderContext: { queryData: JSON.stringify({ queries }) } };
+      return new Response(`<script id="valve-ssr-data" type="application/json">${JSON.stringify(envelope)}</script>`);
+    };
+    if (scenario === "match") await createLongTermBuyOrder(item);
+    else await assert.rejects(createLongTermBuyOrder(item), /商品规格/);
+    assert.equal(writes, scenario === "match" ? 1 : 0, scenario);
+  }
 });
 
 test("a whole-unit wallet applies its increment before quantity and guards the lowest ask", async () => {
@@ -568,12 +648,18 @@ test("real queue HTTP errors preserve status without leaking response bodies", a
   }
 });
 
-test("empty submission preserves pricing errors and distinguishes missing identity and owned cards", async () => {
+test("empty submission preserves pricing errors and distinguishes missing identity and owned cards", async t => {
   const originalFetch = RequestQueue.prototype.fetch;
   const originalGetElement = document.getElementById;
   const originalResults = state.orderResults;
   const originalSelection = state.selectedOrderResults;
   const status = { textContent: "", style: {} };
+  unsafeWindow.g_sessionID = "fixture";
+  t.after(() => { delete unsafeWindow.g_sessionID; });
+  window.fetch = async input => {
+    assert.equal(new URL(input).searchParams.get("q"), "QueryUserBillingInfo");
+    return billingResponse();
+  };
   let listingRequests = 0;
   document.getElementById = id => id === "stch-order-status" ? status : null;
   RequestQueue.prototype.fetch = async (url, options = {}) => {
@@ -676,7 +762,7 @@ test("modern SSR explicit zero buy orders retain the configured minimum-price fa
   }
 });
 
-test("active orders show each scanned unit quote and discard stale prices on a partial rescan", async () => {
+test("active orders show each scanned unit quote and discard stale prices on a partial rescan", async t => {
   const { querySelectedOrderPrices } = await import("../../src/features/active-orders.js");
   const { formatMoney } = await import("../../src/utils/format.js");
   Object.assign(state.cfg, { automaticPricingEnabled: true, automaticPriceStrategy: "balanced" });
@@ -693,7 +779,10 @@ test("active orders show each scanned unit quote and discard stale prices on a p
   const calls = [];
   let includeDepth = true;
   let listingCurrency = 23;
+  unsafeWindow.g_sessionID = "fixture";
+  t.after(() => { delete unsafeWindow.g_sessionID; });
   window.fetch = async url => {
+    if (new URL(url).searchParams.get("q") === "QueryUserBillingInfo") return billingResponse();
     calls.push(String(url));
     if (new URL(url).pathname.includes("/priceoverview/")) {
       return { ok: true, status: 200, text: async () => JSON.stringify({ success: true, lowest_price: "¥0.62" }) };

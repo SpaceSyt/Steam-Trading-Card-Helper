@@ -33,7 +33,7 @@ import { parseCompactBuyOrderLevels } from "../services/order-wall.js";
     try {
       const envelope = JSON.parse(ssrDataMatch[1]);
       const queryData = JSON.parse(envelope?.renderContext?.queryData);
-      return { user: envelope.UserConfig, queries: Array.isArray(queryData?.queries) ? queryData.queries : [] };
+      return { user: envelope.UserConfig, loaders: envelope.loaderData, queries: Array.isArray(queryData?.queries) ? queryData.queries : [] };
     } catch (_) {
       return { queries: [] };
     }

@@ -1,6 +1,6 @@
 import { marketFetch } from "../request/http.js";
 import { state } from "../state.js";
-import { createLongTermBuyOrder, getBuyOrderSession } from "./orders.js";
+import { buyOrderItemLink, createLongTermBuyOrder, getBuyOrderBilling, verifyBuyOrderItem, getBuyOrderSession } from "./orders.js";
 import { showConfirmation } from "../ui/confirmation.js";
 import { RequestQueue } from "../request/queue.js";
 import {
@@ -11,10 +11,10 @@ import { calculateAutomaticBuyPrice } from "../services/order-wall.js";
 import { getActiveOrderPricingProfile } from "../config.js";
 import {
   fetchActiveBuyOrderSnapshot,
-  getOrderCurrencyContext, getOrderWalletRules,
+  getOrderCurrencyContext,
 } from "../services/market-orders.js";
 import { formatMoney } from "../utils/format.js";
-import { getMarketMinimumPriceCents, getSessionId, getSteamId } from "../utils/steam.js";
+import { getSessionId, getSteamId } from "../utils/steam.js";
 import { enableCheckboxDragSelection } from "../ui/checkbox-drag.js";
 import {
   isIndependentProbeBlocked,
@@ -58,10 +58,9 @@ function appendCancelLog(text, type = "") {
   log.scrollTop = log.scrollHeight;
 }
 
-function getSmartPricingContext() {
+function getSmartPricingContext(billing) {
   try {
-    const currencyContext = getOrderCurrencyContext();
-    const minimumPriceMinor = getMarketMinimumPriceCents(currencyContext);
+    const { currencyContext, minimumPriceMinor } = billing;
     if (
       !Number.isInteger(currencyContext?.currencyId)
       || !Number.isSafeInteger(minimumPriceMinor)
@@ -472,8 +471,9 @@ export async function querySelectedOrderPrices() {
   setStatus("正在查价");
   const observations = [];
   try {
-    const { currencyId } = await getOrderWalletRules(queue);
-    const pricing = getSmartPricingContext();
+    const billing = await getBuyOrderBilling();
+    const { currencyId } = billing;
+    const pricing = getSmartPricingContext(billing);
     let completed = 0;
     await runWithConcurrency(groups, getHtmlRequestConcurrency(state.cfg), async group => {
       const result = await priceCard(group.marketHashName, queue, {
@@ -595,7 +595,7 @@ export async function relistSelectedBuyOrders() {
     }, list => {
       for (const group of groups) {
         const row = createElement("div", "stch-order-item");
-        row.append(createElement("span", "", group.displayName),
+        row.append(buyOrderItemLink(group.appid, group.marketHashName, group.displayName),
           createElement("span", "", `× ${group.remainingQuantity}`),
           createElement("span", "stch-order-price-basis", `${priceLabel(group)} → ${formatMoney(group.suggestedMinor)}`),
           createElement("span", "", formatMoney(group.suggestedMinor * group.remainingQuantity)));
@@ -624,6 +624,11 @@ export async function relistSelectedBuyOrders() {
       }
     }
 
+    const billing = await getBuyOrderBilling();
+    for (const group of groups) {
+      if (group.suggestedMinor < billing.minimumPriceMinor) throw new Error(`每件最低买价为 ${formatMoney(billing.minimumPriceMinor)}`);
+      await verifyBuyOrderItem(Number(group.appid), group.marketHashName, billing);
+    }
     for (const group of groups) {
       const { displayName, marketHashName, suggestedMinor } = group;
       let quantity = 0;
@@ -647,7 +652,7 @@ export async function relistSelectedBuyOrders() {
           await createLongTermBuyOrder({
             marketAppid: group.appid, marketHashName, cardName: displayName, currencyId,
             quantity, totalPriceCents: suggestedMinor * quantity,
-          }, { setStatus, log: appendCancelLog });
+          }, { setStatus, log: appendCancelLog }, billing);
         } catch (error) {
           throw new Error(`${displayName} · 原单已撤销，新单未确认：${error.message}`);
         }
