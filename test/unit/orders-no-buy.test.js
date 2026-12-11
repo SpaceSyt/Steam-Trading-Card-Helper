@@ -455,7 +455,7 @@ test("new orders deduct the authenticated remaining quantity and recently submit
   const info = [{ ...selected[0], cards: [{ name: "Test", marketHashName: hash, priceSource: "lowest", lowestCents: 26 }] }];
   const plan = async () => (await buildBuyOrderPlan(info, active, makeUi())).plan;
   assert.deepEqual((await plan()).map(item => [item.quantity, item.totalPriceCents]), [[2, 52]]);
-  state.pendingOrderQuantities.set(key, { expectedQuantity: 5, createdAt: Date.now() });
+  state.pendingOrderQuantities.set(key, { account: unsafeWindow.g_steamID, expectedQuantity: 5, createdAt: Date.now() });
   assert.deepEqual(await plan(), []);
 });
 

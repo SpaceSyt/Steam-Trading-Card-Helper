@@ -507,9 +507,25 @@ function describeOrderError(error) {
         await new Promise(resolve => setTimeout(resolve, 1500));
         continue;
       }
-      throw new Error(data?.message || `提交失败 (${response.status})`);
+      const code = Number.isInteger(data?.success) ? `HTTP ${response.status}, Steam ${data.success}` : `HTTP ${response.status}`;
+      throw new Error(data?.message ? `${data.message} (${code})` : `提交失败 (${code})`);
     }
     throw new Error("等待 Steam 移动确认超时");
+  }
+
+  async function checkSubmittedOrder(queue, account, item, activeOrders) {
+    try {
+      if (account === getSteamId()) {
+        const snapshot = await fetchActiveBuyOrderSnapshot(queue);
+        if (snapshot.account === account && getOrderCurrencyContext().currencyId === item.currencyId && !snapshot.diagnostics.length) {
+          const oldIds = activeOrders.get(item.marketHashName)?.orderIds || [];
+          const match = snapshot.orders.find(order => order.appid === "753" && order.marketHashName === item.marketHashName
+            && order.unitPriceMinor === item.unitPriceCents && order.orderedQuantity === item.quantity && !oldIds.includes(order.orderId));
+          return match ? `已查到同价新挂单，剩余 ${match.remainingQuantity} 张` : "未查到匹配挂单，请核对市场历史";
+        }
+      }
+    } catch { /* The order may have been filled even when the account read fails. */ }
+    return "未能读取买单，请核对市场历史";
   }
 
   export async function submitBuyOrdersForSelection(source = "scan") {
@@ -535,7 +551,6 @@ function describeOrderError(error) {
     state.orderSubmissionRunning = true;
     updateAllActionStates();
     let submitted = 0;
-    let failed = 0;
     let finalStatus = null;
     try {
       const account = getSteamId();
@@ -566,29 +581,32 @@ function describeOrderError(error) {
         const item = planData.plan[index];
         if (getBuyOrderSession(account) !== sessionId) throw new Error("Steam 会话或币种已改变");
         statusFn(`提交订购单 ${index + 1}/${planData.plan.length}: ${item.cardName}`);
+        if (item.currencyId !== getOrderCurrencyContext().currencyId) throw new Error("钱包币种已改变，请重新查价");
+        const key = getCurrencyMarketKey(item.marketHashName, item.currencyId);
+        let result, submitError;
         try {
-          const result = await createLongTermBuyOrder(item, ui);
-          submitted++;
-          state.pendingOrderQuantities.set(getCurrencyMarketKey(item.marketHashName), {
-            expectedQuantity: item.reservedQuantity + item.quantity,
-            createdAt: Date.now(),
-          });
-          logFn(
-            `  ✓ ${item.gameName} · ${item.cardName}: ${item.quantity} 张 @ ` +
-            `${formatMoney(item.unitPriceCents)}，订单 ${result.buy_orderid}`,
-            "ok"
-          );
+          result = await createLongTermBuyOrder(item, ui);
         } catch (error) {
-          failed++;
-          logFn(
-            `  ✗ ${item.gameName} · ${item.cardName}: ${describeOrderError(error)}`,
-            "err"
-          );
+          submitError = describeOrderError(error);
         }
-        await new Promise(resolve => setTimeout(resolve, 500));
+        state.pendingOrderQuantities.set(key, { account, expectedQuantity: item.targetQuantity, createdAt: Date.now() });
+        if (!result) {
+          statusFn("正在核对买单");
+          const detail = await checkSubmittedOrder(queue, account, item, activeOrders);
+          finalStatus = `${item.gameName} · ${item.cardName}：${submitError}。本批已停止；${detail}`;
+          logFn(finalStatus, "warn");
+          return;
+        }
+        submitted++;
+        logFn(
+          `  ✓ ${item.gameName} · ${item.cardName}: ${item.quantity} 张 @ ` +
+          `${formatMoney(item.unitPriceCents)}，订单 ${result.buy_orderid}`,
+          "ok"
+        );
+        if (index + 1 < planData.plan.length) await new Promise(resolve => setTimeout(resolve, 500));
       }
-      finalStatus = `长期订购单提交结束: 成功 ${submitted}, 失败 ${failed}`;
-      logFn(finalStatus, failed ? "warn" : "ok");
+      finalStatus = `已提交 ${submitted} 笔订购单`;
+      logFn(finalStatus, "ok");
     } catch (error) {
       finalStatus = `无法提交长期订购单: ${describeOrderError(error)}`;
       logFn(finalStatus, "err");

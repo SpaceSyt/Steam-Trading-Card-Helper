@@ -35,7 +35,7 @@ export function parseActiveBuyOrdersResponse({ data } = {}, { currencyContext, s
       diagnostics.push({ orderId, appid, marketHashName });
     } else {
       orders.push({
-        orderId, appid, marketHashName, remainingQuantity, unitPriceMinor, frozenMinor,
+        orderId, appid, marketHashName, orderedQuantity: quantity, remainingQuantity, unitPriceMinor, frozenMinor,
         displayName: description?.name || marketHashName,
         gameName: description?.tags?.find(tag => tag.category === "Game")?.localized_tag_name || "",
         imageUrl: getDescriptionImageUrl(description),
