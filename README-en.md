@@ -5,7 +5,7 @@
 Steam Trading Card Helper is a Tampermonkey userscript for scanning Steam trading card prices, estimating badge costs, assisting or automating purchases, managing buy orders, and processing Community items in bulk.
 
 > [!IMPORTANT]
-> **v2.7.7** stops a batch when Steam does not confirm an order and checks the current account for a new buy order matching the item, price, and quantity.
+> **v2.7.6** reads buy orders from the updated Steam Market, prices the selected item variant on grouped listings, and checks the account before filling purchases or cancelling orders.
 
 ## Features
 

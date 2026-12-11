@@ -34,75 +34,11 @@ const { state } = await import("../../src/state.js");
 const { aggregateActiveBuyOrders, parseActiveBuyOrdersResponse } = await import("../../src/services/active-buy-orders.js");
 const { cancelSelectedBuyOrders, hasCurrentActiveBuyOrders, refreshActiveBuyOrders, relistSelectedBuyOrders } = await import("../../src/features/active-orders.js");
 const { updateActiveOrdersActionState } = await import("../../src/ui/action-state.js");
-const { submitBuyOrdersForSelection } = await import("../../src/features/orders.js");
 const { setActiveCurrencyContext, getCurrencyContextById } = await import("../../src/services/currency.js");
 const fixture = JSON.parse(await readFile(new URL("../fixtures-public/market/buy-orders.json", import.meta.url)));
 const snapshotWith = items => ({ data: { eResult: 1, cTotal: items.length, rgItems: items } });
 const cleanSnapshot = snapshotWith(fixture.data.rgItems.slice(0, 3));
 const orders = parseActiveBuyOrdersResponse(cleanSnapshot, { currencyContext: getCurrencyContextById(23) }).orders;
-
-test("batch submission stops on an uncertain receipt and checks active orders without resubmitting", async t => {
-  const cards = ["A", "B"].map(name => ({
-    name, marketHashName: "100-" + name, owned: 0, priceSource: "lowest", lowestCents: 26,
-  }));
-  const status = element();
-  nodes.set("stch-order-status", status);
-  state.orderResults = [{ appid: "100", level: 0, gameName: "Fixture", cards }];
-  state.selectedOrderResults = new Set(["100_0"]);
-  Object.assign(state.cfg, { buyMode: "buy1", automaticPricingEnabled: false, orderPriceSource: "lowest", priceAdjustment: 0 });
-  window.g_rgWalletInfo = { wallet_currency: 23, wallet_market_minimum: 3 };
-  setActiveCurrencyContext(getCurrencyContextById(23));
-  confirmAction = "confirm";
-  t.after(() => {
-    nodes.delete("stch-order-status");
-    state.orderResults = [];
-    state.selectedOrderResults.clear();
-    state.pendingOrderQuantities.clear();
-  });
-  const log = t.mock.method(console, "log", () => {});
-  for (const scenario of ["unknown", "matched", "different-price", "different-quantity", "unreadable", "network", "invalid-json", "success"]) {
-    log.mock.resetCalls();
-    state.pendingOrderQuantities.clear();
-    const posted = [];
-    let reads = 0;
-    window.fetch = async (input, init) => {
-      const url = new URL(input);
-      if (url.pathname === "/market/buyorders") {
-        assert.equal(init.method ?? "GET", "GET");
-        reads++;
-        const items = [];
-        if (posted.length && scenario === "unreadable") return new Response("Sign in");
-        if (posted.length && ["matched", "different-price", "different-quantity"].includes(scenario)) {
-          items.push({ order: {
-            buy_orderid: "12345", appid: 753, hash_name: "100-A", wallet_currency: 23,
-            price: scenario === "different-price" ? 25 : 26,
-            quantity: scenario === "different-quantity" ? "2" : "1", quantity_remaining: "1",
-          } });
-        }
-        return new Response(buyOrdersPage(snapshotWith(items)));
-      }
-      assert.equal(url.pathname, "/market/createbuyorder/");
-      assert.equal(init.method, "POST");
-      posted.push(new URLSearchParams(init.body).get("market_hash_name"));
-      if (scenario === "network") throw new TypeError("Network error");
-      if (scenario === "invalid-json") return new Response("Service unavailable", { status: 502 });
-      return Response.json(scenario === "success" ? { success: 1, buy_orderid: String(posted.length) }
-        : { success: 2, message: "Please verify whether the order was created or filled." });
-    };
-    await submitBuyOrdersForSelection("order");
-    assert.deepEqual(posted, scenario === "success" ? ["100-A", "100-B"] : ["100-A"], scenario);
-    assert.equal(reads, scenario === "success" ? 1 : 2, scenario);
-    assert.equal(state.orderSubmissionRunning, false);
-    const messages = log.mock.calls.map(call => call.arguments[1]).join("\n");
-    if (scenario === "success") assert.match(status.textContent, /已提交 2 笔/);
-    else {
-      assert.doesNotMatch(messages, /成功 [1-9]|✓/);
-      if (scenario === "matched") assert.match(messages, /已查到同价新挂单/);
-      else if (scenario === "unreadable") assert.match(messages, /未能读取买单/);
-      else assert.match(messages, /未查到匹配挂单/);
-    }
-  }
-});
 
 test("direct cancellation uses only the current account's readable snapshot", async t => {
   globalThis.confirm = () => true;

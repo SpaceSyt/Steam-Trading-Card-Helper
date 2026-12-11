@@ -89,7 +89,7 @@ export function getPendingOrderExpectedQuantity(marketHashName) {
     state.pendingOrderQuantities.delete(cacheKey);
     return 0;
   }
-  return pending.account === getSteamId() ? pending.expectedQuantity : 0;
+  return pending.expectedQuantity;
 }
 
 function validateListingSnapshot(snapshot, currencyId) {
