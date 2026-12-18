@@ -9,7 +9,8 @@ function quantity(value) {
 
 /** Recalculate the three displayed totals from already available card data. */
 export function calculateResultPricingTotals(info, options = {}) {
-  if (info?.hasIncompletePricing) {
+  const minimumPriceMinor = positiveMinor(options.minimumPriceMinor);
+  if (info?.hasIncompletePricing || minimumPriceMinor === null) {
     return {
       completionCents: null,
       fullCents: null,
@@ -24,14 +25,8 @@ export function calculateResultPricingTotals(info, options = {}) {
   const adjustmentMinor = Number.isFinite(Number(options.adjustmentMinor))
     ? Math.round(Number(options.adjustmentMinor))
     : 0;
-  const minimumPriceMinor = positiveMinor(options.minimumPriceMinor);
-  if (minimumPriceMinor === null) {
-    return {
-      completionCents: null,
-      fullCents: null,
-      levelCents: null,
-    };
-  }
+  const increment = positiveMinor(options.incrementMinor) ?? 1;
+  const adjust = base => Math.max(minimumPriceMinor, Math.round((base + adjustmentMinor) / increment) * increment);
   const source = String(options.priceSource || "lowest");
   const automatic = options.automatic === true;
   const setsToTarget = Math.max(
@@ -51,7 +46,7 @@ export function calculateResultPricingTotals(info, options = {}) {
     const resolvedFinal = positiveMinor(options.resolveFinalPriceMinor?.(card));
     const resolvedBase = positiveMinor(options.resolveBasePriceMinor?.(card)) ?? lowest;
     const selectedUnit = resolvedFinal
-      ?? Math.max(minimumPriceMinor, resolvedBase + adjustmentMinor);
+      ?? adjust(resolvedBase);
 
     knownOriginal.completion += lowest * completionQuantity;
     knownOriginal.full += lowest;
@@ -62,11 +57,8 @@ export function calculateResultPricingTotals(info, options = {}) {
     replacement.full += selectedUnit;
 
     if (!automatic && source === "lowest" && resolvedFinal === null) {
-      const firstUnit = Math.max(minimumPriceMinor, lowest + adjustmentMinor);
-      const repeatedUnit = Math.max(
-        minimumPriceMinor,
-        Math.max(lowest, median) + adjustmentMinor
-      );
+      const firstUnit = adjust(lowest);
+      const repeatedUnit = adjust(Math.max(lowest, median));
       replacement.level += levelQuantity > 0
         ? firstUnit + (levelQuantity - 1) * repeatedUnit
         : 0;

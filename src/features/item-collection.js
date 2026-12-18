@@ -1,4 +1,4 @@
-import { state } from "../state.js";
+import { getProcessingMode, state } from "../state.js";
 import {
   addItemCollectionEntries,
   isItemCollectionHealthy,
@@ -17,7 +17,6 @@ import { updateAllActionStates } from "../ui/action-state.js";
 import { appendEmptyState, appendInventoryTileText, createInventoryTile, setStatusText } from "../utils/dom.js";
 import { pruneSelection } from "../utils/selection.js";
 import {
-  normalizeProcessingMode,
   processingModeIncludesCards,
   processingModeIncludesDecorations,
 } from "../services/processing-mode.js";
@@ -28,19 +27,13 @@ const CATEGORY_LABELS = {
   emoticon: "表情",
 };
 
-function getProcessingMode() {
-  const value = document.getElementById("stch-surplus-item-mode")?.value
-    || state.cfg.surplusItemMode
-    || "card";
-  return normalizeProcessingMode(value);
-}
-
 function setCollectionStatus(message, type = "") {
   setStatusText("stch-collection-status", message, type);
 }
 
 export function collectSelectedProcessingItems() {
   const mode = getProcessingMode();
+  if (mode === "market") return;
   const selected = [
     ...(processingModeIncludesCards(mode) ? getSelectedSurplusResults() : []),
     ...(processingModeIncludesDecorations(mode) ? getSelectedGrindResults() : []),
@@ -60,7 +53,7 @@ export function collectSelectedProcessingItems() {
   renderSurplusResults();
   renderGrindResults();
   renderItemCollection();
-  setCollectionStatus(`已收藏 ${result.added} 项，共 ${result.total} 项`, "ok");
+  setCollectionStatus(`已添加 ${result.added} 项收藏`, "ok");
   updateAllActionStates();
 }
 
@@ -110,17 +103,11 @@ export function renderItemCollection() {
     appendEmptyState(list, "暂无收藏");
   } else {
     for (const item of items) {
-      const title = [
-        item.gameName,
-        item.itemName || item.marketHashName,
-        `类型：${CATEGORY_LABELS[item.category] || "物品"}`,
-        "收藏中的物品不会出现在出售或分解候选中",
-      ].filter(Boolean).join("\n");
       const label = item.itemName || item.marketHashName;
       const tile = createInventoryTile({
         key: item.key,
         selected: state.selectedItemCollection.has(item.key),
-        title,
+        title: [item.gameName, label].filter(Boolean).join("\n"),
         imageUrl: item.imageUrl,
         label,
         className: "stch-collection-tile",
@@ -137,7 +124,7 @@ export function renderItemCollectionSummary() {
   const total = state.itemCollectionItems?.length || 0;
   const selected = state.selectedItemCollection?.size || 0;
   const summary = document.getElementById("stch-collection-summary");
-  if (summary) summary.textContent = `已收藏 ${total} 项 · 已选择 ${selected} 项`;
+  if (summary) summary.textContent = total ? `已收藏 ${total} 项 · 已选择 ${selected} 项` : "";
   const selectAll = document.getElementById("stch-collection-select-all");
   if (selectAll) {
     selectAll.textContent = total > 0 && selected === total ? "取消全选" : "全选";

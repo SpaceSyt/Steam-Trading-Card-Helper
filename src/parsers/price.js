@@ -1,6 +1,6 @@
+import { getWalletForPricing } from "../services/market-wallet.js";
 import { EARLY_PREDICTION_STAGES } from "../constants.js";
 import {
-  CURRENCY_IDS,
   getActiveCurrencyContext,
   getCurrencyContextById,
   resolveCurrencyContext,
@@ -11,7 +11,7 @@ import {
   toLegacyPriceResult,
 } from "../services/market-data.js";
 import { persistMarketObservations } from "../services/market-observations.js";
-import { getMarketListingUrl, parseMarketListingSnapshotFromHtml, parseMarketListingWithDepthFromHtml } from "./market-listing.js";
+import { fetchMarketListing } from "./market-listing.js";
 
 export const PRICE_CARD_OUTCOMES = Object.freeze({
   PRICED: "priced",
@@ -112,7 +112,6 @@ export function applyPriceCardResult(card, result, fallbackCurrencyId = null) {
   target.priceOutcome = normalized.outcome;
   target.currencyId = normalized.currencyId ?? fallbackCurrencyId;
   target.observedAt = normalized.observedAt ?? null;
-  target.marketRecord = normalized.record ?? null;
   delete target.priceErrorKind;
   delete target.priceErrorStatus;
 
@@ -136,13 +135,13 @@ export function applyPriceCardResult(card, result, fallbackCurrencyId = null) {
 function getPriceCurrencyContext(options = {}) {
   if (options.currencyContext) return resolveCurrencyContext(options.currencyContext);
   if (options.currencyId != null) return getCurrencyContextById(options.currencyId);
-  return getActiveCurrencyContext() || getCurrencyContextById(CURRENCY_IDS.CNY);
+  return getActiveCurrencyContext();
 }
 
 function makePriceCardResult(record, currencyContext, options, observedAt, legacy = toLegacyPriceResult(record)) {
   if (!record || !legacy) {
     return makePriceCardError(PRICE_CARD_ERROR_KINDS.PARSE, {
-      errorMessage: "价格响应无法规范化",
+      errorMessage: "无法识别返回的价格",
       currencyId: currencyContext.currencyId,
     });
   }
@@ -182,28 +181,31 @@ export async function priceCard(marketHashName, queue, options = {}) {
   const normalizedMarketHashName = String(marketHashName || "").trim();
   if (!normalizedMarketHashName || typeof queue?.fetch !== "function") {
     return makePriceCardError(PRICE_CARD_ERROR_KINDS.INVALID_INPUT, {
-      errorMessage: !normalizedMarketHashName ? "缺少 market_hash_name" : "价格请求队列不可用",
+      errorMessage: !normalizedMarketHashName ? "缺少市场物品名" : "价格请求队列不可用",
     });
   }
 
   let currencyContext = null;
   try {
     currencyContext = getPriceCurrencyContext(options);
-    if (!currencyContext?.currencyId) {
+    if (!currencyContext?.currencyId && !options.currencyContext && options.currencyId == null) {
+      try {
+        currencyContext = await getWalletForPricing(queue);
+      } catch (error) {
+        return makePriceCardError(PRICE_CARD_ERROR_KINDS.CURRENCY, { errorMessage: error.message });
+      }
+    }
+    if (!currencyContext?.verified) {
       return makePriceCardError(PRICE_CARD_ERROR_KINDS.CURRENCY, {
         errorMessage: "无法确认市场币种",
       });
     }
     const appid = String(options.appid || 753);
     try {
-      const listingUrl = getMarketListingUrl(normalizedMarketHashName, appid);
-      const listingResponse = await queue.fetch(listingUrl, { requestPolicy: "default" });
-      if (listingResponse?.status >= 400) throw listingResponse;
-      const html = listingResponse?.text || "";
-      const parseOptions = { appid: options.appid, includeHistory: Boolean(options.includeHistory || options.requireMedian || options.requireVolume) };
-      const { snapshot, depth } = options.includeBuyDepth
-        ? parseMarketListingWithDepthFromHtml(html, normalizedMarketHashName, parseOptions)
-        : { snapshot: parseMarketListingSnapshotFromHtml(html, normalizedMarketHashName, parseOptions) };
+      const { snapshot, depth } = await fetchMarketListing(queue, normalizedMarketHashName, {
+        appid: options.appid, includeDepth: options.includeBuyDepth,
+        includeHistory: Boolean(options.includeHistory || options.requireMedian || options.requireVolume),
+      });
       const observedAt = Date.now();
       if (snapshot && typeof options.onMetadata === "function") {
         options.onMetadata({
@@ -292,7 +294,7 @@ export async function priceCard(marketHashName, queue, options = {}) {
     const legacy = toLegacyPriceResult(record);
     if (!record || !legacy) {
       return makePriceCardError(PRICE_CARD_ERROR_KINDS.PARSE, {
-        errorMessage: "价格响应无法规范化",
+        errorMessage: "无法识别返回的价格",
         currencyId: currencyContext.currencyId,
       });
     }

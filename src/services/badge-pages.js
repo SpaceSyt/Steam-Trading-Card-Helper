@@ -1,9 +1,54 @@
-import { getProfileUrl } from "../utils/steam.js";
+import { isUnlimitedLevelBadge } from "../utils/badge.js";
+import { getSurplusReservePolicy } from "./surplus-policy.js";
 
-  export async function scanBadgePages(cfg, onProgress, queue) {
-    const profileUrl = getProfileUrl();
-    if (!profileUrl) throw new Error("Profile URL not found");
+function badgeRowLevel(row) {
+  const current = row.querySelector(".badge_current");
+  const description = current?.querySelector(".badge_info_description");
+  if (current?.querySelector(".badge_empty .badge_empty_circle")) return description ? null : 0;
+  const text = description?.querySelector(".badge_info_title + div")?.textContent.trim();
+  const match = /^Level ([1-5]),\s*[\d,]+ XP$/i.exec(text);
+  return match ? Number(match[1]) : null;
+}
 
+// The badge list can rule out whole groups. Any potentially actionable card
+// still goes through its detailed gamecards page before it is shown.
+export async function findFullyReservedGroups(groups, profileUrl, queue) {
+  const pending = new Map(groups.map(group => [`${group.appid}_${Number(group.isFoil)}`, group]));
+  const reserved = new Set();
+  const cardsPrefix = `${profileUrl}/gamecards/`;
+  for (let page = 1; pending.size >= 8 && !queue.stopped; page++) {
+    let doc;
+    try {
+      const { text } = await queue.fetch(`${profileUrl}/badges/?l=english&sort=p&p=${page}`);
+      doc = new DOMParser().parseFromString(text, "text/html");
+    } catch {
+      break;
+    }
+    const before = reserved.size;
+    for (const row of doc.querySelectorAll(".badge_row")) {
+      const href = row.querySelector("a.badge_row_overlay")?.getAttribute("href") || "";
+      if (!href.startsWith(cardsPrefix)) continue;
+      const match = /^(\d+)\/?(?:\?border=([01]))?$/.exec(href.slice(cardsPrefix.length));
+      if (!match) continue;
+      const key = `${match[1]}_${match[2] || 0}`;
+      const group = pending.get(key);
+      if (!group) continue;
+      const badgeName = row.querySelector(".badge_title")?.textContent.trim();
+      if (!badgeName || isUnlimitedLevelBadge({ ...group, badgeName })) continue;
+      const level = badgeRowLevel(row);
+      if (level === null || (group.isFoil && level > 1)) continue;
+      pending.delete(key);
+      const { reservePerCard } = getSurplusReservePolicy({ ...group, level });
+      if ([...group.cardsByHash.values()].every(card =>
+        card.totalCount <= reservePerCard && !card.assets.some(asset => asset.pendingQuantity)
+      )) reserved.add(group);
+    }
+    if (reserved.size === before || !doc.querySelector(`a.pagebtn[href$="p=${page + 1}"]`)) break;
+  }
+  return reserved;
+}
+
+  export async function scanBadgePages(profileUrl, cfg, onProgress, queue) {
     // detect current sort from URL, default to "p" (in progress)
     const curUrl = new URL(window.location.href);
     const curSort = curUrl.searchParams.get("sort") || "p";
@@ -16,7 +61,7 @@ import { getProfileUrl } from "../utils/steam.js";
     for (let page = 1; page <= cfg.maxBadgePages; page++) {
       const rangeStart = (page - 1) * perPage + 1;
       const rangeEnd = page * perPage;
-      onProgress?.(`正在扫描${scanModeLabel}候选徽章 ${rangeStart}-${rangeEnd} (页${page})...`);
+      onProgress?.(`扫描${scanModeLabel}徽章 ${rangeStart}-${rangeEnd}（第 ${page} 页）…`);
       const url = `${profileUrl}/badges/?sort=${curSort}&p=${page}`;
       const res = await queue.fetch(url);
       if (!res || !res.text) {
@@ -42,7 +87,7 @@ import { getProfileUrl } from "../utils/steam.js";
         const appid = m[1];
         const sourceIsFoil = href.includes("border=1");
         if (!cfg.foilScanMode && sourceIsFoil) continue;
-        const isFoil = cfg.foilScanMode || sourceIsFoil;
+        const isFoil = !!cfg.foilScanMode;
         const key = `${appid}_${isFoil ? 1 : 0}`;
         if (seen.has(key)) continue;
         seen.add(key);
@@ -80,7 +125,7 @@ import { getProfileUrl } from "../utils/steam.js";
           if (dm) dropsRemaining = parseInt(dm[1], 10);
         }
 
-        candidates.push({ appid, isFoil, gameName, owned, totalInSet, dropsRemaining });
+        candidates.push({ appid, isFoil, gameName, dropsRemaining });
         pageCandidateCount++;
       }
 
@@ -90,6 +135,6 @@ import { getProfileUrl } from "../utils/steam.js";
       if (!nextLink) break;
     }
 
-    onProgress?.(`徽章列表扫描完成, 共 ${candidates.length} 个${scanModeLabel}候选`);
+    onProgress?.(`扫描完成，共 ${candidates.length} 个${scanModeLabel}候选卡组`);
     return candidates;
   }

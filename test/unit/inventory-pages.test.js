@@ -3,6 +3,8 @@ import test from "node:test";
 
 globalThis.window = globalThis;
 const { readInventoryPages } = await import("../../src/services/inventory-pages.js");
+const { recordProcessedAsset, summarizeProcessingItem } = await import("../../src/services/processed-assets.js");
+const { selectSurplusAssets } = await import("../../src/parsers/inventory.js");
 
 async function collect(pages) {
   const result = [];
@@ -63,4 +65,47 @@ test("failed inventory responses cannot become reusable snapshots", async () => 
     fetch: async () => ({ data: { success: 0, error: "inventory unavailable" } }),
   }, { snapshot })), /inventory unavailable/);
   assert.equal(snapshot.complete, false);
+});
+
+test("submitted stack quantities follow only the same owner's asset until Steam removes them", async () => {
+  const steamId = "owner";
+  const base = { category: "card", surplusCount: 4, inventoryCount: 10, marketableCount: 4 };
+  const original = { assetid: "17", contextid: "6", amount: 10, selectedAmount: 4, marketable: true, tradable: true };
+  recordProcessedAsset(steamId, { ...base }, original, 4);
+  async function inventory(amount, owner = steamId, appid = "753") {
+    const data = { success: 1, assets: amount ? [
+      { assetid: "17", amount }, { assetid: "18", amount: 2 },
+    ] : [] };
+    const [page] = await collect(readInventoryPages(owner, { fetch: async () => ({ data }) }, { appid }));
+    return page.assets;
+  }
+  const pending = await inventory(10);
+  assert.equal(pending[0].pendingQuantity, 4);
+  assert.equal(pending[1].pendingQuantity, undefined);
+  const row = summarizeProcessingItem({ ...base, surplusCount: 6, inventoryCount: 12, assets: selectSurplusAssets(pending, 2) });
+  assert.equal(row.processedQuantity, 4);
+  assert.equal(row.surplusCount, 2);
+  assert.equal(row.assets[0].selectedAmount, 2);
+  assert.equal((await inventory(10, "other"))[0].pendingQuantity, undefined);
+  assert.equal((await inventory(10, steamId, "730"))[0].pendingQuantity, undefined);
+  assert.equal((await inventory(8))[0].pendingQuantity, 2);
+  assert.equal((await inventory(6))[0].pendingQuantity, undefined);
+  assert.equal((await inventory(11))[0].pendingQuantity, undefined);
+
+  recordProcessedAsset(steamId, { ...base }, { ...original, amount: 10, selectedAmount: 4, pendingQuantity: 0 }, 4);
+  await inventory(0);
+  assert.equal((await inventory(10))[0].pendingQuantity, undefined);
+});
+
+test("missing or repeating cursors stop without reusing partial inventories", async () => {
+  for (const cursor of ["", "9"]) {
+    const snapshot = {};
+    let calls = 0;
+    const queue = { async fetch() {
+      assert.ok(++calls <= 2);
+      return { data: { success: 1, more_items: 1, last_assetid: cursor } };
+    } };
+    await assert.rejects(collect(readInventoryPages("123", queue, { snapshot })), /库存分页/);
+    assert.equal(snapshot.complete, false);
+  }
 });

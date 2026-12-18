@@ -100,7 +100,7 @@ import { isPriceOverviewProbeBlocked, updateAllActionStates } from "../ui/action
       ? getGemBreakEvenBuyerPrice(10, gemPrice.priceCents)
       : 0;
     const breakEvenTitle = breakEven10
-      ? `按宝石袋税后到手 ${formatMoney(gemSackNetCents)} 折算，为达到 10 宝石价值所需的理论买家支付价`
+      ? `按每袋税后 ${formatMoney(gemSackNetCents)} 折算，卖出所得相当于 10 宝石时的买家支付价`
       : "暂无宝石袋市场价格";
     setSidebarText(
       "stch-sidebar-grind-threshold",
@@ -110,9 +110,7 @@ import { isPriceOverviewProbeBlocked, updateAllActionStates } from "../ui/action
 
     const status = document.getElementById("stch-sidebar-status");
     if (status) {
-      status.textContent = sidebarLoading
-        ? "正在刷新账号信息、库存宝石和市场价格..."
-        : sidebarData.error || (profile.name ? "已同步当前账号信息" : "鼠标移入侧栏后可查看信息");
+      status.textContent = sidebarLoading ? "正在刷新…" : sidebarData.error;
     }
     const refresh = document.getElementById("stch-sidebar-refresh");
     if (refresh) refresh.disabled = sidebarLoading;
@@ -128,12 +126,12 @@ import { isPriceOverviewProbeBlocked, updateAllActionStates } from "../ui/action
     renderSidebar();
     updateAllActionStates();
     try {
-      const profile = await loadSidebarProfileInfo();
-      sidebarData.profile = profile;
-      renderSidebar();
-
       const [gemsResult, priceResult] = await Promise.allSettled([
-        pricesOnly ? sidebarData.gems : loadSidebarGemInfo(profile.steamId),
+        pricesOnly ? sidebarData.gems : loadSidebarProfileInfo().then(profile => {
+          sidebarData.profile = profile;
+          renderSidebar();
+          return loadSidebarGemInfo(profile.steamId);
+        }),
         loadSidebarGemPrice(),
       ]);
       if (gemsResult.status === "fulfilled") {
@@ -146,8 +144,7 @@ import { isPriceOverviewProbeBlocked, updateAllActionStates } from "../ui/action
         const currencyId = Number(
           priceResult.value?.currencyId
           || state?.currencyContext?.currencyId
-          || state?.cfg?.currencyId
-          || 23
+          || 0
         );
         const savedGemPrice = GM_getValue(SIDEBAR_GEM_PRICE_KEY, null);
         const savedCurrencyId = typeof savedGemPrice === "object"
@@ -164,7 +161,7 @@ import { isPriceOverviewProbeBlocked, updateAllActionStates } from "../ui/action
           ...priceResult.value,
           previousPriceCents,
         };
-        if (currentPriceCents > 0) {
+        if (currencyId && currentPriceCents > 0) {
           GM_setValue(SIDEBAR_GEM_PRICE_KEY, {
             schemaVersion: 2,
             currencyId,
@@ -224,7 +221,7 @@ import { isPriceOverviewProbeBlocked, updateAllActionStates } from "../ui/action
           <div class="stch-sidebar-row"><span class="stch-sidebar-key">当前宝石</span><span id="stch-sidebar-gems" class="stch-sidebar-value">—</span></div>
           <div class="stch-sidebar-row"><span class="stch-sidebar-key">宝石价格参考</span><span id="stch-sidebar-gem-price" class="stch-sidebar-value">—</span></div>
           <div class="stch-sidebar-row"><span class="stch-sidebar-key">分解临界点</span><span id="stch-sidebar-grind-threshold" class="stch-sidebar-value">—</span></div>
-          <div id="stch-sidebar-status" class="stch-sidebar-status">正在准备侧栏信息...</div>
+          <div id="stch-sidebar-status" class="stch-sidebar-status"></div>
           <div class="stch-sidebar-actions"><button id="stch-sidebar-refresh" class="stch-sidebar-refresh" type="button">刷新</button></div>
         </div>
       </div>

@@ -18,6 +18,7 @@ function compactMainModalHtml(source) {
     (_match, open, html, close) => {
       matches += 1;
       const compactHtml = html
+        .replace("__VERSION__", pkg.version)
         .split("\n")
         .map(line => line.trim())
         .filter(Boolean)
@@ -38,7 +39,7 @@ const compatibility = plus && !standalone;
 const unknown = process.argv.slice(2).filter(argument => !["--plus", "--en", "--standalone"].includes(argument));
 if (unknown.length) throw new Error(`Unknown build option: ${unknown.join(", ")}`);
 if (standalone && !plus) throw new Error("Standalone requires --plus. Use: npm run build -- --plus --standalone");
-const filename = `steam-trading-card-helper${plus && (english || standalone) ? "-plus" : ""}${standalone ? "-standalone" : ""}${english ? "-en" : ""}.user.js`;
+const filename = `steam-trading-card-helper${standalone ? "-standalone" : ""}${english ? "-en" : ""}.user.js`;
 const outputDirectory = compatibility ? root : join(root, "build");
 const translations = english ? JSON.parse(readFileSync(join(root, "src/locales/en.json"), "utf8")) : null;
 let banner = normalizeNewlines(
@@ -46,11 +47,12 @@ let banner = normalizeNewlines(
 ).replace(/__VERSION__/g, pkg.version);
 
 if (plus) {
-  banner = banner.replace(/^(\/\/ @name\s+).+$/m, "$1Steam Trading Card Helper Plus")
-    .replace(/^(\/\/ @name:zh-CN\s+).+$/m, "$1Steam 卡牌助手 Plus")
-    .replace(/^(\/\/ @description\s+).+$/m, "$1Badge and inventory tools with native Steam trade offer valuation")
+  banner = banner.replace(/^(\/\/ @description\s+).+$/m, "$1Badge and inventory tools with native Steam trade offer valuation")
     .replace(/^(\/\/ @description:zh-CN\s+).+$/m, "$1徽章与库存工具，增强 Steam 原生交易报价页，显示双方估价与差额")
     .replace("// @grant        GM_addStyle", "// @match        https://steamcommunity.com/tradeoffer/*\n// @grant        GM_addStyle");
+} else {
+  banner = banner.replace(/^(\/\/ @name\s+)(.+)$/m, "$1$2 (Standard)")
+    .replace(/^(\/\/ @name:zh-CN\s+)(.+)$/m, "$1$2（普通版）");
 }
 
 if (english) {
@@ -63,13 +65,14 @@ if (standalone) {
     .replace(/^(\/\/ @name:zh-CN\s+)(.+)$/m, "$1$2（独立版）");
 }
 
-// Only Chinese Plus compatibility is published at the existing master entry.
-if (!compatibility || english) {
+if (compatibility) {
+  banner = banner.replaceAll("/master/steam-trading-card-helper.user.js", "/master/" + filename);
+} else {
   banner = banner.replace(/^\/\/ @(?:downloadURL|updateURL)[^\n]*\n/gm, "");
 }
 
 await build({
-  entryPoints: [join(root, "src", plus ? "plus/index.js" : "index.js")],
+  entryPoints: [join(root, "src", plus ? "plus/index.js" : "browser.js")],
   bundle: true,
   format: "iife",
   charset: "utf8",
@@ -84,6 +87,9 @@ await build({
         let source = normalizeNewlines(readFileSync(args.path, "utf8"));
         if (compatibility && args.path === join(root, "src", "plus", "trade-offer.css")) {
           source += "\n" + normalizeNewlines(readFileSync(join(root, "src", "plus", "trade-compat.css"), "utf8"));
+        }
+        if (compatibility && args.path === join(root, "src", "ui", "style.css")) {
+          source += "\n" + normalizeNewlines(readFileSync(join(root, "src", "ui", "badge-compat.css"), "utf8"));
         }
         const result = await transform(
           english ? localizeStyles(source) : source,

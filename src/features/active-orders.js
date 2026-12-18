@@ -1,6 +1,6 @@
 import { marketFetch } from "../request/http.js";
 import { state } from "../state.js";
-import { createLongTermBuyOrder, getBuyOrderSession } from "./orders.js";
+import { buyOrderItemLink, createLongTermBuyOrder, getBuyOrderBilling, verifyBuyOrderItem, getBuyOrderSession } from "./orders.js";
 import { showConfirmation } from "../ui/confirmation.js";
 import { RequestQueue } from "../request/queue.js";
 import {
@@ -14,7 +14,7 @@ import {
   getOrderCurrencyContext,
 } from "../services/market-orders.js";
 import { formatMoney } from "../utils/format.js";
-import { getMarketMinimumPriceCents, getSessionId } from "../utils/steam.js";
+import { getSessionId, getSteamId } from "../utils/steam.js";
 import { enableCheckboxDragSelection } from "../ui/checkbox-drag.js";
 import {
   isIndependentProbeBlocked,
@@ -36,7 +36,7 @@ import {
 } from "../utils/concurrency.js";
 import { setStatusText } from "../utils/dom.js";
 
-const LOWEST_SELL_CACHE_TTL_MS = 10 * 60 * 1000;
+const ORDER_DISPLAY_TTL_MS = 10 * 60 * 1000;
 
 function createElement(tag, className = "", text = "") {
   const element = document.createElement(tag);
@@ -58,10 +58,9 @@ function appendCancelLog(text, type = "") {
   log.scrollTop = log.scrollHeight;
 }
 
-function getSmartPricingContext() {
+function getSmartPricingContext(billing) {
   try {
-    const currencyContext = getOrderCurrencyContext();
-    const minimumPriceMinor = getMarketMinimumPriceCents(currencyContext);
+    const { currencyContext, minimumPriceMinor } = billing;
     if (
       !Number.isInteger(currencyContext?.currencyId)
       || !Number.isSafeInteger(minimumPriceMinor)
@@ -75,6 +74,7 @@ function getSmartPricingContext() {
     return {
       currencyId: currencyContext.currencyId,
       minimumPriceMinor,
+      incrementMinor: currencyContext.incrementMinor,
       strategy: profile.priceSource,
       strategyRule: profile.strategyRule,
       adjustmentMinor: Math.round((Number.isFinite(adjustment) ? adjustment : 0) * 100),
@@ -132,7 +132,7 @@ function applyCachedLowestSellPrices(groups) {
     if (
       !cached
       || cached.currencyId !== currencyId
-      || now - cached.fetchedAt > LOWEST_SELL_CACHE_TTL_MS
+      || now - cached.fetchedAt > ORDER_DISPLAY_TTL_MS
     ) {
       if (cached) state.activeOrderLowestPrices.delete(group.key);
       return;
@@ -203,7 +203,7 @@ function lowestSellLabel(group) {
 
 function updateLowestSellCell(group) {
   const cell = group._lowestSellCell;
-  if (!cell?.isConnected) return;
+  if (!cell) return;
   cell.className = `stch-active-order-value stch-active-order-lowest ${group.lowestSellState || "idle"}`;
   cell.textContent = lowestSellLabel(group);
 }
@@ -226,6 +226,7 @@ function updateSummary(visibleGroups = getVisibleGroups()) {
 
 let summaryFrame = 0;
 let imageObserver = null;
+let typicalExpiry;
 function scheduleSummaryUpdate() {
   if (summaryFrame) return;
   summaryFrame = requestAnimationFrame(() => {
@@ -244,9 +245,10 @@ function observeImage(image, list) {
     load();
     return;
   }
-  imageObserver ||= new IntersectionObserver(entries => {
+  imageObserver ||= new IntersectionObserver((entries, observer) => {
+    if (observer !== imageObserver) return;
     entries.forEach(entry => {
-      if (!entry.isIntersecting) return;
+      if (!entry.isIntersecting || !entry.target.dataset.src) return;
       imageObserver.unobserve(entry.target);
       entry.target.src = entry.target.dataset.src;
       delete entry.target.dataset.src;
@@ -267,17 +269,31 @@ function getCachedCardImages() {
   return images;
 }
 
-function renderOrderRow(group, imageUrl) {
+const orderRows = new WeakMap();
+
+function renderOrderRow(group, imageUrl, typical) {
+  const cached = orderRows.get(group);
+  const selected = state.selectedActiveBuyOrderGroups.has(group.key);
+  if (cached && cached.imageUrl === imageUrl && cached.currency === state.currencyContext
+    && cached.typical === typical && (!typical || cached.typicalLabel.parentNode)
+    && !(cached.image?.src && cached.image.complete && !cached.image.naturalWidth)) {
+    cached.checkbox.checked = selected;
+    cached.row.classList.toggle("selected", selected);
+    updateLowestSellCell(group);
+    updateSmartCell(group);
+    return cached.row;
+  }
   const row = createElement("div", "stch-active-order-row");
   row.dataset.groupKey = group.key;
-  row.classList.toggle("selected", state.selectedActiveBuyOrderGroups.has(group.key));
+  row.classList.toggle("selected", selected);
 
   const item = createElement("a", "stch-active-order-item");
   item.href = group.listingUrl;
   item.target = "_blank";
   item.rel = "noopener noreferrer";
+  let image;
   if (imageUrl) {
-    const image = createElement("img", "stch-active-order-image");
+    image = createElement("img", "stch-active-order-image");
     image.dataset.src = imageUrl;
     image.alt = "";
     item.appendChild(image);
@@ -285,6 +301,10 @@ function renderOrderRow(group, imageUrl) {
   const names = createElement("span", "stch-active-order-names");
   names.appendChild(createElement("span", "stch-active-order-name", group.displayName));
   names.appendChild(createElement("span", "stch-active-order-game", group.gameName || group.marketHashName));
+  const typicalLabel = typical && createElement(
+    "span", "stch-active-order-typical", `通常价格 ${formatMoney(typical.minor, typical.currencyId)}`
+  );
+  if (typicalLabel) names.appendChild(typicalLabel);
   item.appendChild(names);
   row.appendChild(item);
 
@@ -319,7 +339,7 @@ function renderOrderRow(group, imageUrl) {
   const select = createElement("label", "stch-active-order-select");
   const checkbox = createElement("input", "stch-active-order-cb");
   checkbox.type = "checkbox";
-  checkbox.checked = state.selectedActiveBuyOrderGroups.has(group.key);
+  checkbox.checked = selected;
   checkbox.setAttribute("aria-label", `选择 ${group.displayName}`);
   select.appendChild(checkbox);
   row.appendChild(select);
@@ -330,22 +350,24 @@ function renderOrderRow(group, imageUrl) {
     row.classList.toggle("selected", checkbox.checked);
     scheduleSummaryUpdate();
   });
+  orderRows.set(group, { row, checkbox, image, imageUrl, typical, typicalLabel, currency: state.currencyContext });
   return row;
 }
 
 export function renderActiveBuyOrders() {
   const list = document.getElementById("stch-active-orders-list");
   if (!list) return updateAllActionStates();
+  clearTimeout(typicalExpiry);
   imageObserver?.disconnect();
   imageObserver = null;
   renderGameFilter();
   const visible = getVisibleGroups();
   list.innerHTML = "";
   if (visible.length === 0) {
-    list.appendChild(createElement(
+    if (state.activeOrdersAccount) list.appendChild(createElement(
       "div",
       "stch-active-orders-empty",
-      state.activeBuyOrderGroups.length ? "当前筛选没有结果" : "暂无已下订购单"
+      state.activeBuyOrderGroups.length ? "没有符合条件的订购单" : "暂无订购单"
     ));
   } else {
     const fragment = document.createDocumentFragment();
@@ -355,6 +377,8 @@ export function renderActiveBuyOrders() {
     });
     fragment.appendChild(header);
     const cachedCardImages = getCachedCardImages();
+    const now = Date.now();
+    let expiresAt = Infinity;
     let previousGame = null;
     visible.forEach(group => {
       const game = group.gameName || `App ${group.appid}`;
@@ -362,27 +386,52 @@ export function renderActiveBuyOrders() {
         fragment.appendChild(createElement("div", "stch-active-order-game-separator", game));
         previousGame = game;
       }
+      const quote = group.typical;
+      const typical = quote && quote.currencyId === state.currencyContext?.currencyId
+        && now >= quote.observedAt && now - quote.observedAt < ORDER_DISPLAY_TTL_MS ? quote : null;
+      if (typical) expiresAt = Math.min(expiresAt, typical.observedAt + ORDER_DISPLAY_TTL_MS);
       fragment.appendChild(renderOrderRow(
         group,
-        cachedCardImages.get(group.marketHashName) || group.imageUrl
+        cachedCardImages.get(group.marketHashName) || group.imageUrl,
+        typical
       ));
     });
     list.appendChild(fragment);
+    if (Number.isFinite(expiresAt)) {
+      typicalExpiry = setTimeout(() => {
+        list.querySelectorAll(".stch-active-order-typical").forEach(label => label.remove());
+      }, Math.max(0, expiresAt - Date.now()));
+    }
     list.querySelectorAll(".stch-active-order-image[data-src]")
       .forEach(image => observeImage(image, list));
   }
   updateSummary(visible);
 }
 
-function applyActiveBuyOrderSnapshot(snapshot) {
-  state.activeBuyOrders = snapshot.orders;
-  state.activeBuyOrderGroups = aggregateActiveBuyOrders(snapshot.orders);
+function applyActiveBuyOrderSnapshot({ orders = [], account = "" } = {}) {
+  if (state.activeOrdersAccount !== account) state.selectedActiveBuyOrderGroups.clear();
+  state.activeOrdersAccount = account;
+  state.activeBuyOrders = orders;
+  state.activeBuyOrderGroups = aggregateActiveBuyOrders(orders);
   applyCachedLowestSellPrices(state.activeBuyOrderGroups);
-  state.activeOrdersLoadedAt = snapshot.observedAt;
   const keys = new Set(state.activeBuyOrderGroups.map(group => group.key));
   state.selectedActiveBuyOrderGroups.forEach(key => {
     if (!keys.has(key)) state.selectedActiveBuyOrderGroups.delete(key);
   });
+}
+
+export function hasCurrentActiveBuyOrders() {
+  if (state.activeOrdersAccount && state.activeOrdersAccount !== getSteamId()) applyActiveBuyOrderSnapshot();
+  return Boolean(state.activeOrdersAccount);
+}
+
+async function readActiveBuyOrders(queue) {
+  try {
+    return await fetchActiveBuyOrderSnapshot(queue);
+  } catch (error) {
+    applyActiveBuyOrderSnapshot();
+    throw error;
+  }
 }
 
 export async function refreshActiveBuyOrders() {
@@ -391,7 +440,7 @@ export async function refreshActiveBuyOrders() {
   )) return;
   state.activeOrdersLoading = true;
   updateAllActionStates();
-  setStatus("正在读取 Steam 市场订购单…");
+  setStatus("正在读取订购单…");
   const queue = new RequestQueue(
     state.cfg.requestInterval,
     state,
@@ -400,7 +449,7 @@ export async function refreshActiveBuyOrders() {
     { stopPredicate: () => false }
   );
   try {
-    const snapshot = await fetchActiveBuyOrderSnapshot(queue);
+    const snapshot = await readActiveBuyOrders(queue);
     applyActiveBuyOrderSnapshot(snapshot);
     setStatus(
       snapshot.diagnostics.length
@@ -456,8 +505,9 @@ export async function querySelectedOrderPrices() {
   setStatus("正在查价");
   const observations = [];
   try {
-    const currencyId = getOrderCurrencyContext().currencyId;
-    const pricing = getSmartPricingContext();
+    const billing = await getBuyOrderBilling();
+    const { currencyId } = billing;
+    const pricing = getSmartPricingContext(billing);
     let completed = 0;
     await runWithConcurrency(groups, getHtmlRequestConcurrency(state.cfg), async group => {
       const result = await priceCard(group.marketHashName, queue, {
@@ -517,7 +567,7 @@ export async function querySelectedOrderPrices() {
 
 async function cancelBuyOrder(order) {
   const sessionid = getSessionId();
-  if (!sessionid) throw new Error("未找到 Steam sessionid");
+  if (!sessionid) throw new Error("无法读取 Steam 登录信息，请刷新页面");
   const response = await marketFetch("https://steamcommunity.com/market/cancelbuyorder/", {
     method: "POST",
     credentials: "include",
@@ -565,6 +615,7 @@ export async function relistSelectedBuyOrders() {
   let completed = 0;
   let failure = "";
   try {
+    const account = getSteamId();
     const sessionId = getBuyOrderSession();
     const currencyId = getOrderCurrencyContext().currencyId;
     if (groups.some(group => group.quoteCurrencyId !== currencyId)) throw new Error("钱包币种已改变，请重新查价");
@@ -573,12 +624,12 @@ export async function relistSelectedBuyOrders() {
       title: "重挂选中订购单",
       summaryHtml: `${groups.length} 项 · ${formatMoney(total)}`
         + (skipped ? ` · 已跳过 ${skipped} 项无可用买价` : ""),
-      note: "将撤销原单，再按所示单价重挂未成交数量。撤单后可能无法重新下单。",
+      note: "先撤销原单，再按所示单价重挂剩余数量。撤单后可能无法重新下单。",
       confirmLabel: "重挂选中",
     }, list => {
       for (const group of groups) {
         const row = createElement("div", "stch-order-item");
-        row.append(createElement("span", "", group.displayName),
+        row.append(buyOrderItemLink(group.appid, group.marketHashName, group.displayName),
           createElement("span", "", `× ${group.remainingQuantity}`),
           createElement("span", "stch-order-price-basis", `${priceLabel(group)} → ${formatMoney(group.suggestedMinor)}`),
           createElement("span", "", formatMoney(group.suggestedMinor * group.remainingQuantity)));
@@ -589,12 +640,15 @@ export async function relistSelectedBuyOrders() {
 
     const log = document.getElementById("stch-active-orders-log");
     log?.replaceChildren();
-    const snapshot = await fetchActiveBuyOrderSnapshot();
+    const snapshot = await readActiveBuyOrders();
     const current = new Map(aggregateActiveBuyOrders(snapshot.orders).map(group => [group.key, group]));
     for (const group of groups) {
       const live = current.get(group.key);
-      const ambiguous = snapshot.diagnostics.some(row => group.orders.some(order => order.orderId === row.orderId)
-        || (row.appid === group.appid && row.marketHashName === group.marketHashName));
+      const ambiguous = snapshot.diagnostics.some(row =>
+        group.orders.some(order => order.orderId === row.orderId)
+        || ((!row.appid || row.appid === group.appid)
+          && (!row.marketHashName || row.marketHashName === group.marketHashName))
+      );
       if (ambiguous || live?.orderCount !== group.orderCount || group.orders.some(order =>
         !live.orders.some(other => other.orderId === order.orderId && other.remainingQuantity === order.remainingQuantity
           && other.unitPriceMinor === order.unitPriceMinor)
@@ -604,12 +658,17 @@ export async function relistSelectedBuyOrders() {
       }
     }
 
+    const billing = await getBuyOrderBilling();
+    for (const group of groups) {
+      if (group.suggestedMinor < billing.minimumPriceMinor) throw new Error(`每件最低买价为 ${formatMoney(billing.minimumPriceMinor)}`);
+      await verifyBuyOrderItem(Number(group.appid), group.marketHashName, billing);
+    }
     for (const group of groups) {
       const { displayName, marketHashName, suggestedMinor } = group;
       let quantity = 0;
       setStatus(`正在重挂 ${completed + 1}/${groups.length}：${displayName}`);
       for (const order of group.orders) {
-        if (getBuyOrderSession() !== sessionId || getOrderCurrencyContext().currencyId !== currencyId) {
+        if (getBuyOrderSession(account) !== sessionId || getOrderCurrencyContext().currencyId !== currencyId) {
           throw new Error("Steam 会话或币种已改变");
         }
         changed = true;
@@ -622,12 +681,12 @@ export async function relistSelectedBuyOrders() {
         quantity += await getCancelledOrderQuantity(order, sessionId);
       }
       if (quantity > 0) {
-        if (getBuyOrderSession() !== sessionId) throw new Error("Steam 会话或币种已改变");
+        if (getBuyOrderSession(account) !== sessionId) throw new Error("Steam 会话或币种已改变");
         try {
           await createLongTermBuyOrder({
             marketAppid: group.appid, marketHashName, cardName: displayName, currencyId,
             quantity, totalPriceCents: suggestedMinor * quantity,
-          }, { setStatus, log: appendCancelLog });
+          }, { setStatus, log: appendCancelLog }, billing);
         } catch (error) {
           throw new Error(`${displayName} · 原单已撤销，新单未确认：${error.message}`);
         }
@@ -641,9 +700,8 @@ export async function relistSelectedBuyOrders() {
   } finally {
     if (changed) {
       try {
-        applyActiveBuyOrderSnapshot(await fetchActiveBuyOrderSnapshot());
+        applyActiveBuyOrderSnapshot(await readActiveBuyOrders());
       } catch (error) {
-        applyActiveBuyOrderSnapshot({ orders: [], observedAt: 0 });
         const refreshError = `读取失败：${error?.message || error}`;
         appendCancelLog(refreshError, "err");
         failure ||= refreshError;
@@ -656,8 +714,18 @@ export async function relistSelectedBuyOrders() {
   }
 }
 
-async function cancelGroups(groups) {
+export async function cancelSelectedBuyOrders() {
+  const groups = state.activeBuyOrderGroups.filter(group => state.selectedActiveBuyOrderGroups.has(group.key));
   if (isSharedActionBusy() || groups.length === 0) return;
+  const account = state.activeOrdersAccount;
+  const session = getSessionId();
+  const sameSession = () => account && account === getSteamId() && session && session === getSessionId();
+  function clearChangedSession() {
+    applyActiveBuyOrderSnapshot();
+    setStatus("Steam 会话或币种已改变", "err");
+    renderActiveBuyOrders();
+  }
+  if (!sameSession()) return clearChangedSession();
   const orders = groups.flatMap(group => group.orders);
   const frozen = orders.reduce((sum, order) => sum + order.frozenMinor, 0);
   const remaining = orders.reduce((sum, order) => sum + order.remainingQuantity, 0);
@@ -672,7 +740,7 @@ async function cancelGroups(groups) {
   }
   const succeeded = new Set();
   const failures = [];
-  for (let index = 0; index < orders.length; index += 1) {
+  for (let index = 0; index < orders.length && sameSession(); index += 1) {
     const order = orders[index];
     setStatus(`正在撤单 ${index + 1}/${orders.length}：${order.displayName}`);
     try {
@@ -688,14 +756,9 @@ async function cancelGroups(groups) {
     }
   }
 
-  state.activeBuyOrders = state.activeBuyOrders.filter(order => !succeeded.has(order.orderId));
-  state.activeBuyOrderGroups = aggregateActiveBuyOrders(state.activeBuyOrders);
-  applyCachedLowestSellPrices(state.activeBuyOrderGroups);
-  const remainingKeys = new Set(state.activeBuyOrderGroups.map(group => group.key));
-  state.selectedActiveBuyOrderGroups.forEach(key => {
-    if (!remainingKeys.has(key)) state.selectedActiveBuyOrderGroups.delete(key);
-  });
   state.activeOrdersCancelling = false;
+  if (!sameSession()) return clearChangedSession();
+  applyActiveBuyOrderSnapshot({ account, orders: state.activeBuyOrders.filter(order => !succeeded.has(order.orderId)) });
   renderActiveBuyOrders();
   if (failures.length) {
     const preview = failures.slice(0, 3).map(item => `${item.order.displayName}: ${item.message}`).join("；");
@@ -736,26 +799,27 @@ export function initActiveBuyOrdersUi() {
     void relistSelectedBuyOrders();
   });
   document.getElementById("stch-active-orders-cancel-selected")?.addEventListener("click", () => {
-    const selected = state.activeBuyOrderGroups.filter(group => state.selectedActiveBuyOrderGroups.has(group.key));
-    void cancelGroups(selected);
+    void cancelSelectedBuyOrders();
   });
   renderActiveBuyOrders();
 }
 
 export function activateActiveBuyOrdersTab() {
+  const loaded = hasCurrentActiveBuyOrders();
   initActiveBuyOrdersUi();
-  if (!state.activeOrdersLoadedAt && !state.activeOrdersLoading) void refreshActiveBuyOrders();
+  if (!loaded && !state.activeOrdersLoading) void refreshActiveBuyOrders();
   else renderActiveBuyOrders();
 }
 
 export function resetActiveBuyOrdersRuntime() {
+  clearTimeout(typicalExpiry);
   state.activeBuyOrders = [];
   state.activeBuyOrderGroups = [];
   state.selectedActiveBuyOrderGroups = new Set();
   state.activeOrdersLoading = false;
   state.activeOrderPriceQueryRunning = false;
   state.activeOrdersCancelling = false;
-  state.activeOrdersLoadedAt = 0;
+  state.activeOrdersAccount = "";
   state.activeOrdersGameFilter = "all";
   state.activeOrderLowestPrices = new Map();
 }

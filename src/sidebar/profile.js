@@ -24,7 +24,7 @@ import { xpRequiredForLevel, xpStepForLevel } from "./../utils/xp.js";
     }
   }
 
-  export function parseSidebarProfileInfo(doc, html, profileUrl, steamId) {
+  function parseSidebarProfileInfo(doc, profileUrl, steamId) {
     const bodyText = (doc.body?.innerText || doc.body?.textContent || "").replace(/\u00a0/g, " ");
     const rawName = getFirstText(doc, [
       ".profile_small_header_name > a",
@@ -87,7 +87,6 @@ import { xpRequiredForLevel, xpStepForLevel } from "./../utils/xp.js";
       earnedThisLevel,
       profileUrl,
       steamId,
-      html,
     };
   }
 
@@ -95,13 +94,10 @@ import { xpRequiredForLevel, xpStepForLevel } from "./../utils/xp.js";
     const profileUrl = getProfileUrl();
     if (!profileUrl) throw new Error("未找到个人资料地址");
 
-    let html = "";
-    if (location.hostname === "steamcommunity.com" && location.pathname.includes("/badges")) {
-      html = document.documentElement.outerHTML;
-    } else {
-      html = await stchRequestText(`${profileUrl}/badges/`);
-    }
+    const badgeUrl = `${profileUrl}/badges/`;
+    const currentPage = location.origin + location.pathname.replace(/\/?$/, "/");
+    const html = currentPage === badgeUrl ? "" : await stchRequestText(badgeUrl);
     const steamId = await resolveSidebarSteamId(profileUrl, html);
-    const doc = new DOMParser().parseFromString(html, "text/html");
-    return parseSidebarProfileInfo(doc, html, profileUrl, steamId);
+    const doc = currentPage === badgeUrl ? document : new DOMParser().parseFromString(html, "text/html");
+    return parseSidebarProfileInfo(doc, profileUrl, steamId);
   }

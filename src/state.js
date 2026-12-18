@@ -30,6 +30,7 @@ import { loadConfig } from "./config.js";
     surplusQueue: null,
     surplusActionRunning: false,
     surplusGemPrice: null,
+    processingApp: null,
     grindResults: [],
     selectedGrindResults: new Set(),
     grindScanning: false,
@@ -42,7 +43,7 @@ import { loadConfig } from "./config.js";
     orderResults: [],
     selectedOrderResults: new Set(),
     orderSortKey: "cached",
-    orderSortAsc: false,
+    orderSortAsc: true,
     orderActionRunning: false,
     activeBuyOrders: [],
     activeBuyOrderGroups: [],
@@ -50,7 +51,7 @@ import { loadConfig } from "./config.js";
     activeOrdersLoading: false,
     activeOrderPriceQueryRunning: false,
     activeOrdersCancelling: false,
-    activeOrdersLoadedAt: 0,
+    activeOrdersAccount: "",
     activeOrdersGameFilter: "all",
     activeOrderLowestPrices: new Map(),
     historySource: "scan",
@@ -61,3 +62,7 @@ import { loadConfig } from "./config.js";
     blLookupAppid: "",
     blLookupName: "",
   };
+
+export function getProcessingMode() {
+  return state.processingApp ? "market" : state.cfg.surplusItemMode;
+}

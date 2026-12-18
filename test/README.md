@@ -17,7 +17,7 @@ Run the local server from any working directory:
 node test/scripts/static-server.mjs
 ```
 
-Then open `http://127.0.0.1:8765/test/scripts/craft-harness.html`.
+Then open `http://127.0.0.1:8765/test/scripts/craft-harness.html?wallet=cny`. The synthetic badge has two craftable levels.
 
 Add `?order=1` to the craft harness URL to seed a two-card synthetic order-cache result. Its completion total is ¥0.70 at the default adjustment and ¥0.80 after applying +¥0.05 per missing card.
 
@@ -29,7 +29,7 @@ The rate-limit harness is available at `http://127.0.0.1:8765/test/scripts/rate-
 
 The request-queue harness is available at `http://127.0.0.1:8765/test/scripts/request-queue-harness.html`. It verifies that stopping immediately after the final `priceoverview` request prevents an active-cooldown countdown from reappearing after the caller clears its status.
 
-The v2.1 market harness is available at `http://127.0.0.1:8765/test/scripts/v2.1-market-harness.html`. It uses only synthetic responses and in-memory GM storage to verify CNY and USD price requests, currency-isolated cache records, a successful response without prices, one 429 retry, stopping an active proactive cooldown, and recovery with a fresh queue. It never sends an application request to Steam. The final JSON is shown on the page and is also exposed as `window.__v21MarketHarnessResult`; a successful run reports `passed: true` and `6/6` scenarios.
+The v2.1 market harness is available at `http://127.0.0.1:8765/test/scripts/v2.1-market-harness.html`. It uses synthetic listing pages without prices to exercise the `priceoverview` fallback for CNY and USD, currency-isolated cache records, missing prices, one 429 retry, cancellation during cooldown, and recovery with a fresh queue. The final JSON is shown on the page and is also exposed as `window.__v21MarketHarnessResult`; a successful run reports `passed: true` and `6/6` scenarios.
 
 ## Rate Limit Probe
 

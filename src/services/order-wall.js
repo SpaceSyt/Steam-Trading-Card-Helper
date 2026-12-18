@@ -336,8 +336,41 @@ export function calculateAutomaticSellPrice(depth, options = {}) {
   return calculateAutomaticPrice(depth, options, true);
 }
 
+// A few thin asks can sit together below a gap. Limit their combined size
+// to one minute of recent volume, or one item per level without history.
+function thinAskReference(detection, depth, tick) {
+  const { levels, minimumPriceProtected } = detection.isolation;
+  if (minimumPriceProtected) return null;
+  const { isolationLookaheadLevels, isolationMinimumGapRatio, quantityRatioThreshold } = DEFAULT_ORDER_WALL_OPTIONS;
+  let quantity = levels[0]?.quantity || 0;
+  for (let i = 2; i <= isolationLookaheadLevels && i < levels.length; i++) {
+    const low = levels[i - 1].priceMinor;
+    const next = levels[i];
+    quantity += levels[i - 1].quantity;
+    if (quantity > (depth.volume ? depth.volume / 1440 : i)) break;
+    if (next.priceMinor - low < Math.max(2 * tick, next.priceMinor * isolationMinimumGapRatio)) continue;
+    if (low < depth.medianMinor && depth.medianMinor <= next.priceMinor) return depth.medianMinor;
+    if (next.quantity >= quantity * quantityRatioThreshold) return next.priceMinor;
+  }
+  return null;
+}
+
+// Avoid joining a wall behind more than five minutes of typical sales.
+function sellWallReference(detection, depth, rule, tick) {
+  const bottom = detection.nearestCluster.bottomPriceMinor;
+  const target = bottom - (rule.wallAnchor === "previous" ? tick : 0);
+  if (!depth.volume) return target;
+  let ahead = 0;
+  for (const level of detection.isolation.levels) {
+    if (level.priceMinor > target) break;
+    ahead += level.quantity;
+    if (ahead > depth.volume / 288) return Math.max(detection.bestPriceMinor, level.priceMinor - tick);
+  }
+  return target;
+}
+
 function calculateAutomaticPrice(depth, options, sell) {
-  const strategy = (sell ? ["instant", "follow", "conservative"] : AUTOMATIC_BUY_PRICE_STRATEGIES).includes(options.strategy)
+  const strategy = (sell ? ["follow", "conservative"] : AUTOMATIC_BUY_PRICE_STRATEGIES).includes(options.strategy)
     ? options.strategy
     : sell ? "follow" : "balanced";
   const highestBuyMinor = normalizePositiveInteger(
@@ -346,15 +379,15 @@ function calculateAutomaticPrice(depth, options, sell) {
   const lowestSellMinor = normalizePositiveInteger(
     depth?.lowestSellMinor ?? depth?.amtMinSellOrder
   );
-  const instant = sell && strategy === "instant";
-  const bestPriceMinor = sell && !instant ? lowestSellMinor : highestBuyMinor;
+  const incrementMinor = normalizePositiveInteger(options.incrementMinor) ?? 1;
+  const bestPriceMinor = sell ? lowestSellMinor : highestBuyMinor;
   if (bestPriceMinor === null) return null;
   const minimumPriceMinor = normalizePositiveInteger(options.minimumPriceMinor) ?? 1;
-  if (instant && highestBuyMinor < minimumPriceMinor) return null;
 
   const detection = detectBuyOrderWalls(
-    (instant ? [] : sell ? depth?.sellLevels ?? depth?.rgCompactSellOrders : depth?.buyLevels ?? depth?.rgCompactBuyOrders) ?? [],
+    sell ? depth?.sellLevels ?? depth?.rgCompactSellOrders : depth?.buyLevels ?? depth?.rgCompactBuyOrders,
     {
+      clusterGapMinor: incrementMinor,
       ...options.wallOptions,
       sell,
       bestPriceMinor,
@@ -362,12 +395,13 @@ function calculateAutomaticPrice(depth, options, sell) {
     }
   );
   const cluster = detection.nearestCluster;
-  const effectiveBestPriceMinor = detection.bestPriceMinor ?? bestPriceMinor;
+  const thinAsk = sell ? thinAskReference(detection, depth, incrementMinor) : null;
+  const effectiveBestPriceMinor = thinAsk ?? detection.bestPriceMinor ?? bestPriceMinor;
   const strategyRule = normalizeStrategyRule(strategy, options.strategyRule, sell);
-  const useWall = cluster && (sell ? strategy === "conservative" : strategy !== "aggressive");
+  const useWall = cluster && (sell ? strategy === "conservative" && !thinAsk : strategy !== "aggressive");
   const wallReferencePriceMinor = useWall
     ? sell
-      ? cluster.bottomPriceMinor - (strategyRule.wallAnchor === "previous" ? 1 : 0)
+      ? sellWallReference(detection, depth, strategyRule, incrementMinor)
       : strategyRule.wallAnchor === "bottom" ? cluster.bottomPriceMinor : cluster.topPriceMinor
     : null;
   const strategyBasePriceMinor = (wallReferencePriceMinor ?? effectiveBestPriceMinor)
@@ -379,10 +413,11 @@ function calculateAutomaticPrice(depth, options, sell) {
   if (!sell && lowestSellMinor !== null && lowestSellMinor <= minimumPriceMinor) return null;
   const sellGuardMinor = lowestSellMinor === null
     ? null
-    : lowestSellMinor - 1;
+    : (Math.ceil(lowestSellMinor / incrementMinor) - 1) * incrementMinor;
   const adjustedPriceMinor = strategyBasePriceMinor + adjustmentMinor;
-  let finalPriceMinor = Math.max(minimumPriceMinor, adjustedPriceMinor);
-  const buyGuardMinor = instant || highestBuyMinor === null ? null : highestBuyMinor + 1;
+  let finalPriceMinor = Math.max(minimumPriceMinor, Math.round(adjustedPriceMinor / incrementMinor) * incrementMinor);
+  if (!sell && sellGuardMinor !== null && sellGuardMinor < minimumPriceMinor) return null;
+  const buyGuardMinor = !sell || highestBuyMinor === null ? null : (Math.floor(highestBuyMinor / incrementMinor) + 1) * incrementMinor;
   if (sell) finalPriceMinor = Math.max(finalPriceMinor, buyGuardMinor ?? 0);
   else if (sellGuardMinor !== null) finalPriceMinor = Math.min(finalPriceMinor, sellGuardMinor);
 

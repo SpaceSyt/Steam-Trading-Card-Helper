@@ -12,16 +12,17 @@ function hasHistoryData(record) {
   return HISTORY_FIELDS.some(field => record?.[field] !== null && record?.[field] !== undefined);
 }
 
-function hasActionableDiagnostics(result) {
-  return result?.diagnostics?.some(item => (
-    item.code !== "gm-get-unavailable" && item.code !== "gm-set-unavailable"
-  ));
-}
-
-function warnSkippedStore(label, result) {
-  if (hasActionableDiagnostics(result)) {
+function saveBatch(label, save, records, options) {
+  let result;
+  try {
+    result = save(records, options);
+  } catch (error) {
+    result = { ok: false, saved: false, diagnostics: [{ code: "save-failed", message: String(error) }] };
+  }
+  if (result.diagnostics?.some(item => item.code !== "gm-get-unavailable" && item.code !== "gm-set-unavailable")) {
     console.warn(`[STCH] ${label} update skipped:`, result.diagnostics);
   }
+  return result;
 }
 
 function skippedHistoryResult() {
@@ -50,14 +51,12 @@ export function persistMarketObservations(observations, options = {}) {
     };
   }
 
-  const cache = upsertManyStoredMarketCache(records, options.cacheOptions);
-  warnSkippedStore("Market cache", cache);
+  const cache = saveBatch("Market cache", upsertManyStoredMarketCache, records, options.cacheOptions);
 
   const historyRecords = records.filter(hasHistoryData);
   const history = historyRecords.length > 0
-    ? upsertManyStoredMarketHistory(historyRecords, options.historyOptions)
+    ? saveBatch("Market history", upsertManyStoredMarketHistory, historyRecords, options.historyOptions)
     : skippedHistoryResult();
-  warnSkippedStore("Market history", history);
 
   return {
     ok: Boolean(cache?.ok) && Boolean(history?.ok),

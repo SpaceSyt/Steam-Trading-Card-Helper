@@ -1,21 +1,9 @@
+import { diagnostic, isObject, resolveGMGetValue, resolveGMSetValue } from "./market-storage.js";
+import { normalizeCurrencyId } from "./market-data.js";
+
 export const MARKET_WATCHLIST_SCHEMA_VERSION = 1;
 export const MARKET_WATCHLIST_STORAGE_KEY = "stch_market_watchlist";
 export const DEFAULT_MARKET_WATCHLIST_MAX_ITEMS = 200;
-
-function isObject(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-function diagnostic(code, message, details = undefined) {
-  return details === undefined
-    ? { code, message, severity: "error" }
-    : { code, message, severity: "error", details };
-}
-
-function normalizeCurrencyId(value) {
-  const number = Number(value);
-  return Number.isSafeInteger(number) && number > 0 ? number : null;
-}
 
 function normalizeCount(value) {
   if (value === null || value === undefined || value === "") return null;
@@ -90,7 +78,7 @@ function mergeWatchItems(previous, next) {
       : previous.displayName,
     imageUrl: next.imageUrl || previous.imageUrl,
     addedAt: Math.min(previous.addedAt, next.addedAt),
-    sellOrderCount: nextMetadataIsNewer && next.sellOrderCount !== null
+    sellOrderCount: nextMetadataIsNewer
       ? next.sellOrderCount
       : previous.sellOrderCount,
     metadataObservedAt: nextMetadataIsNewer
@@ -99,16 +87,20 @@ function mergeWatchItems(previous, next) {
   };
 }
 
-export function normalizeMarketWatchlist(value, options = {}) {
+function collectWatchItems(value, options) {
   const input = Array.isArray(value)
     ? value
     : isObject(value) && Array.isArray(value.items) ? value.items : [];
   const now = options.now === undefined ? Date.now() : Number(options.now);
   const byKey = new Map();
+  let invalidCount = 0;
   input.forEach(item => {
     const normalized = normalizeMarketWatchItem(item, now);
+    if (!normalized) {
+      invalidCount += 1;
+      return;
+    }
     const key = getMarketWatchlistKey(normalized);
-    if (!normalized || !key) return;
     const previous = byKey.get(key);
     byKey.set(key, previous ? mergeWatchItems(previous, normalized) : normalized);
   });
@@ -117,10 +109,15 @@ export function normalizeMarketWatchlist(value, options = {}) {
     : Number(options.maxItems);
   const items = [...byKey.values()];
   const limit = Number.isFinite(maxValue) ? Math.max(0, Math.floor(maxValue)) : items.length;
-  return {
+  const envelope = {
     schemaVersion: MARKET_WATCHLIST_SCHEMA_VERSION,
     items: items.length > limit ? items.slice(items.length - limit) : items,
   };
+  return { envelope, invalidCount };
+}
+
+export function normalizeMarketWatchlist(value, options = {}) {
+  return collectWatchItems(value, options).envelope;
 }
 
 export function decodeMarketWatchlist(raw, options = {}) {
@@ -139,7 +136,7 @@ export function decodeMarketWatchlist(raw, options = {}) {
       return {
         ok: false,
         envelope: null,
-        diagnostics: [diagnostic("invalid-json", "Market watchlist is not valid JSON.", {
+        diagnostics: [diagnostic("invalid-json", "Market watchlist is not valid JSON.", "error", {
           error: String(error?.message || error),
         })],
       };
@@ -162,25 +159,10 @@ export function decodeMarketWatchlist(raw, options = {}) {
       )],
     };
   }
-  const invalidItemCount = parsed.items.reduce((count, item) => (
-    normalizeMarketWatchItem(item, options.now) ? count : count + 1
-  ), 0);
-  if (invalidItemCount > 0) {
-    return {
-      ok: false,
-      envelope: normalizeMarketWatchlist(parsed, options),
-      diagnostics: [diagnostic(
-        "invalid-items",
-        `${invalidItemCount} invalid market watchlist item(s) were left untouched.`,
-        { count: invalidItemCount }
-      )],
-    };
-  }
-  return {
-    ok: true,
-    envelope: normalizeMarketWatchlist(parsed, options),
-    diagnostics: [],
-  };
+  const { envelope, invalidCount } = collectWatchItems(parsed, options);
+  const diagnostics = invalidCount ? [diagnostic("invalid-items",
+    `${invalidCount} invalid market watchlist item(s) were left untouched.`, "error", { count: invalidCount })] : [];
+  return { ok: !invalidCount, envelope, diagnostics };
 }
 
 export function upsertMarketWatchlist(watchlist, item, options = {}) {
@@ -208,18 +190,8 @@ export function removeMarketWatchlistItem(watchlist, identity, options = {}) {
   };
 }
 
-function getValueFunction(explicit) {
-  if (typeof explicit === "function") return explicit;
-  return typeof GM_getValue === "function" ? GM_getValue : null;
-}
-
-function setValueFunction(explicit) {
-  if (typeof explicit === "function") return explicit;
-  return typeof GM_setValue === "function" ? GM_setValue : null;
-}
-
 export function loadMarketWatchlist(options = {}) {
-  const getValue = getValueFunction(options.getValue);
+  const getValue = resolveGMGetValue(options.getValue);
   if (!getValue) {
     return {
       ok: false,
@@ -238,7 +210,7 @@ export function loadMarketWatchlist(options = {}) {
       ok: false,
       envelope: null,
       storageKey,
-      diagnostics: [diagnostic("gm-read-failed", "Failed to read market watchlist.", {
+      diagnostics: [diagnostic("gm-read-failed", "Failed to read market watchlist.", "error", {
         error: String(error?.message || error),
       })],
     };
@@ -246,7 +218,7 @@ export function loadMarketWatchlist(options = {}) {
 }
 
 function saveEnvelope(envelope, options = {}) {
-  const setValue = setValueFunction(options.setValue);
+  const setValue = resolveGMSetValue(options.setValue);
   const storageKey = options.storageKey || MARKET_WATCHLIST_STORAGE_KEY;
   if (!setValue) {
     return {
@@ -266,7 +238,7 @@ function saveEnvelope(envelope, options = {}) {
       saved: false,
       envelope,
       storageKey,
-      diagnostics: [diagnostic("gm-write-failed", "Failed to write market watchlist.", {
+      diagnostics: [diagnostic("gm-write-failed", "Failed to write market watchlist.", "error", {
         error: String(error?.message || error),
       })],
     };
@@ -281,6 +253,18 @@ export function upsertStoredMarketWatchItem(item, options = {}) {
     return { ...loaded, saved: false };
   }
   return saveEnvelope(envelope, options);
+}
+
+export function updateStoredMarketWatchMetadata(updates, options = {}) {
+  const loaded = loadMarketWatchlist(options);
+  if (!loaded.ok) return { ...loaded, saved: false };
+  const byKey = new Map(updates.map(item => [getMarketWatchlistKey(item), normalizeMarketWatchItem(item)]));
+  const items = loaded.envelope.items.map(item => {
+    const update = byKey.get(getMarketWatchlistKey(item));
+    return update ? mergeWatchItems(item, update) : item;
+  });
+  if (JSON.stringify(items) === JSON.stringify(loaded.envelope.items)) return { ...loaded, saved: false };
+  return saveEnvelope({ ...loaded.envelope, items }, options);
 }
 
 export function removeStoredMarketWatchItem(identity, options = {}) {

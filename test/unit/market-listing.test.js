@@ -14,7 +14,7 @@ function makeSsrHtml(queries) {
   const renderContext = {
     queryData: JSON.stringify({ queries }),
   };
-  return `<script>window.SSR.renderContext=JSON.parse(${JSON.stringify(JSON.stringify(renderContext))});</script>`;
+  return `<script type="application/json" id="valve-ssr-data">${JSON.stringify({ renderContext })}</script>`;
 }
 
 test("listing SSR snapshot includes order counts, description name, and image", () => {

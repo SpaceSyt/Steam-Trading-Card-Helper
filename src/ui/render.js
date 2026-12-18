@@ -1,14 +1,15 @@
 import { state } from "../state.js";
+import { WINTER_SALE_APPID } from "../services/processing-mode.js";
 
-import { createTextSpan, createCheckboxHit, createFrameScheduler } from "../utils/dom.js";
+import { createTextSpan, createCheckboxHit, createFrameScheduler, syncListChildren } from "../utils/dom.js";
 
 import { getProfileUrl, getMarketMinimumPriceCents } from "../utils/steam.js";
 
 import { formatMoney } from "../utils/format.js";
 
-import { getBadgeTargetLevel, getBadgeUrlSuffix } from "../utils/badge.js";
+import { getBadgeTargetLevel, getBadgeUrlSuffix, isUnlimitedLevelBadge } from "../utils/badge.js";
 
-import { getMinCardVolume, getResultKey, getSelectedOrderResults, getSelectedResults } from "../services/result-info.js";
+import { getMinCardVolume, getResultKey, getSelectedOrderResults, getSelectedResults, setResultTarget } from "../services/result-info.js";
 
 import { pruneOrderCache, upsertOrderResult, getOrderCacheAgeDays } from "../services/order-cache.js";
 
@@ -57,119 +58,70 @@ import { enableCheckboxDragSelection } from "./checkbox-drag.js";
     if (row) row.style.display = visible ? "" : "none";
   }
 
-  export function getResultSourceState(source = "scan") {
-    if (source === "order") {
-      return {
-        results: state.orderResults,
-        selected: state.selectedOrderResults,
-        sortKey: state.orderSortKey,
-        sortAsc: state.orderSortAsc,
-        render: renderOrderResults,
-        selectAllId: "stch-order-select-all",
-      };
-    }
-    return {
-      results: state.results,
-      selected: state.selectedResults,
-      sortKey: state.sortKey,
-      sortAsc: state.sortAsc,
-      render: renderResults,
-      selectAllId: "stch-result-select-all",
-    };
-  }
-
-  export function sortArrow(key, source = "scan") {
-    const sourceState = getResultSourceState(source);
-    if (sourceState.sortKey !== key) return "";
-    return sourceState.sortAsc ? " ▲" : " ▼";
-  }
-
-  export function renderHeader(list, options = {}) {
-    const source = options.source || "scan";
-    const sourceState = getResultSourceState(source);
-    const cacheHeader = options.showCacheAge
-      ? `<span class="stch-order-cache-age stch-sortable" data-sort="cached">天数<span class="stch-sort-arrow">${sortArrow("cached", source)}</span></span>`
-      : "";
+  function createHeader(order = false) {
+    const sortKey = order ? "orderSortKey" : "sortKey";
+    const sortAsc = order ? "orderSortAsc" : "sortAsc";
+    const columns = [
+      ["appid", "游戏ID"], ["name", "游戏名"], ["level", "等级"], ["cards", "卡牌"],
+      ["cost", "单套补全"], ["full", "单套在售"], ["lv5", "目标估算"], ["drops", "掉落"],
+    ];
+    if (order) columns.push(["cached", "天数"]);
     const hdr = document.createElement("div");
     hdr.className = "stch-game-row stch-row-header";
-    hdr.innerHTML = `
-      <span class="stch-appid stch-sortable" data-sort="appid">游戏ID<span class="stch-sort-arrow">${sortArrow("appid", source)}</span></span>
-      <span class="stch-name stch-sortable" data-sort="name">游戏名<span class="stch-sort-arrow">${sortArrow("name", source)}</span></span>
-      <span class="stch-level stch-sortable" data-sort="level">等级<span class="stch-sort-arrow">${sortArrow("level", source)}</span></span>
-      <span class="stch-cards stch-sortable" data-sort="cards">卡牌<span class="stch-sort-arrow">${sortArrow("cards", source)}</span></span>
-      <span class="stch-cost stch-sortable" data-sort="cost">单套补全<span class="stch-sort-arrow">${sortArrow("cost", source)}</span></span>
-      <span class="stch-full stch-sortable" data-sort="full">单套在售<span class="stch-sort-arrow">${sortArrow("full", source)}</span></span>
-      <span class="stch-lv5 stch-sortable" data-sort="lv5">满级估算 <span class="stch-sort-arrow">${sortArrow("lv5", source)}</span><span style="cursor:help;color:#8f98a0;font-size:11px;" title="绿色:近期成交>1，参考性较强&#10;黄色:近期成交=1，参考性不强&#10;红色:近期成交=0，参考性较弱&#10;灰色:信息不全；缺价时显示 -">?</span></span>
-      <span class="stch-drops stch-sortable" data-sort="drops">掉落<span class="stch-sort-arrow">${sortArrow("drops", source)}</span></span>
-      ${cacheHeader}
+    hdr.innerHTML = columns.map(([key, label]) => {
+      const arrow = state[sortKey] === key ? (state[sortAsc] ? " ▲" : " ▼") : "";
+      const help = key === "lv5" ? ` <span class="stch-sort-help" title="按整套中近期成交最少的卡牌标色&#10;绿色 ≥ 2，黄色 1，红色 0&#10;灰色表示含估价或数据不全，缺价显示 -">?</span>` : "";
+      return `<span class="stch-${key === "cached" ? "order-cache-age" : key} stch-sortable" data-sort="${key}">${label}<span class="stch-sort-arrow">${arrow}</span>${help}</span>`;
+    }).join("") + `
       <span class="stch-buy">手动购买</span>
-      <span class="stch-check"><span class="stch-check-hit"><input id="${sourceState.selectAllId}" class="stch-result-cb" type="checkbox" title="全选"></span></span>
+      <label class="stch-check"><span class="stch-check-hit"><input id="stch-${order ? "order" : "result"}-select-all" class="stch-result-cb" type="checkbox" title="全选"></span></label>
     `;
-    hdr.querySelectorAll(".stch-sortable").forEach(sp => {
-      sp.addEventListener("click", () => {
-        if (source === "order") sortAndRenderOrder(sp.dataset.sort);
-        else sortAndRender(sp.dataset.sort);
-      });
+    hdr.addEventListener("click", event => {
+      const key = event.target.closest("[data-sort]")?.dataset.sort;
+      if (!key) return;
+      state[sortAsc] = state[sortKey] !== key || !state[sortAsc];
+      state[sortKey] = key;
+      if (order) renderOrderResults();
+      else renderResults();
     });
-    const selectAll = hdr.querySelector(`#${sourceState.selectAllId}`);
-    const selectAllCell = selectAll.closest(".stch-check");
-    const applySelectAll = checked => {
-      if (checked) {
-        sourceState.results.forEach(info => sourceState.selected.add(getResultKey(info)));
-      } else {
-        sourceState.selected.clear();
-      }
-      sourceState.render();
-      scheduleSelectionUpdate(source);
-    };
-    selectAll.addEventListener("click", e => {
-      e.stopPropagation();
-      applySelectAll(selectAll.checked);
+    const selectAll = hdr.querySelector("input");
+    selectAll.addEventListener("change", () => {
+      const results = order ? state.orderResults : state.results;
+      const selected = order ? state.selectedOrderResults : state.selectedResults;
+      if (selectAll.checked) results.forEach(info => selected.add(getResultKey(info)));
+      else selected.clear();
+      for (const box of hdr.parentElement.querySelectorAll(".stch-result-cb")) box.checked = selectAll.checked;
+      scheduleSelectionUpdate(order ? "order" : "scan");
     });
-    selectAllCell.addEventListener("click", e => {
-      e.stopPropagation();
-      if (e.target === selectAll) return;
-      selectAll.checked = !selectAll.checked;
-      applySelectAll(selectAll.checked);
-    });
-    list.appendChild(hdr);
+    return hdr;
   }
 
-  export function getSortedGameResults(results, sortKey, sortAsc) {
-    const sorted = [...results];
-    if (!sortKey) return sorted;
-    return sorted.sort((a, b) => {
-      let va, vb;
+  function getSortedGameResults(results, sortKey, sortAsc) {
+    if (!sortKey) return results;
+    const sortValue = info => {
       switch (sortKey) {
-        case "appid": va = +a.appid; vb = +b.appid; break;
-        case "name": va = a.gameName || ""; vb = b.gameName || ""; break;
-        case "level": va = a.level; vb = b.level; break;
-        case "cards": va = a.cards.reduce((s, c) => s + Math.min(c.owned, 1), 0);
-                      vb = b.cards.reduce((s, c) => s + Math.min(c.owned, 1), 0); break;
-        case "cost": va = a.hasIncompletePricing ? null : a.cheapestSetCostCents; vb = b.hasIncompletePricing ? null : b.cheapestSetCostCents; break;
-        case "full": va = a.hasIncompletePricing ? null : a.fullSetCostCents; vb = b.hasIncompletePricing ? null : b.fullSetCostCents; break;
-        case "lv5": va = a.hasIncompletePricing ? null : a.level5CostCents; vb = b.hasIncompletePricing ? null : b.level5CostCents; break;
-        case "drops": va = a.dropsRemaining; vb = b.dropsRemaining; break;
-        case "cached": va = a.cachedAt || 0; vb = b.cachedAt || 0; break;
-        default: return 0;
+        case "appid": return Number(info.appid);
+        case "name": return info.gameName || "";
+        case "cards": return ownedCards(info);
+        case "cost": return info.hasIncompletePricing ? null : info.cheapestSetCostCents;
+        case "full": return info.hasIncompletePricing ? null : info.fullSetCostCents;
+        case "lv5": return info.hasIncompletePricing ? null : info.level5CostCents;
+        case "drops": return info.dropsRemaining;
+        case "cached": return -(info.cachedAt || 0);
+        default: return info.level;
       }
-      if (typeof va === "string") {
-        const cmp = va.localeCompare(vb, "zh");
+    };
+    return results.map(info => ({ info, value: sortValue(info) }))
+      .sort(({ value: a }, { value: b }) => {
+        if (a == null || b == null) return Number(a == null) - Number(b == null);
+        const cmp = typeof a === "string" ? a.localeCompare(b, "zh") : a - b;
         return sortAsc ? cmp : -cmp;
-      }
-      if (va == null && vb == null) return 0;
-      if (va == null) return 1;
-      if (vb == null) return -1;
-      return sortAsc ? va - vb : vb - va;
-    });
+      })
+      .map(entry => entry.info);
   }
 
-  export function getSortedResults() {
-    return getSortedGameResults(state.results, state.sortKey, state.sortAsc);
-  }
-
-  export function getSortedOrderResults() {
-    return getSortedGameResults(state.orderResults, state.orderSortKey, state.orderSortAsc);
+  function ownedCards(info) {
+    return info.cards.reduce((sum, card) => sum + Math.min(card.owned, 1), 0);
   }
 
   export function renderResults() {
@@ -183,89 +135,59 @@ import { enableCheckboxDragSelection } from "./checkbox-drag.js";
       return;
     }
     const fragment = document.createDocumentFragment();
-    renderHeader(fragment);
-    const sorted = getSortedResults();
-    sorted.forEach(info => renderDataRow(fragment, info));
+    fragment.appendChild(createHeader());
+    const sorted = getSortedGameResults(state.results, state.sortKey, state.sortAsc);
+    sorted.forEach(info => fragment.appendChild(createDataRow(info)));
     list.appendChild(fragment);
     updateBulkActionState();
     updateResultColumns();
   }
 
+  const orderRows = new WeakMap();
+
+  function winterSaleRow(foil) {
+    const row = document.createElement("div");
+    row.className = "stch-game-row";
+    row.innerHTML = `<span class="stch-appid">${WINTER_SALE_APPID}${foil ? "（闪）" : ""}</span>
+      <span class="stch-name">Winter Sale 2026</span>
+      <span class="stch-buy"><a id="stch-winter-add" class="stch-buy-link" href="#">加入</a></span>
+      <span class="stch-check"></span>`;
+    return row;
+  }
+
   export function renderOrderResults() {
     const list = document.getElementById("stch-order-list");
-    if (!list) return;
+    if (!list || !document.getElementById("stch-tab-orders")?.classList.contains("active")) return;
     enableResultDragSelection(list);
     pruneOrderCache(true);
-    list.innerHTML = "";
-    const fragment = document.createDocumentFragment();
-    if (state.orderResults.length === 0) {
-      const row = document.createElement("div");
-      row.className = "stch-game-row";
-      const text = createTextSpan("", "订购缓存为空");
-      text.style.color = "#8f98a0";
-      row.appendChild(text);
-      fragment.appendChild(row);
-      list.appendChild(fragment);
-      setOrderSummaryVisibility(false);
-      updateOrderActionState();
-      updateOrderResultColumns();
-      return;
-    }
-    renderHeader(fragment, { source: "order", showCacheAge: true });
+    const foil = document.getElementById("stch-order-manual-foil").checked;
     const activeOrderQuantities = new Map(state.activeBuyOrderGroups
       .filter(group => group.appid === "753")
       .map(group => [group.marketHashName, group.remainingQuantity]));
-    getSortedOrderResults().forEach(info => {
-      renderDataRow(fragment, info, {
-        source: "order",
-        showCacheAge: true,
-        activeOrderQuantities,
-      });
-    });
-    list.appendChild(fragment);
+    const rows = [createHeader(true)];
+    let winter;
+    for (const info of getSortedGameResults(state.orderResults, state.orderSortKey, state.orderSortAsc)) {
+      const row = createDataRow(info, activeOrderQuantities);
+      if (info.appid === WINTER_SALE_APPID && info.isFoil === foil) winter = row;
+      else rows.push(row);
+    }
+    rows.splice(1, 0, winter || winterSaleRow(foil));
+    syncListChildren(list, rows);
     updateOrderSummary({ prune: false });
-    setOrderSummaryVisibility(true);
+    setOrderSummaryVisibility(state.orderResults.length > 0);
     updateOrderActionState();
-    updateOrderResultColumns();
+    updateResultColumns(true);
   }
 
-  export function sortAndRender(key) {
-    if (state.sortKey === key) {
-      state.sortAsc = !state.sortAsc;
-    } else {
-      state.sortKey = key;
-      state.sortAsc = true;
-    }
-    renderResults();
-  }
-
-  export function sortAndRenderOrder(key) {
-    if (state.orderSortKey === key) {
-      state.orderSortAsc = !state.orderSortAsc;
-    } else {
-      state.orderSortKey = key;
-      state.orderSortAsc = key === "cached" ? false : true;
-    }
-    renderOrderResults();
-  }
-
-  export function renderDataRow(list, info, options = {}) {
-    const source = options.source || "scan";
-    const sourceState = getResultSourceState(source);
-    const row = document.createElement("div");
-    row.className = "stch-game-row";
-    row.dataset.appid = info.appid;
-    row.dataset.foil = info.isFoil ? 1 : 0;
+  function createDataRow(info, activeOrderQuantities) {
+    const selected = activeOrderQuantities ? state.selectedOrderResults : state.selectedResults;
     const targetLevel = getBadgeTargetLevel(info);
-    if (options.activeOrderQuantities) {
+    const key = getResultKey(info);
+    let covered = false;
+    if (activeOrderQuantities) {
       let requiresOrder = false;
       const fullyCovered = info.cards.every(card => {
-        const targetQuantity = getMultibuyQuantity(
-          state.cfg.buyMode || "complete1",
-          info.level,
-          card.owned,
-          targetLevel
-        );
+        const targetQuantity = getMultibuyQuantity(state.cfg.buyMode, info, card.owned);
         if (targetQuantity <= 0) return true;
         requiresOrder = true;
         if (!card.marketHashName) return false;
@@ -273,45 +195,103 @@ import { enableCheckboxDragSelection } from "./checkbox-drag.js";
           ? getPendingOrderExpectedQuantity(card.marketHashName)
           : 0;
         return Math.max(
-          options.activeOrderQuantities.get(card.marketHashName) || 0,
+          activeOrderQuantities.get(card.marketHashName) || 0,
           pendingQuantity
         ) >= targetQuantity;
       });
-      if (requiresOrder && fullyCovered) row.classList.add("stch-order-covered");
+      covered = requiresOrder && fullyCovered;
+      // Recalculation replaces the result object. Coverage, age and selection can change independently.
+      const cached = orderRows.get(info);
+      if (cached && cached.currency === state.currencyContext && cached.selected === selected) {
+        cached.row.classList.toggle("stch-order-covered", covered);
+        cached.checkbox.checked = selected.has(key);
+        const age = String(getOrderCacheAgeDays(info.cachedAt));
+        if (cached.age.textContent !== age) cached.age.textContent = age;
+        return cached.row;
+      }
     }
-    const ownedCards = info.cards.reduce((sum, c) => sum + Math.min(c.owned, 1), 0);
+    const row = document.createElement("div");
+    row.className = "stch-game-row";
+    row.dataset.appid = info.appid;
+    row.dataset.foil = info.isFoil ? 1 : 0;
+    if (covered) row.classList.add("stch-order-covered");
     const minVol = info.minVolume === undefined
-      ? getMinCardVolume(info.cardPrices || [], info.cards.length)
+      ? getMinCardVolume(info.cardPrices?.length ? info.cardPrices : info.cards, info.cards.length)
       : info.minVolume;
     const lv5Color = info.hasIncompletePricing || info.hasEstimated || minVol === null ? "color:#888" : minVol > 1 ? "color:#4caf50" : minVol === 1 ? "color:#c9a02c" : "";
     const lv5Title = info.hasIncompletePricing
-      ? "价格请求不完整"
+      ? "部分卡牌缺价"
       : minVol === null
       ? "近期成交量未知"
       : info.hasEstimated
-      ? "信息不全，采用估计"
+      ? "含估算价格"
       : minVol > 1
-        ? "近期成交>1，参考性较强"
+        ? "每种卡近期至少成交 2 张"
         : minVol === 1
-          ? "近期成交=1，参考性不强"
-          : "近期成交=0，参考性较弱";
-    row.appendChild(createTextSpan("stch-appid", `${info.appid}${info.isFoil ? "(箔)" : ""}`));
+          ? "成交最少的卡近期卖出 1 张"
+          : "有卡牌近期无成交";
+    row.appendChild(createTextSpan("stch-appid", `${info.appid}${info.isFoil ? "（闪）" : ""}`));
     row.appendChild(createTextSpan("stch-name", info.gameName || "(未知)"));
-    row.appendChild(createTextSpan("stch-level", `Lv${info.level}/${targetLevel}`));
-    row.appendChild(createTextSpan("stch-cards", `${ownedCards}/${info.totalInSet}`));
+    const level = createTextSpan("stch-level", `Lv${info.level}/`);
+    row.appendChild(level);
+    row.appendChild(createTextSpan("stch-cards", `${ownedCards(info)}/${info.totalInSet}`));
     const displayedCompletion = info.hasIncompletePricing ? "-" : formatMoney(info.cheapestSetCostCents);
     const displayedFull = info.hasIncompletePricing ? "-" : formatMoney(info.fullSetCostCents);
     const displayedLevel = info.hasIncompletePricing ? "-" : formatMoney(info.level5CostCents);
     row.appendChild(createTextSpan("stch-cost", displayedCompletion));
     row.appendChild(createTextSpan("stch-full", displayedFull));
-    // 单套订购暂不显示：priceoverview 不含最高买价，不能据此计算固定的最高订购价之和。
     const lv5 = createTextSpan("stch-lv5", displayedLevel);
     lv5.style.cssText = lv5Color;
     lv5.title = lv5Title;
     row.appendChild(lv5);
+    if (!info.isFoil && isUnlimitedLevelBadge(info)) {
+      const input = document.createElement("input");
+      input.className = "stch-input";
+      input.inputMode = "numeric";
+      input.value = targetLevel;
+      input.title = "目标等级";
+      input.setAttribute("aria-label", input.title);
+      input.addEventListener("focus", () => input.select());
+      input.addEventListener("keydown", event => {
+        if (event.key === "Escape") input.value = info.targetLevel;
+        if (event.key === "Enter" || event.key === "Escape") input.blur();
+      });
+      input.addEventListener("change", () => {
+        const target = Number(input.value);
+        if (!/^\d+$/.test(input.value) || !Number.isSafeInteger(target) || target <= info.level) {
+          input.value = info.targetLevel;
+          return;
+        }
+        input.value = target;
+        if (target === info.targetLevel) return;
+        const cached = state.orderResults.find(item => getResultKey(item) === key);
+        if (cached) {
+          const next = { ...cached };
+          setResultTarget(next, target);
+          const saved = upsertOrderResult(next, { cachedAt: cached.cachedAt });
+          if (activeOrderQuantities && saved) {
+            orderRows.set(saved, orderRows.get(info));
+            info = saved;
+          }
+        }
+        const scan = state.results.find(item => getResultKey(item) === key);
+        if (scan) {
+          setResultTarget(scan, target);
+          if (activeOrderQuantities) {
+            const row = document.querySelector(`#stch-list [data-appid="${CSS.escape(scan.appid)}"][data-foil="0"]`);
+            if (row) row.replaceWith(createDataRow(scan));
+          }
+          updateSummary();
+        }
+        lv5.textContent = info.hasIncompletePricing ? "-" : formatMoney(info.level5CostCents);
+        renderOrderResults();
+      });
+      level.append(input);
+    } else level.append(String(targetLevel));
     row.appendChild(createTextSpan("stch-drops", info.dropsRemaining));
-    if (options.showCacheAge) {
-      const age = createTextSpan("stch-order-cache-age", String(getOrderCacheAgeDays(info.cachedAt)));
+    let age;
+    if (activeOrderQuantities) {
+      age = createTextSpan("stch-order-cache-age", String(getOrderCacheAgeDays(info.cachedAt)));
       age.title = info.cachedAt ? new Date(info.cachedAt).toLocaleString() : "";
       row.appendChild(age);
     }
@@ -321,17 +301,15 @@ import { enableCheckboxDragSelection } from "./checkbox-drag.js";
     const buyLink = document.createElement("a");
     buyLink.href = "javascript:void(0)";
     buyLink.className = "stch-buy-link";
-    buyLink.dataset.appid = info.appid;
-    buyLink.style.cssText = "text-decoration:underline;color:#66c0f4;cursor:pointer;";
     buyLink.textContent = "购买";
     const checkbox = document.createElement("input");
     checkbox.type = "checkbox";
     checkbox.className = "stch-result-cb";
-    checkbox.checked = sourceState.selected.has(getResultKey(info));
+    checkbox.checked = selected.has(key);
     checkbox.setAttribute("aria-label", `选择 ${info.gameName || info.appid}`);
     buyCell.appendChild(buyLink);
     row.appendChild(buyCell);
-    const checkboxCell = document.createElement("span");
+    const checkboxCell = document.createElement("label");
     checkboxCell.className = "stch-check";
     checkboxCell.appendChild(createCheckboxHit(checkbox));
     row.appendChild(checkboxCell);
@@ -340,47 +318,35 @@ import { enableCheckboxDragSelection } from "./checkbox-drag.js";
       e.stopPropagation();
       openMultibuy(info);
     });
-    const applyChecked = checked => {
-      const key = getResultKey(info);
-      if (checked) {
-        sourceState.selected.add(key);
-      } else {
-        sourceState.selected.delete(key);
-      }
+    const source = activeOrderQuantities ? "order" : "scan";
+    checkbox.addEventListener("change", () => {
+      if (checkbox.checked) selected.add(key);
+      else selected.delete(key);
       scheduleSelectionUpdate(source);
-    };
-    checkbox.addEventListener("click", e => e.stopPropagation());
-    checkbox.addEventListener("change", e => {
-      e.stopPropagation();
-      applyChecked(checkbox.checked);
-    });
-    checkboxCell.addEventListener("click", e => {
-      e.stopPropagation();
-      if (e.target === checkbox) return;
-      checkbox.checked = !checkbox.checked;
-      applyChecked(checkbox.checked);
     });
     row.addEventListener("click", (e) => {
-      if (e.target.closest(".stch-buy-link, .stch-result-cb, .stch-check, .stch-check-hit")) return;
+      if (e.target.closest(".stch-buy-link, .stch-check, input")) return;
       const pUrl = getProfileUrl();
       if (pUrl) window.open(`${pUrl}/gamecards/${info.appid}/${getBadgeUrlSuffix(info)}`, "_blank");
     });
-    row.style.cursor = "pointer";
-    list.appendChild(row);
+    if (activeOrderQuantities) {
+      orderRows.set(info, { row, checkbox, age, currency: state.currencyContext, selected });
+    }
+    return row;
   }
 
   export function renderGameRow(info) {
     const list = document.getElementById("stch-list");
-    if (list.children.length === 0) renderHeader(list);
-    renderDataRow(list, info);
-    const checkpoint = state.results.length % 10 === 0;
-    upsertOrderResult(info, { persist: checkpoint });
-    if (checkpoint) renderOrderResults();
+    if (list.children.length === 0) list.appendChild(createHeader());
+    list.appendChild(createDataRow(info));
+    upsertOrderResult(info, { persist: false });
     updateBulkActionState();
     updateResultColumns();
   }
 
-  export function getRealtimePricingTotals(info) {
+  function getSelectedPricingTotals(results) {
+    const totals = { completion: 0, full: 0, level: 0 };
+    if (!results.length) return totals;
     const profile = getActiveOrderPricingProfile(
       state.cfg,
       state.automaticPricingDraft
@@ -388,26 +354,13 @@ import { enableCheckboxDragSelection } from "./checkbox-drag.js";
     const adjustmentCents = profile.automatic
       ? Math.round(Number(profile.strategyRule?.noWallOffsetMinor) || 0)
       : Math.round((Number(profile.adjustment) || 0) * 100);
-    const minimumCents = getMarketMinimumPriceCents();
-    if (!Number.isSafeInteger(minimumCents) || minimumCents <= 0) {
-      return {
-        completionCents: null,
-        fullCents: null,
-        levelCents: null,
-      };
-    }
-    return calculateResultPricingTotals(info, {
-      automatic: false,
-      priceSource: "lowest",
+    const pricing = {
       adjustmentMinor: adjustmentCents,
-      minimumPriceMinor: minimumCents,
-    });
-  }
-
-  function getSelectedPricingTotals(results) {
-    const totals = { completion: 0, full: 0, level: 0 };
+      minimumPriceMinor: getMarketMinimumPriceCents(),
+      incrementMinor: state.currencyContext?.incrementMinor,
+    };
     for (const result of results) {
-      const value = getRealtimePricingTotals(result);
+      const value = calculateResultPricingTotals(result, pricing);
       if (value.completionCents == null || value.fullCents == null || value.levelCents == null) {
         return null;
       }
@@ -426,11 +379,9 @@ import { enableCheckboxDragSelection } from "./checkbox-drag.js";
     const summary = document.getElementById("stch-summary");
     if (!summary) return;
     const count = state.results.length;
-    const modeLabel = state.results.some(info => info.isFoil) ? "闪卡" : "普通卡";
-    const thresholdCents = Math.round((Number(state.cfg.threshold) || 0) * 100);
     const totals = getSelectedPricingTotals(getSelectedResults());
     summary.innerHTML = `
-      共 <b>${count}</b> 个${modeLabel} ≤ ${formatMoney(thresholdCents)} (单套卡牌价格上限)，补全总价 <b>${getPricingTotalText(totals, "completion")}</b>，全套总价 <b>${getPricingTotalText(totals, "full")}</b>，满级总价 <b>${getPricingTotalText(totals, "level")}</b>
+      共 <b>${count}</b> 款游戏 · 所选补全 <b>${getPricingTotalText(totals, "completion")}</b>，全套总价 <b>${getPricingTotalText(totals, "full")}</b>，目标总价 <b>${getPricingTotalText(totals, "level")}</b>
     `;
   }
 
@@ -448,22 +399,14 @@ import { enableCheckboxDragSelection } from "./checkbox-drag.js";
     const selectedCount = selectedResults.length;
     const totals = getSelectedPricingTotals(selectedResults);
     summary.innerHTML = `
-      缓存 <b>${count}</b> 个 · 已选择 <b>${selectedCount}</b> 个 · 补全总价 <b>${getPricingTotalText(totals, "completion")}</b>，全套总价 <b>${getPricingTotalText(totals, "full")}</b>，满级总价 <b>${getPricingTotalText(totals, "level")}</b>
+      缓存 <b>${count}</b> 个 · 已选择 <b>${selectedCount}</b> 个 · 补全总价 <b>${getPricingTotalText(totals, "completion")}</b>，全套总价 <b>${getPricingTotalText(totals, "full")}</b>，目标总价 <b>${getPricingTotalText(totals, "level")}</b>
     `;
   }
 
-  export function updateOrderResultColumns() {
-    const showDrops = state.orderResults.some(info => Number(info.dropsRemaining) > 0);
-    const list = document.getElementById("stch-order-list");
-    list?.classList.toggle("stch-show-drops", showDrops);
-    list?.classList.toggle("stch-show-completion", state.cfg.showScanCompletionColumn !== false);
-    list?.classList.toggle("stch-show-sell-set", state.cfg.showScanSellSetColumn !== false);
-  }
-
-  export function updateResultColumns() {
-    const showDrops = state.cfg.includeDrops
-      && state.results.some(info => Number(info.dropsRemaining) > 0);
-    const list = document.getElementById("stch-list");
+  export function updateResultColumns(order = false) {
+    const showDrops = (order || state.cfg.includeDrops)
+      && (order ? state.orderResults : state.results).some(info => Number(info.dropsRemaining) > 0);
+    const list = document.getElementById(order ? "stch-order-list" : "stch-list");
     list?.classList.toggle("stch-show-drops", showDrops);
     list?.classList.toggle("stch-show-completion", state.cfg.showScanCompletionColumn !== false);
     list?.classList.toggle("stch-show-sell-set", state.cfg.showScanSellSetColumn !== false);

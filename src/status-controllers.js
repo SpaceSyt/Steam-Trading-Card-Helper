@@ -9,6 +9,6 @@ export const grindStatus = createStatusController({ tag: "STCH Grind", logId: "s
 export function orderLog(msg, type = "") {
   console.log("[STCH][Order]", msg);
   if (["ok", "warn", "err"].includes(type)) {
-    orderStatus.setStatus(msg.replace(/^\s*[✓✗]\s*/, ""), false);
+    orderStatus.setStatus(msg.replace(/^\s*[✓✗]\s*/, ""));
   }
 }

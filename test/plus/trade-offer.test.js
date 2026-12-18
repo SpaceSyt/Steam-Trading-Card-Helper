@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createRequestQueuePool } from "../../src/utils/concurrency.js";
 import { tradeAssetKey, readTradeSide, summarizeTradeSide, compareTradeSides } from "../../src/plus/trade-model.js";
 import { createTradePrices, TRADE_PRICE_TTL } from "../../src/plus/trade-prices.js";
-import { getCurrencyContextById } from "../../src/services/currency.js";
+import { clearActiveCurrencyContext, getCurrencyContextById, initializeCurrencyContext } from "../../src/services/currency.js";
 
 const asset = (id, amount = 1, appid = "753") => ({ assetid: String(id), appid, contextid: "6", amount });
 const description = (name, other = {}) => ({ market_hash_name: name, marketable: 1, ...other });
@@ -106,6 +107,76 @@ test("same item across sides and repeated renders share one request and cached r
   assert.equal(h.writes.length, 1);
 });
 
+test("a changed offer skips obsolete queued prices and can price re-added items", async () => {
+  const calls = [];
+  let release;
+  const queue = createRequestQueuePool(1, () => ({
+    async fetch(url) {
+      calls.push(decodeURIComponent(new URL(url).pathname.split("/").pop()));
+      if (calls.length === 1) await new Promise(resolve => { release = resolve; });
+      return listingResponse(url);
+    },
+    stop() {},
+  }));
+  const prices = createTradePrices({
+    currencyContext: getCurrencyContextById(23), queue,
+    cache: { ok: true }, persist: () => ({ ok: true }),
+  });
+  const removed = { ...card, marketHashName: "Removed" };
+  const kept = { ...card, marketHashName: "Kept" };
+  prices.beginOffer();
+  prices.get(card);
+  prices.get(removed);
+  const pending = prices.get(kept);
+  await settle();
+  prices.beginOffer();
+  assert.equal(prices.get(kept), pending);
+  release();
+  await settle();
+  assert.deepEqual(calls, [card.marketHashName, "Kept"]);
+  assert.equal(prices.get(kept).priceMinor, 123);
+  assert.equal(prices.get(removed).state, "pending");
+  await settle();
+  assert.equal(prices.get(removed).priceMinor, 123);
+  assert.deepEqual(calls, [card.marketHashName, "Kept", "Removed"]);
+  prices.stop();
+});
+
+test("hidden offers defer a late listing fallback and resume only for a retained item", async () => {
+  for (const keep of [false, true]) {
+    const calls = [];
+    let finish;
+    const queue = createRequestQueuePool(1, () => ({
+      fetch(url) {
+        calls.push(new URL(url).pathname);
+        if (calls.length === 1) return new Promise(resolve => { finish = resolve; });
+        return { status: 200, data: { success: true, lowest_price: "¥ 1.23" } };
+      },
+      stop() {},
+    }));
+    const prices = createTradePrices({
+      currencyContext: getCurrencyContextById(23), queue,
+      cache: { ok: true }, persist: () => ({ ok: true }),
+    });
+    prices.beginOffer();
+    const pending = prices.get(card);
+    await settle();
+    prices.pause();
+    finish({ status: 200, text: "" });
+    await settle();
+    assert.equal(calls.length, 1);
+    prices.beginOffer();
+    if (keep) assert.equal(prices.get(card), pending);
+    await settle();
+    assert.equal(calls.length, keep ? 2 : 1);
+    if (keep) {
+      assert.equal(calls[1], "/market/priceoverview/");
+      assert.equal(prices.get(card).priceMinor, 123);
+    }
+    prices.stop();
+  }
+});
+
 test("separate app identities request independently and persist a batch once", async () => {
   const h = harness();
   h.prices.get(card);
@@ -176,4 +247,36 @@ test("stopping prevents late response callbacks and writes", async () => {
   await settle();
   assert.equal(h.changes(), 0);
   assert.equal(h.writes.length, 0);
+});
+
+test("a trade with only a dollar sign loads its owner's wallet once before reusing cached prices", async () => {
+  const account = "76561198000000000";
+  const previousAccount = globalThis.g_steamID;
+  globalThis.g_steamID = account;
+  const requests = [];
+  const item = { appid: "753", marketHashName: "Test Card" };
+  const record = { ...item, currencyId: 21, currencyCode: "AUD", lowestSellMinor: 133, observedAt: Date.now() };
+  let prices;
+  try {
+    prices = createTradePrices({
+      currencyContext: initializeCurrencyContext({ pageText: "$1.23" }),
+      cache: { ok: true, envelope: { records: [record, { ...record, currencyId: 1, currencyCode: "USD", lowestSellMinor: 99 }] } },
+      queue: { stop() {}, async fetch(url) {
+        requests.push(url);
+        return { text: `<script>var g_steamID='${account}';var g_rgWalletInfo={"wallet_currency":21,"wallet_market_minimum":1};</script>` };
+      } },
+    });
+    assert.deepEqual(requests, []);
+    assert.equal(prices.get(item).state, "pending");
+    assert.equal(prices.get(item).state, "pending");
+    await settle();
+    assert.equal(prices.currencyContext.code, "AUD");
+    assert.equal(prices.get(item).priceMinor, 133);
+    assert.deepEqual(requests, ["https://steamcommunity.com/my/inventory/"]);
+  } finally {
+    prices?.stop();
+    if (previousAccount == null) delete globalThis.g_steamID;
+    else globalThis.g_steamID = previousAccount;
+    clearActiveCurrencyContext();
+  }
 });

@@ -10,6 +10,7 @@ import {
   getMarketOverviewMetrics,
   getMarketSparklinePoints,
   groupMarketHistoryRecordsByItem,
+  loadMarketHistory,
   pruneMarketHistory,
   selectMarketHistoryRecords,
   upsertManyMarketHistory,
@@ -36,6 +37,24 @@ function makeRecord(overrides = {}) {
     ...overrides,
   };
 }
+
+test("overview reads reuse only an unchanged serialized history", () => {
+  const data = { schemaVersion: 1, records: [makeRecord()] };
+  let raw = JSON.stringify(data);
+  const getValue = () => raw;
+  const previous = loadMarketHistory({ getValue });
+  const read = () => loadMarketHistory({ getValue, previous });
+  assert.equal(read().envelope, previous.envelope);
+  raw = raw.replace('"lowestSellMinor":32', '"lowestSellMinor":38');
+  assert.equal(read().envelope.records[0].lowestSellMinor, 38);
+  raw = "{broken";
+  assert.equal(read().ok, false);
+  raw = data;
+  const first = read();
+  data.records[0].lowestSellMinor = 55;
+  assert.equal(loadMarketHistory({ getValue, previous: first }).envelope.records[0].lowestSellMinor, 55);
+  assert.equal(loadMarketHistory({ getValue() { throw Error("offline"); }, previous }).ok, false);
+});
 
 test("history samples remain isolated by currency and source", () => {
   const history = upsertManyMarketHistory(createMarketHistoryEnvelope(), [

@@ -1,8 +1,9 @@
+import { getWalletForPricing } from "./market-wallet.js";
 import { state } from "../state.js";
 
 import { getProfileUrl } from "../utils/steam.js";
 
-import { getGameCardsUrl, getBadgeTargetLevel } from "../utils/badge.js";
+import { getBadgeTargetLevel, getGameCardsUrl } from "../utils/badge.js";
 
 import { parseGameCardsHtml } from "../parsers/gamecards.js";
 
@@ -20,6 +21,17 @@ import { getHtmlRequestConcurrency, runWithConcurrency } from "../utils/concurre
     return `${info.appid}_${info.isFoil ? 1 : 0}`;
   }
 
+  export function setResultTarget(info, targetLevel) {
+    info.targetLevel = getBadgeTargetLevel(info, targetLevel);
+    info.setsToLevel5 = Math.max(0, info.targetLevel - info.level);
+    info.level5CostCents = info.hasIncompletePricing ? null : info.cards.reduce((sum, card) => {
+      const count = info.setsToLevel5 - card.owned;
+      return count > 0
+        ? sum + card.lowestCents + (count - 1) * Math.max(card.lowestCents, card.medianCents || 0)
+        : sum;
+    }, 0);
+  }
+
   export function getMinCardVolume(cards, total = cards.length) {
     let minimum = cards.length && cards.length === total ? Infinity : null;
     for (const { volume } of cards) {
@@ -31,16 +43,16 @@ import { getHtmlRequestConcurrency, runWithConcurrency } from "../utils/concurre
   }
 
   export function getSelectedResults() {
-    return state.results.filter(info => state.selectedResults.has(getResultKey(info)));
+    return state.selectedResults.size ? state.results.filter(info => state.selectedResults.has(getResultKey(info))) : [];
   }
 
   export function getSelectedOrderResults() {
-    return state.orderResults.filter(info => state.selectedOrderResults.has(getResultKey(info)));
+    return state.selectedOrderResults.size ? state.orderResults.filter(info => state.selectedOrderResults.has(getResultKey(info))) : [];
   }
 
   export async function refreshResultInfo(existing, queue, observations) {
     const profileUrl = getProfileUrl();
-    if (!profileUrl) throw new Error("未找到 Profile URL");
+    if (!profileUrl) throw new Error("未找到个人资料地址");
 
     const res = await queue.fetch(
       getGameCardsUrl(profileUrl, existing.appid, existing, { language: "english" })
@@ -52,33 +64,25 @@ import { getHtmlRequestConcurrency, runWithConcurrency } from "../utils/concurre
     const info = parseGameCardsHtml(res.text, existing.appid, existing.isFoil);
     info.appid = existing.appid;
     info.isFoil = existing.isFoil;
-    info.targetLevel = getBadgeTargetLevel(info);
     info.gameName = existing.gameName || info.gameName || "";
-    info.cardPrices = [];
-    info.currencyId = state.currencyContext?.currencyId || state.cfg.currencyId || 23;
-    info.cheapestSetCostCents = 0;
-    info.fullSetCostCents = 0;
-    info.level5CostCents = 0;
+    info.currencyId = (await getWalletForPricing(queue)).currencyId;
 
     let setCostCents = 0;
     let fullSetCostCents = 0;
-    let level5CostCents = 0;
-    const setsToTarget = Math.max(0, info.targetLevel - info.level);
-    const noPriceCards = [];
+    let noPriceDataCount = 0;
     const marketRecords = observations || [];
-    const cardPrices = new Array(info.cards.length);
     let failedPriceCount = 0;
 
     try {
       await runWithConcurrency(
         info.cards,
         getHtmlRequestConcurrency(state.cfg),
-        async (card, index) => {
+        async card => {
         if (!card.marketHashName) {
           applyPriceCardResult(card, {
             outcome: PRICE_CARD_OUTCOMES.ERROR,
             errorKind: PRICE_CARD_ERROR_KINDS.INVALID_INPUT,
-            errorMessage: "缺少 market_hash_name",
+            errorMessage: "缺少市场物品名",
             httpStatus: null,
             record: null,
             currencyId: info.currencyId,
@@ -95,45 +99,28 @@ import { getHtmlRequestConcurrency, runWithConcurrency } from "../utils/concurre
           return;
         }
         if (appliedPrice.outcome === PRICE_CARD_OUTCOMES.NO_PRICE) {
-          noPriceCards.push(card);
+          noPriceDataCount++;
           return;
         }
         if (pk.estimated) {
           info.hasEstimated = true;
           info.hasMedianFallback = true;
         }
-        cardPrices[index] = {
-          name: card.name,
-          lowestCents: pk.lowestSellCents,
-          medianCents: pk.medianCents,
-          volume: pk.volume,
-          marketHashName: card.marketHashName,
-          priceSource: pk.priceSource,
-          currencyId: pk.currencyId,
-          observedAt: pk.observedAt,
-        };
-
         const need1 = Math.max(0, 1 - card.owned);
-        const need5 = Math.max(0, setsToTarget - card.owned);
         setCostCents += pk.lowestSellCents * need1;
         fullSetCostCents += pk.lowestSellCents;
-        level5CostCents += need5 > 0
-          ? pk.lowestSellCents + (need5 - 1) * Math.max(pk.lowestSellCents, pk.medianCents)
-          : 0;
         }
       );
     } finally {
       if (!observations) persistMarketObservations(marketRecords);
     }
 
-    info.cardPrices = cardPrices.filter(Boolean);
-
-    info.noPriceDataCount = noPriceCards.length;
+    info.noPriceDataCount = noPriceDataCount;
     info.failedPriceCount = failedPriceCount;
-    info.hasIncompletePricing = noPriceCards.length + failedPriceCount > 0;
+    info.hasIncompletePricing = noPriceDataCount + failedPriceCount > 0;
     info.cheapestSetCostCents = info.hasIncompletePricing ? null : setCostCents;
     info.fullSetCostCents = info.hasIncompletePricing ? null : fullSetCostCents;
-    info.level5CostCents = info.hasIncompletePricing ? null : level5CostCents;
+    setResultTarget(info, existing.targetLevel);
     info.minVolume = getMinCardVolume(info.cards);
     return info;
   }

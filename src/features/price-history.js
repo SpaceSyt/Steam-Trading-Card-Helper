@@ -1,3 +1,4 @@
+import { getWalletForPricing } from "../services/market-wallet.js";
 import { state } from "../state.js";
 
 import { priceCard } from "../parsers/price.js";
@@ -16,6 +17,7 @@ import {
   DEFAULT_MARKET_WATCHLIST_MAX_ITEMS,
   loadMarketWatchlist,
   removeStoredMarketWatchItem,
+  updateStoredMarketWatchMetadata,
   upsertStoredMarketWatchItem,
 } from "../services/market-watchlist.js";
 import {
@@ -23,7 +25,7 @@ import {
   getHtmlRequestConcurrency,
   runWithConcurrency,
 } from "../utils/concurrency.js";
-import { setStatusText } from "../utils/dom.js";
+import { setStatusText, syncListChildren } from "../utils/dom.js";
 
 const MARKET_APPID = "753";
 const RANGE_MS = Object.freeze({
@@ -33,17 +35,14 @@ const RANGE_MS = Object.freeze({
   all: Infinity,
 });
 
+let previousHistory;
 let resizeObserver = null;
 let renderFrame = 0;
 let refreshGeneration = 0;
 let currentRefreshQueue = null;
 
 function getCurrencyId() {
-  return Number(
-    state.currencyContext?.currencyId
-      ?? state.currencyContext?.id
-      ?? state.cfg.currencyId
-  ) || 23;
+  return state.currencyContext?.verified ? state.currencyContext.currencyId : null;
 }
 
 function setHistoryStatus(text, kind = "") {
@@ -74,6 +73,7 @@ function cancelCurrentRefresh() {
 }
 
 export function stopPriceHistoryRefresh(options = {}) {
+  previousHistory = null;
   const stopped = cancelCurrentRefresh();
   if (stopped) {
     setHistoryStatus(options.silent === true ? "" : "已停止刷新", "warn");
@@ -103,24 +103,21 @@ function collectCards(results) {
       }
     }
   }
-  return [...byHashName.values()]
-    .sort((left, right) => left.label.localeCompare(right.label, "zh-CN"));
+  return byHashName;
 }
 
 function getSourceCards(source = state.historySource) {
   if (source === "scan") return collectCards(state.results);
   if (source === "order") return collectCards(state.orderResults);
-  return [];
+  return new Map();
 }
 
-function chooseAvailableSource() {
-  const scanCards = getSourceCards("scan");
-  const orderCards = getSourceCards("order");
-  if (state.historySource === "scan" && scanCards.length > 0) return "scan";
-  if (state.historySource === "order" && orderCards.length > 0) return "order";
+function chooseAvailableSource(scanCards, orderCards) {
+  if (state.historySource === "scan" && scanCards.size > 0) return "scan";
+  if (state.historySource === "order" && orderCards.size > 0) return "order";
   if (state.historySource === "manual") return "manual";
-  if (scanCards.length > 0) return "scan";
-  if (orderCards.length > 0) return "order";
+  if (scanCards.size > 0) return "scan";
+  if (orderCards.size > 0) return "order";
   return "manual";
 }
 
@@ -135,22 +132,23 @@ function renderSourceControls() {
   const orderCards = getSourceCards("order");
   sourceSelect.querySelectorAll("option").forEach(option => {
     if (option.value === "scan") {
-      option.textContent = `扫描结果 (${scanCards.length})`;
-      option.disabled = scanCards.length === 0;
+      option.textContent = `扫描结果 (${scanCards.size})`;
+      option.disabled = scanCards.size === 0;
     } else if (option.value === "order") {
-      option.textContent = `订购缓存 (${orderCards.length})`;
-      option.disabled = orderCards.length === 0;
+      option.textContent = `订购缓存 (${orderCards.size})`;
+      option.disabled = orderCards.size === 0;
     }
   });
 
-  state.historySource = chooseAvailableSource();
+  state.historySource = chooseAvailableSource(scanCards, orderCards);
   sourceSelect.value = state.historySource;
   const manual = state.historySource === "manual";
   cardLabel?.classList.toggle("stch-history-hidden", manual);
   manualLabel?.classList.toggle("stch-history-hidden", !manual);
   if (manual) return;
 
-  const cards = state.historySource === "scan" ? scanCards : orderCards;
+  const source = state.historySource === "scan" ? scanCards : orderCards;
+  const cards = [...source.values()].sort((left, right) => left.label.localeCompare(right.label, "zh-CN"));
   cardSelect.replaceChildren();
   cards.forEach(card => {
     const option = document.createElement("option");
@@ -158,7 +156,7 @@ function renderSourceControls() {
     option.textContent = card.label;
     cardSelect.appendChild(option);
   });
-  if (!cards.some(card => card.marketHashName === state.historyMarketHashName)) {
+  if (!source.has(state.historyMarketHashName)) {
     state.historyMarketHashName = cards[0]?.marketHashName || "";
   }
   cardSelect.value = state.historyMarketHashName;
@@ -276,7 +274,7 @@ function createMetric(label, value, className = "") {
   return metric;
 }
 
-function createItemRow(item, records) {
+function createItemRow(item, records, previous) {
   const metrics = getMarketOverviewMetrics(records, { sorted: true });
   const range = RANGE_MS[state.historyRange] ?? RANGE_MS["7d"];
   const points = getMarketSparklinePoints(records, {
@@ -284,6 +282,13 @@ function createItemRow(item, records) {
     maxPoints: 96,
     sorted: true,
   });
+  const signature = JSON.stringify([item, metrics]);
+  if (previous?.signature === signature && previous.currency === state.currencyContext
+    && !!previous.canvas._stchPoints.length === !!points.length
+    && (!item.imageUrl || previous.thumb.querySelector("img"))) {
+    previous.canvas._stchPoints = points;
+    return previous;
+  }
   const row = document.createElement("div");
   row.className = "stch-history-row";
   row.dataset.marketHashName = item.marketHashName;
@@ -313,9 +318,12 @@ function createItemRow(item, records) {
   names.className = "stch-history-item-names";
   const name = document.createElement("b");
   name.textContent = item.displayName || item.marketHashName;
-  const hash = document.createElement("small");
-  hash.textContent = item.marketHashName;
-  names.append(name, hash);
+  names.appendChild(name);
+  if (name.textContent !== item.marketHashName) {
+    const hash = document.createElement("small");
+    hash.textContent = item.marketHashName;
+    names.appendChild(hash);
+  }
   link.append(thumb, names);
 
   const chart = document.createElement("div");
@@ -328,7 +336,7 @@ function createItemRow(item, records) {
   if (points.length === 0) {
     const empty = document.createElement("span");
     empty.className = "stch-history-spark-empty";
-    empty.textContent = "暂无价格样本";
+    empty.textContent = "暂无历史价格";
     chart.appendChild(empty);
   }
 
@@ -363,20 +371,20 @@ function createItemRow(item, records) {
     event.preventDefault();
     event.stopPropagation();
     if (state.historyRefreshing) {
-      setHistoryStatus("请先停止刷新，再删除已保存物品", "warn");
+      setHistoryStatus("停止刷新后可删除物品", "warn");
       return;
     }
     const result = removeStoredMarketWatchItem(item);
     if (!result.ok) {
-      setHistoryStatus("已保存物品无法更新；原有数据未被修改", "err");
+      setHistoryStatus("无法更新物品列表", "err");
       return;
     }
-    setHistoryStatus(`已从总览移除：${item.displayName || item.marketHashName}`);
+    setHistoryStatus(`已移除：${item.displayName || item.marketHashName}`);
     renderOverview();
   });
 
   row.append(link, chart, stats, remove);
-  return row;
+  return { row, signature, currency: state.currencyContext, canvas, thumb };
 }
 
 function renderOverview() {
@@ -384,32 +392,31 @@ function renderOverview() {
   const list = document.getElementById("stch-history-list");
   const count = document.getElementById("stch-history-count");
   if (!list) return;
-  list.replaceChildren();
+  const previous = previousHistory;
+  previousHistory = null;
 
   const watched = loadMarketWatchlist();
   if (!watched.ok || !watched.envelope) {
-    if (count) count.textContent = "已保存 — 项";
-    const empty = document.createElement("div");
-    empty.className = "stch-history-list-empty error";
-    empty.textContent = "已保存物品无法读取；原有数据未被修改。";
-    list.appendChild(empty);
-    setHistoryStatus("已保存物品读取失败", "err");
+    list.replaceChildren();
+    if (count) count.textContent = "";
+    setHistoryStatus("无法读取物品列表", "err");
     return;
   }
   const items = [...watched.envelope.items]
     .sort((left, right) => left.addedAt - right.addedAt);
-  if (count) count.textContent = `已保存 ${items.length} 项`;
+  if (count) count.textContent = items.length ? `已保存 ${items.length} 项` : "";
   if (items.length === 0) {
     const empty = document.createElement("div");
     empty.className = "stch-history-list-empty";
-    empty.textContent = "暂无保存项";
-    list.appendChild(empty);
+    empty.textContent = "尚未添加物品";
+    list.replaceChildren(empty);
     return;
   }
 
-  const history = loadMarketHistory();
+  // Always read storage and reapply the time bounds, including on repeated range clicks.
+  const history = loadMarketHistory({ previous: previous?.history });
   if (!history.ok || !history.envelope) {
-    setHistoryStatus("本地价格历史读取失败；物品列表仍可管理", "err");
+    setHistoryStatus("无法读取本地价格历史，仍可增删物品", "err");
   }
   const currencyId = getCurrencyId();
   const recordsByItem = history.ok && history.envelope
@@ -418,12 +425,14 @@ function renderOverview() {
       currencyId,
     }, { normalized: true })
     : new Map();
-  const fragment = document.createDocumentFragment();
-  items.forEach(item => {
-    const records = recordsByItem.get(item.marketHashName) || [];
-    fragment.appendChild(createItemRow(item, records));
-  });
-  list.appendChild(fragment);
+  const rows = items.map((item, index) => createItemRow(
+    item, recordsByItem.get(item.marketHashName) || [], previous?.rows[index]
+  ));
+  syncListChildren(list, rows.map(entry => entry.row));
+  if (history.ok && document.getElementById("stch-modal")?.style.display !== "none"
+    && document.getElementById("stch-tab-history")?.classList.contains("active")) {
+    previousHistory = { history, rows };
+  }
   scheduleSparklines();
 }
 
@@ -440,26 +449,25 @@ function getSelectedCandidate() {
   const cards = getSourceCards(state.historySource);
   const selected = document.getElementById("stch-history-card")?.value
     || state.historyMarketHashName;
-  return cards.find(card => card.marketHashName === selected) || null;
+  return cards.get(selected) || null;
 }
 
 function addSelectedItem() {
   if (state.historyRefreshing) {
-    setHistoryStatus("请先停止刷新，再添加已保存物品", "warn");
+    setHistoryStatus("停止刷新后可添加物品", "warn");
     return;
   }
+  if (!getCurrencyId()) return setHistoryStatus("无法确认 Steam 钱包币种", "err");
   const candidate = getSelectedCandidate();
   if (!candidate) {
-    setHistoryStatus(
-      state.historySource === "manual" ? "请输入 market_hash_name" : "请选择要保存的卡牌",
-      "warn"
-    );
-    document.getElementById("stch-history-manual")?.focus();
+    const manual = state.historySource === "manual";
+    setHistoryStatus(manual ? "请输入市场物品名" : "请选择卡牌", "warn");
+    document.getElementById(manual ? "stch-history-manual" : "stch-history-card")?.focus();
     return;
   }
   const watched = loadMarketWatchlist();
   if (!watched.ok || !watched.envelope) {
-    setHistoryStatus("已保存物品无法读取；原有数据未被修改", "err");
+    setHistoryStatus("无法读取物品列表", "err");
     return;
   }
   const alreadySaved = watched.envelope.items.some(item => (
@@ -467,7 +475,7 @@ function addSelectedItem() {
   ));
   if (!alreadySaved && watched.envelope.items.length >= DEFAULT_MARKET_WATCHLIST_MAX_ITEMS) {
     setHistoryStatus(
-      `已保存物品已达 ${DEFAULT_MARKET_WATCHLIST_MAX_ITEMS} 项上限，请先删除不需要的物品`,
+      `最多保存 ${DEFAULT_MARKET_WATCHLIST_MAX_ITEMS} 项，请先删除物品`,
       "warn"
     );
     return;
@@ -478,22 +486,12 @@ function addSelectedItem() {
     currencyId: getCurrencyId(),
   });
   if (!result.ok) {
-    setHistoryStatus("已保存物品无法更新；原有数据未被修改", "err");
+    setHistoryStatus("无法更新物品列表", "err");
     return;
   }
   state.historyMarketHashName = candidate.marketHashName;
   setHistoryStatus(`已添加：${candidate.displayName || candidate.marketHashName}`);
   renderOverview();
-}
-
-function mergeMetadata(previous, next) {
-  if (!next) return previous;
-  return {
-    displayName: next.displayName || previous?.displayName || "",
-    imageUrl: next.imageUrl || previous?.imageUrl || "",
-    sellOrderCount: next.sellOrderCount ?? previous?.sellOrderCount ?? null,
-    observedAt: Math.max(Number(previous?.observedAt) || 0, Number(next.observedAt) || 0),
-  };
 }
 
 async function refreshAllPrices() {
@@ -504,12 +502,12 @@ async function refreshAllPrices() {
   }
   const watched = loadMarketWatchlist();
   if (!watched.ok || !watched.envelope) {
-    setHistoryStatus("已保存物品无法读取；原有数据未被修改", "err");
+    setHistoryStatus("无法读取物品列表", "err");
     return;
   }
   const items = watched.envelope.items;
   if (items.length === 0) {
-    setHistoryStatus("请先添加要保存的物品", "warn");
+    setHistoryStatus("请先添加物品", "warn");
     return;
   }
 
@@ -531,7 +529,6 @@ async function refreshAllPrices() {
   currentRefreshQueue = queue;
   const observations = [];
   let partialCount = 0;
-  let metadataFailed = false;
   let observationsFlushed = false;
   const flushObservations = () => {
     observationsFlushed = true;
@@ -539,7 +536,7 @@ async function refreshAllPrices() {
   };
 
   try {
-    const currencyId = getCurrencyId();
+    const { currencyId } = await getWalletForPricing(queue);
     const refreshed = new Array(items.length);
     let completed = 0;
     await runWithConcurrency(items, concurrency, async (item, index) => {
@@ -551,13 +548,14 @@ async function refreshAllPrices() {
         currencyId,
         requireVolume: true,
         persistMarketCache: false,
-        onMetadata: value => { metadata = mergeMetadata(metadata, value); },
+        onMetadata: value => { metadata = value; },
       });
       if (generation !== refreshGeneration) return;
       refreshed[index] = { item, overview, metadata };
       completed++;
       setHistoryStatus(`正在刷新 ${completed}/${items.length}`);
     });
+    const metadataUpdates = [];
     for (const result of refreshed.filter(Boolean)) {
       const { item, overview, metadata } = result;
       if (overview?.record) observations.push(overview.record);
@@ -571,7 +569,7 @@ async function refreshAllPrices() {
         && Number.isFinite(Number(metadata.sellOrderCount));
       if (!refreshedPrice || !refreshedVolume || !refreshedSellCount) partialCount += 1;
       if (metadata) {
-        const updated = upsertStoredMarketWatchItem({
+        metadataUpdates.push({
           ...item,
           displayName: metadata.displayName || item.displayName,
           imageUrl: metadata.imageUrl || item.imageUrl,
@@ -579,16 +577,16 @@ async function refreshAllPrices() {
           metadataObservedAt: metadata.observedAt,
           currencyId,
         });
-        if (!updated.ok) metadataFailed = true;
       }
     }
+    const metadataFailed = metadataUpdates.length > 0 && !updateStoredMarketWatchMetadata(metadataUpdates).ok;
     const persistence = flushObservations();
     renderOverview();
     if (generation !== refreshGeneration) return;
     if (!persistence.ok || metadataFailed) {
-      setHistoryStatus("价格已读取，但部分本地数据保存失败；损坏的存储未被覆盖", "err");
+      setHistoryStatus("已查价，部分数据保存失败。已保留损坏的原数据。", "err");
     } else if (partialCount > 0) {
-      setHistoryStatus(`刷新完成；${partialCount} 项缺少现价、销量或在售数量`, "warn");
+      setHistoryStatus(`刷新完成，${partialCount} 项缺少现价、销量或在售数量`, "warn");
     } else {
       setHistoryStatus(`刷新完成：${items.length} 项`);
     }
@@ -601,7 +599,7 @@ async function refreshAllPrices() {
       const persistence = flushObservations();
       renderOverview();
       if (generation === refreshGeneration && !persistence.ok) {
-        setHistoryStatus("已完成的价格已读取，但部分本地数据保存失败", "err");
+        setHistoryStatus("已查到的价格未能全部保存", "err");
       }
     }
     queue.stop();
@@ -659,11 +657,11 @@ export function initPriceHistoryUi() {
 export function activatePriceHistoryTab() {
   initPriceHistoryUi();
   renderSourceControls();
-  updateRangeControls();
   renderOverview();
 }
 
 export function resetPriceHistoryRuntime() {
+  previousHistory = null;
   refreshGeneration += 1;
   currentRefreshQueue?.stop();
   currentRefreshQueue = null;

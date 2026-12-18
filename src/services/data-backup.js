@@ -12,7 +12,6 @@ export const DATA_BACKUP_STORAGE_KEYS = Object.freeze([
   "stch_item_collection",
   "stch_sidebar_gem_price",
   "stch_sidebar_pinned",
-  "stch_onboarding_seen",
 ]);
 
 function isObject(value) {
@@ -30,7 +29,7 @@ function normalizeBackup(value) {
   }
 
   const unknownKeys = Object.keys(value.storage)
-    .filter(key => !DATA_BACKUP_STORAGE_KEYS.includes(key));
+    .filter(key => key !== "stch_onboarding_seen" && !DATA_BACKUP_STORAGE_KEYS.includes(key));
   if (unknownKeys.length) {
     throw new Error(`备份包含未知数据项：${unknownKeys.join(", ")}`);
   }
@@ -78,14 +77,23 @@ export function parseDataBackup(raw) {
       throw new Error("备份文件不是有效 JSON");
     }
   }
-  return normalizeBackup(value);
+  const backup = normalizeBackup(value);
+  const config = backup.storage.stch_config;
+  if (config != null) {
+    let parsed = config;
+    if (typeof config === "string") {
+      try { parsed = JSON.parse(config); } catch { parsed = null; }
+    }
+    if (!isObject(parsed)) throw new Error("备份中的设置数据无效");
+  }
+  return backup;
 }
 
 export function restoreDataBackup(backup, { getValue, setValue }) {
   if (typeof getValue !== "function" || typeof setValue !== "function") {
     throw new TypeError("缺少数据读写函数");
   }
-  const normalized = normalizeBackup(backup);
+  const normalized = parseDataBackup(backup);
   const keys = Object.keys(normalized.storage);
   const previous = new Map(keys.map(key => [key, getValue(key, null)]));
   const written = [];

@@ -1,28 +1,57 @@
+import { pruneSelection, setItemsSelected } from "./selection.js";
+
   const inventoryTiles = new WeakMap();
 
   export function invalidateInventoryTile(item) {
+    const previous = inventoryTiles.get(item);
     inventoryTiles.delete(item);
+    return previous;
   }
 
-  export function renderInventoryTiles(list, items, selected, getKey, createTile) {
-    const tiles = items.map(item => {
+  export function renderInventoryTiles(list, items, selected, getKey, createTile, changed, previous) {
+    const getTile = item => {
       let tile = inventoryTiles.get(item);
       const key = getKey(item);
       if (!tile) {
         tile = createTile(item, key);
+        if (item.processedQuantity) {
+          tile.title += `\n已处理 ${item.processedQuantity}`;
+          if (item.processed) tile.setAttribute("aria-disabled", "true");
+        }
         inventoryTiles.set(item, tile);
       }
       tile.classList.toggle("selected", selected.has(key));
       return tile;
-    });
-    const retained = new Set(tiles);
-    for (const child of [...list.children]) {
+    };
+    if (previous?.parentNode === list && items.includes(changed)) {
+      if (changed.processed) selected.delete(getKey(changed));
+      previous.replaceWith(getTile(changed));
+    } else {
+      if (selected.size) pruneSelection(selected, items.filter(item => !item.processed), getKey);
+      syncListChildren(list, items.map(getTile));
+    }
+  }
+
+  export function selectInventoryTiles(items, selection, getKey, selected) {
+    const eligible = items.filter(item => !item.processed);
+    if (selected) {
+      pruneSelection(selection, eligible, getKey);
+      setItemsSelected(selection, eligible, getKey, true);
+    } else selection.clear();
+    for (const item of eligible) inventoryTiles.get(item)?.classList.toggle("selected", selected);
+  }
+
+  export function syncListChildren(list, nodes) {
+    const retained = new Set(nodes);
+    for (let child = list.firstElementChild; child;) {
+      const next = child.nextElementSibling;
       if (!retained.has(child)) child.remove();
+      child = next;
     }
     let next = list.firstChild;
-    for (const tile of tiles) {
-      if (tile !== next) list.insertBefore(tile, next);
-      next = tile.nextSibling;
+    for (const node of nodes) {
+      if (node !== next) list.insertBefore(node, next);
+      next = node.nextSibling;
     }
   }
 

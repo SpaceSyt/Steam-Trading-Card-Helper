@@ -5,21 +5,25 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const selectors = ["trade_offer_your_sum", "trade_offer_their_sum", "your_slots_count", "their_slots_count"];
+const selectors = ["trade_offer_your_sum", "trade_offer_their_sum", "your_slots_count", "their_slots_count", "es_faq_cards"];
 const names = new Set();
 for (const plus of [false, true]) {
   for (const compatibility of plus ? [false, true] : [false]) {
     for (const english of [false, true]) {
       const standalone = plus && !compatibility;
-      const filename = `steam-trading-card-helper${plus && (english || standalone) ? "-plus" : ""}${standalone ? "-standalone" : ""}${english ? "-en" : ""}.user.js`;
+      const filename = `steam-trading-card-helper${standalone ? "-standalone" : ""}${english ? "-en" : ""}.user.js`;
       const directory = compatibility ? "" : "build/";
       test(`${filename}: language, feature scope, and compatibility exclusion`, () => {
         const source = readFileSync(new URL(`../../${directory}${filename}`, import.meta.url), "utf8");
+        const version = source.match(/^\/\/ @version\s+([^\s]+)$/m)?.[1];
+        const footerVersion = source.match(/<div class="stch-footer">\s*<span class="stch-label">V([^<]+)<\/span>/)?.[1];
+        assert.ok(version);
+        assert.equal(footerVersion, version, "Panel footer must show the installed script version");
         const name = source.match(/^\/\/ @name\s+(.+)$/m)?.[1];
         assert.ok(name);
         assert.equal(names.has(name), false, "Variant metadata name must be distinct");
         names.add(name);
-        assert.equal(name.includes("Plus"), plus);
+        assert.equal(name.includes("Standard"), !plus);
         assert.equal(name.includes("English"), english);
         assert.equal(name.includes("Standalone"), standalone);
         assert.equal(/^\/\/ @name:zh-CN/m.test(source), !english);
@@ -27,7 +31,7 @@ for (const plus of [false, true]) {
         assert.equal(source.includes("stch-trade-comparison"), plus);
         for (const selector of selectors) assert.equal(source.includes(selector), compatibility, selector);
         if (plus) {
-          assert.equal(source.includes("对方物品价值比你高"), !english);
+          assert.equal(source.includes("对方估值高"), !english);
           assert.equal(source.includes("you_cantready"), true, "Positioning belongs to both Plus variants");
         }
       });
