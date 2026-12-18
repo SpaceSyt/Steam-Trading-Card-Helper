@@ -6,7 +6,7 @@ import { getBadgeTargetLevel, getBadgeUrlSuffix } from "../utils/badge.js";
 
 import { getSteamId, getProfileUrl, getMarketMinimumPriceCents } from "../utils/steam.js";
 
-import { getMarketHashNameFromLink } from "../parsers/market-listing.js";
+import { getMarketHashNameFromLink, getMarketListingUrl } from "../parsers/market-listing.js";
 
 import { MULTIBUY_DATA_KEY, MULTIBUY_DATA_TTL, MULTIBUY_FILL_TIMEOUT } from "../constants.js";
 
@@ -16,12 +16,11 @@ import { getActiveCurrencyContext, roundMarketAmount } from "../services/currenc
 
 const { log } = scanStatus;
 
-  export function getMultibuyQuantity(mode, badgeLevel, owned, targetLevel = 5) {
-    const maxLevel = Math.max(1, Math.floor(Number(targetLevel) || 5));
+  export function getMultibuyQuantity(mode, info, owned) {
     switch (mode) {
-      case "complete5": return Math.max(0, (maxLevel - badgeLevel) - owned);
+      case "complete5": return Math.max(0, getBadgeTargetLevel(info) - info.level - owned);
       case "buy1":      return 1;
-      case "buy5":      return maxLevel;
+      case "buy5":      return info.isFoil ? 1 : 5;
       default:          return owned < 1 ? 1 : 0;
     }
   }
@@ -33,20 +32,22 @@ const { log } = scanStatus;
     return a.every((item, index) => item === b[index]);
   }
 
-  export function getMultibuyItemsFromUrl(url) {
-    const params = new URL(url).searchParams;
+  function getMultibuyItems(params) {
     const repeatedItems = params.getAll("items[]");
-    if (repeatedItems.length > 0) return repeatedItems;
+    if (repeatedItems.length > 0) {
+      const quantities = params.getAll("qty[]");
+      return repeatedItems.map((name, i) => ({ name, qty: quantities[i] }));
+    }
 
     const indexedItems = [];
     for (const [key, value] of params.entries()) {
       const match = key.match(/^items\[(\d+)\]$/);
       if (match) {
-        indexedItems.push({ index: Number(match[1]), value });
+        indexedItems.push({ index: Number(match[1]), name: value, qty: params.get(`qty[${match[1]}]`) });
       }
     }
     indexedItems.sort((a, b) => a.index - b.index);
-    return indexedItems.map(item => item.value);
+    return indexedItems;
   }
 
   export function getFieldContext(field) {
@@ -141,7 +142,7 @@ const { log } = scanStatus;
 
     const qtyByCard = [];
     cardsWithHash.forEach(c => {
-      const qty = getMultibuyQuantity(mode, info.level, c.owned, getBadgeTargetLevel(info));
+      const qty = getMultibuyQuantity(mode, info, c.owned);
       qtyByCard.push({ card: c, qty });
     });
     const toBuy = qtyByCard.filter(q => q.qty > 0);
@@ -203,6 +204,26 @@ const { log } = scanStatus;
   }
 
   export function initMultibuyAutoFill() {
+    const error = document.querySelector("#responsive_page_template_content > .error_ctn h3");
+    if (error) {
+      const params = new URLSearchParams(location.search);
+      const appid = params.get("appid");
+      if (!/^[1-9]\d*$/.test(appid)) return;
+      const links = document.createDocumentFragment();
+      for (const { name, qty } of getMultibuyItems(params)) {
+        if (!name.trim()) continue;
+        const row = document.createElement("div");
+        const link = document.createElement("a");
+        link.href = getMarketListingUrl(name, appid);
+        link.target = "_blank";
+        link.rel = "noopener";
+        link.textContent = name + (/^\d+$/.test(qty) ? ` × ${qty}` : "");
+        row.appendChild(link);
+        links.appendChild(row);
+      }
+      error.after(links);
+      return;
+    }
     const raw = GM_getValue(MULTIBUY_DATA_KEY, null);
     if (!raw) return;
     const clearDraft = () => {
@@ -216,7 +237,7 @@ const { log } = scanStatus;
       return;
     }
 
-    const currentItems = getMultibuyItemsFromUrl(window.location.href);
+    const currentItems = getMultibuyItems(new URLSearchParams(location.search)).map(item => item.name);
     const storedItems = Array.isArray(data?.items) ? data.items : [];
     const sameItems = sameMarketItems(currentItems, storedItems);
     const age = Date.now() - data?.createdAt;

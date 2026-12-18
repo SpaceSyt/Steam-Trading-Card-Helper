@@ -4,13 +4,13 @@ import { getSelectedOrderResults } from "../services/result-info.js";
   function updateSurplusProcessingActionState() {
     const selectedCount = state.selectedSurplusResults.size + state.selectedGrindResults.size;
     const list = document.getElementById("stch-processing-list");
-    const visibleTiles = list ? [...list.querySelectorAll(".stch-inv-tile:not([aria-disabled])")] : [];
-    const selectedVisibleCount = visibleTiles.filter(tile => tile.classList.contains("selected")).length;
-    const allVisibleSelected = visibleTiles.length > 0 && selectedVisibleCount === visibleTiles.length;
+    const selectable = ".stch-inv-tile:not([aria-disabled])";
+    const hasItems = list?.querySelector(selectable);
+    const allVisibleSelected = hasItems && !list.querySelector(selectable + ":not(.selected)");
     const selectAll = document.getElementById("stch-surplus-select-all-btn");
     if (selectAll) {
       selectAll.textContent = allVisibleSelected ? "取消全选" : "全选";
-      selectAll.classList.toggle("disabled", visibleTiles.length === 0 || isSharedActionBusy());
+      selectAll.classList.toggle("disabled", !hasItems || isSharedActionBusy());
     }
 
     const disabled = selectedCount === 0 || isSharedActionBusy();
@@ -153,13 +153,13 @@ import { getSelectedOrderResults } from "../services/result-info.js";
     const submitDisabled = selectedCount === 0 || state.orderSubmissionRunning;
     document.getElementById("stch-order-recalculate-btn")?.classList.toggle("disabled", recalculateDisabled);
     document.getElementById("stch-order-submit-orders-btn")?.classList.toggle("disabled", submitDisabled);
-    document.getElementById("stch-order-add-btn")?.classList.toggle(
-      "disabled",
-      isPriceOverviewProbeBlocked(state.orderActionRunning)
-    );
+    const addDisabled = isPriceOverviewProbeBlocked(state.orderActionRunning);
+    document.getElementById("stch-order-add-btn")?.classList.toggle("disabled", addDisabled);
+    document.getElementById("stch-winter-add")?.setAttribute("aria-disabled", String(addDisabled));
 
     const selectAll = document.getElementById("stch-order-select-all");
     if (selectAll) {
+      selectAll.disabled = !state.orderResults.length;
       selectAll.checked = state.orderResults.length > 0 && selectedCount === state.orderResults.length;
       selectAll.indeterminate = selectedCount > 0 && selectedCount < state.orderResults.length;
     }

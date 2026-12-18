@@ -1,10 +1,13 @@
+import { WINTER_SALE_APPID } from "../services/processing-mode.js";
+
   export function isFoilBadge(value) {
     return typeof value === "boolean" ? value : !!value?.isFoil;
   }
 
   export function isUnlimitedLevelBadge(value) {
     if (!value || typeof value !== "object") return false;
-    if (value.isUnlimitedLevelBadge) return true;
+    if (value.appid === WINTER_SALE_APPID) return true;
+    if (typeof value.isUnlimitedLevelBadge === "boolean") return value.isUnlimitedLevelBadge;
     const text = [
       value.appid,
       value.gameName,
@@ -14,9 +17,10 @@
     return /(?:summer|winter|spring|autumn|fall)\s+sale|steam\s+(?:sale|awards)|(?:夏季|夏日|冬季|秋季|春季|农历新年|春节).{0,8}(?:特卖|促销|徽章)|(?:特卖|促销).{0,8}徽章/i.test(text);
   }
 
-  export function getBadgeTargetLevel(value) {
+  export function getBadgeTargetLevel(value, target = value?.targetLevel) {
     if (!isFoilBadge(value) && isUnlimitedLevelBadge(value)) {
-      return Math.max(0, Number(value.level) || 0) + 5;
+      const level = Math.max(0, Number(value.level) || 0);
+      return Number.isSafeInteger(target) && target > 0 ? Math.max(level, target) : level + 5;
     }
     return isFoilBadge(value) ? 1 : 5;
   }

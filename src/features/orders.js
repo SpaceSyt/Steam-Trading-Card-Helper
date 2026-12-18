@@ -12,14 +12,12 @@ import { formatMoney } from "../utils/format.js";
 
 import { getSessionId, getSteamId } from "../utils/steam.js";
 
-import { getBadgeTargetLevel } from "../utils/badge.js";
-
 import { getMultibuyQuantity } from "./multibuy.js";
 
 import { getActiveOrderPricingProfile } from "../config.js";
 import { calculateAutomaticBuyPrice } from "../services/order-wall.js";
 
-import { upsertOrderResult, getCachedOrderResult } from "../services/order-cache.js";
+import { upsertOrderResult, getCachedOrderResult, saveOrderCache } from "../services/order-cache.js";
 import { renderOrderResults } from "../ui/render.js";
 
 import { getSelectedResults, getSelectedOrderResults, refreshResultInfo } from "../services/result-info.js";
@@ -47,12 +45,12 @@ function describeOrderError(error) {
     || (typeof error === "string" ? error : "网络请求失败");
 }
 
-  export async function addManualOrderAppid() {
+  export async function addManualOrderAppid(presetAppid) {
     if (isPriceOverviewProbeBlocked(state.orderActionRunning)) return;
     const input = document.getElementById("stch-order-appid");
-    const appid = String(input?.value || "").trim();
+    const appid = presetAppid || input.value.trim();
     if (!/^\d+$/.test(appid)) {
-      setOrderStatus("请输入有效的 AppID，例如 4761370");
+      setOrderStatus("请输入有效的 AppID");
       return;
     }
 
@@ -72,16 +70,19 @@ function describeOrderError(error) {
 
     try {
       setOrderStatus(`读取 ${appid}${isFoil ? " 闪卡" : ""}`);
-      orderLog(`[${appid}] 开始读取${isFoil ? "闪卡" : "普通卡"}卡牌页并查价`, "info");
+      orderLog(`[${appid}] 正在查询${isFoil ? "闪卡" : "普通卡"}价格`, "info");
       const info = await refreshResultInfo(
-        { appid, isFoil, gameName: existing?.gameName || "" },
+        existing || { appid, isFoil },
         queue
       );
-      if (!upsertOrderResult(info, { select: true })) throw new Error("钱包币种已改变，请重新查价");
+      if (!upsertOrderResult(info, { select: true, persist: false })) throw new Error("钱包币种已改变，请重新查价");
+      const conflicts = await saveOrderCache();
       renderOrderResults();
-      if (input) input.value = "";
+      if (conflicts) throw new Error("缓存项已变更，请重新查价");
+      if (!presetAppid && input.value.trim() === appid) input.value = "";
       orderLog(`已加入：${info.gameName || appid}`, "ok");
     } catch (error) {
+      renderOrderResults();
       orderLog(`[${appid}] 加入失败: ${error?.message || error}`, "err");
     } finally {
       queue.stop();
@@ -174,12 +175,7 @@ function describeOrderError(error) {
           continue;
         }
 
-        const targetQuantity = getMultibuyQuantity(
-          state.cfg.buyMode || "complete1",
-          info.level,
-          card.owned,
-          getBadgeTargetLevel(info)
-        );
+        const targetQuantity = getMultibuyQuantity(state.cfg.buyMode, info, card.owned);
         if (targetQuantity <= 0) {
           skipped.notNeeded++;
           continue;
@@ -253,12 +249,6 @@ function describeOrderError(error) {
         && card.lowestCents > 0
       ) {
         basePriceCents = card.lowestCents;
-      } else if (
-        priceSource === "median"
-        && Number.isFinite(card.medianCents)
-        && card.medianCents > 0
-      ) {
-        basePriceCents = card.medianCents;
       } else if (priceSource === "highest") {
         statusFn(`读取求购最高 ${index + 1}/${candidates.length}: ${card.name}`);
         try {
@@ -397,9 +387,9 @@ function describeOrderError(error) {
           + `买价调整 <b>${adjustmentText}</b>`;
 
       return showConfirmation({
-        title: "确认提交长期订购单",
+        title: "确认订购单",
         confirmLabel: "提交订购单",
-        summaryHtml: `游戏 <b>${plannedGameCount}</b>/${selectedGameCount} 个 · 卡牌种类 <b>${plan.length}</b> · 数量 <b>${totalQuantity}</b> 张 · 新增最高占用 <b>${formatMoney(totalCents)}</b><br>${pricingSummary}`,
+        summaryHtml: `订购 <b>${plannedGameCount}</b>/${selectedGameCount} 款游戏 · <b>${plan.length}</b> 种卡牌，共 <b>${totalQuantity}</b> 张 · 最多占用 <b>${formatMoney(totalCents)}</b><br>${pricingSummary}`,
       }, (list, backdrop) => {
       plan.forEach(item => {
         const row = document.createElement("div");
@@ -409,8 +399,8 @@ function describeOrderError(error) {
         row.appendChild(createTextSpan("", `${item.quantity} 张`));
         const priceBasisLabel = item.minimumPriceFallback
           ? item.minimumFallbackReason === "no-buy-orders"
-            ? "无买单 · 最低价回退"
-            : "缺价 · 最低价回退"
+            ? "无买单 · 按最低价出价"
+            : "缺价 · 按最低价出价"
           : item.automaticPricing
             ? `${item.isolatedHighPrice ? "孤立价已排除 · " : ""}${item.wallClassification === "near-wall" ? "有墙" : "无墙"}`
             : "";
@@ -444,14 +434,14 @@ function describeOrderError(error) {
         `${skipped.sellGuardClamped} 种卡牌已限制在最低卖价以下`
       );
       backdrop.querySelector(".stch-order-note").textContent =
-        [...notes, "订单长期有效"].join("；") + "。";
+        [...notes, "订购单持续有效，直至成交或撤销"].join(" · ");
 
     });
   }
 
   export function getBuyOrderSession(account) {
     const sessionId = getSessionId();
-    if (!sessionId) throw new Error("未找到 Steam sessionid");
+    if (!sessionId) throw new Error("无法读取 Steam 登录信息，请刷新页面");
     if (account && getSteamId() !== account) throw new Error("Steam 会话或币种已改变");
 
     const walletCurrency = unsafeWindow.g_rgWalletInfo?.wallet_currency;
@@ -597,7 +587,7 @@ function describeOrderError(error) {
     const selected = isOrder ? getSelectedOrderResults() : getSelectedResults();
     if (state.orderSubmissionRunning) return;
     if (selected.length === 0) {
-      statusFn("请先勾选要提交订购单的卡组", false);
+      statusFn("请先勾选要订购的卡组", false);
       return;
     }
 
@@ -672,10 +662,10 @@ function describeOrderError(error) {
         }
         await new Promise(resolve => setTimeout(resolve, 500));
       }
-      finalStatus = `长期订购单提交结束: 成功 ${submitted}, 失败 ${failed}`;
+      finalStatus = `订购单提交成功 ${submitted}，失败 ${failed}`;
       logFn(finalStatus, failed ? "warn" : "ok");
     } catch (error) {
-      finalStatus = `无法提交长期订购单: ${describeOrderError(error)}`;
+      finalStatus = `无法提交订购单：${describeOrderError(error)}`;
       logFn(finalStatus, "err");
     } finally {
       queue.stop();

@@ -4,7 +4,7 @@
 
   export const ORDER_CACHE_KEY = "stch_order_cache";
 
-  export const ORDER_CACHE_SCHEMA_VERSION = 2;
+  export const ORDER_CACHE_SCHEMA_VERSION = 3;
 
   export const SIDEBAR_GEM_SACK_HASH = "753-Sack of Gems";
 

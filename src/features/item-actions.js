@@ -28,7 +28,7 @@ import {
 
 import { surplusStatus, grindStatus } from "../status-controllers.js";
 
-import { fetchHighestBuyPrice, fetchMarketOrderDepth, getOrderCurrencyContext, getOrderWalletRules } from "../services/market-orders.js";
+import { fetchHighestBuyPrice, fetchMarketOrderDepth, getOrderCurrencyContext, getOrderWalletRules, isMarketQuoteFresh } from "../services/market-orders.js";
 import { getOrderPriceSourceLabel } from "../ui/pricing-controls.js";
 
 import { getSelectedSurplusResults, renderSurplusResults } from "./surplus.js";
@@ -57,11 +57,11 @@ import {
   }
 
   function markProcessed(steamId, item, asset, amount) {
+    const previous = invalidateInventoryTile(item);
     recordProcessedAsset(steamId, item, asset, amount);
     if (!item.processed && item.category !== "market") applyItemRecommendation(item, item.gemSackPriceCents);
-    else invalidateInventoryTile(item);
-    if (item.category === "card") renderSurplusResults();
-    else renderGrindResults();
+    if (item.category === "card") renderSurplusResults(item, previous);
+    else renderGrindResults(item, previous);
   }
 
   function sellCandidates(mode, skipped) {
@@ -102,7 +102,7 @@ import {
         ui.setStatus(`读取出售价格 ${index + 1}/${total}: ${group.itemName}`);
         const depth = await fetchMarketOrderDepth(group.marketHashName, queue, {
           appid: group.marketAppid,
-          sell: priceSource !== "instant",
+          sell: true,
           onRecord: record => marketRecords.push(record),
         });
         return calculateAutomaticSellPrice(depth, {
@@ -112,17 +112,17 @@ import {
           incrementMinor: profile.incrementMinor,
         });
       }
-      const field = { lowest: "lowestSellMinor", median: "medianMinor", highest: "highestBuyMinor" }[priceSource];
+      const field = priceSource === "highest" ? "highestBuyMinor" : "lowestSellMinor";
       const record = group.row.marketRecord;
-      const age = Date.now() - record?.observedAt;
       if (record?.currencyId === profile.currencyId && record.appid === group.marketAppid
-        && record.marketHashName === group.marketHashName && age >= 0 && age < 30000 && record[field] > 0) {
+        && record.marketHashName === group.marketHashName && isMarketQuoteFresh(record.observedAt) && record[field] > 0) {
         return record[field];
       }
       if (priceSource === "highest") {
         ui.setStatus(`读取求购最高 ${index + 1}/${total}: ${group.itemName}`);
         return fetchHighestBuyPrice(group.marketHashName, queue, {
           appid: group.marketAppid,
+          fallbackToAsk: true,
           persistMarketCache: false,
           onRecord: record => marketRecords.push(record),
         });
@@ -130,7 +130,6 @@ import {
       ui.setStatus(`读取出售参考价 ${index + 1}/${total}: ${group.itemName}`);
       const price = await priceCard(group.marketHashName, queue, {
         appid: group.marketAppid,
-        requireMedian: priceSource === "median",
         persistMarketCache: false,
       });
       if (price.record) {
@@ -186,7 +185,7 @@ import {
           skipped.failedPrice++;
           ui.log(`  ${group.itemName}: ${error?.message || error}，已跳过`, "warn");
         }
-        if (!basePriceCents) {
+        if (!basePriceCents || (priceSource === "highest" && basePriceCents < minimumBuyerCents)) {
           skipped.missingPrice++;
           return;
         }
@@ -200,10 +199,18 @@ import {
           return;
         }
         let unitBuyerCents = getBuyerPriceForSellerReceive(sellerReceiveCents, feeContext);
-        // Fee rounding must not move an automatic listing back across the buy guard.
-        if (profile.automatic && unitBuyerCents < (quote.buyGuardMinor || minimumBuyerCents)) {
-          sellerReceiveCents += currency.incrementMinor;
-          unitBuyerCents = getBuyerPriceForSellerReceive(sellerReceiveCents, feeContext);
+        if (profile.automatic && unitBuyerCents < clampedBuyerCents) {
+          const nextNet = sellerReceiveCents + currency.incrementMinor;
+          const nextPrice = getBuyerPriceForSellerReceive(nextNet, feeContext);
+          // At a fee gap, move up only to clear a bid or gain proceeds without losing queue position.
+          const canRaise = priceSource === "conservative" && profile.strategyRule.noWallOffsetMinor >= 0
+            && nextPrice <= clampedBuyerCents + currency.incrementMinor
+            && !quote.detection.isolation.levels.some(level =>
+              level.priceMinor > unitBuyerCents && level.priceMinor <= nextPrice);
+          if (unitBuyerCents < quote.buyGuardMinor || canRaise) {
+            sellerReceiveCents = nextNet;
+            unitBuyerCents = nextPrice;
+          }
         }
         plan[index] = {
           ...group,
@@ -234,7 +241,7 @@ import {
     const baseUrl = getProfileActionBaseUrl();
     const sessionId = getSessionId();
     if (!baseUrl) throw new Error("未找到 Steam 个人资料地址");
-    if (!sessionId) throw new Error("未找到 Steam sessionid");
+    if (!sessionId) throw new Error("无法读取 Steam 登录信息，请刷新页面");
     return { baseUrl, params: {
       sessionid: sessionId, appid: asset.row.appid,
       assetid: asset.source.assetid, contextid: asset.source.contextid || "6",
@@ -295,7 +302,7 @@ import {
 
   async function sellAsset(asset) {
     const sessionId = getSessionId();
-    if (!sessionId) throw new Error("未找到 Steam sessionid");
+    if (!sessionId) throw new Error("无法读取 Steam 登录信息，请刷新页面");
     const walletId = unsafeWindow.g_rgWalletInfo?.wallet_currency;
     if (asset.item.currencyId !== getOrderCurrencyContext().currencyId || (walletId != null && Number(walletId) !== asset.item.currencyId)) {
       throw new Error("钱包币种已改变，请重新查价");
@@ -342,21 +349,20 @@ import {
     if (skipped.unmarketable) notes.push(`${skipped.unmarketable} 项不可出售`);
     if (skipped.missingPrice) notes.push(`${skipped.missingPrice} 项缺少所选价格`);
     if (skipped.failedPrice) notes.push(`${skipped.failedPrice} 项查价失败`);
-    if (skipped.invalidQuantity) notes.push(`${skipped.invalidQuantity} 个资产数量无效，已跳过`);
+    if (skipped.invalidQuantity) notes.push(`${skipped.invalidQuantity} 项数量无效，已跳过`);
     if (skipped.clamped) {
       notes.push(`${skipped.clamped} 项已调整到物品最低售价`);
     }
 
     return showProcessingConfirmation({
-      title: "确认上架出售",
+      title: "确认出售",
       rowClass: "sell",
       confirmLabel: "上架出售",
       summaryHtml:
-        `项目 <b>${plan.length}</b> 项 · 数量 <b>${totalQuantity}</b> 件 · ` +
-        `买家价格合计 <b>${formatMoney(totalBuyerCents)}</b> · ` +
+        `上架 <b>${plan.length}</b> 项，共 <b>${totalQuantity}</b> 件，买家共付 <b>${formatMoney(totalBuyerCents)}</b> · ` +
         `税后到手约 <b>${formatMoney(totalReceiveCents)}</b><br>` +
-        `价格基准 <b>${planData.automatic ? "智能定价 · " : ""}${getOrderPriceSourceLabel(priceSource)}</b>` +
-        (planData.automatic ? "" : ` · 售价调整 <b>${adjustmentText}</b>`),
+        `价格基准 <b>${getOrderPriceSourceLabel(priceSource)}</b>` +
+        (planData.automatic || priceSource === "highest" ? "" : ` · 售价调整 <b>${adjustmentText}</b>`),
       rows: plan.map(item => [
         `${item.gameName ? `${item.gameName} · ` : ""}${item.itemName}`,
         `${item.quantity} 件`,
@@ -364,7 +370,7 @@ import {
         `到手 ${formatMoney(item.sellerReceiveCents)}`,
       ]),
       note:
-        [...notes, "可能需要手机确认"].join("；") + "。",
+        [...notes, "可能需要手机确认"].join(" · "),
     });
   }
 
@@ -377,9 +383,9 @@ import {
     const totalGems = plan.reduce((sum, item) => sum + item.gooValueExpected, 0);
     const notes = [];
     if (skipped.incomplete) notes.push(incompleteItemsMessage(skipped.incomplete));
-    if (skipped.partialStack) notes.push(`${skipped.partialStack} 项是部分堆叠资产，Steam 原生接口不支持只销毁一部分，已跳过`);
-    if (skipped.noGooValue) notes.push(`${skipped.noGooValue} 项未读取到可分解宝石值`);
-    if (skipped.invalidQuantity) notes.push(`${skipped.invalidQuantity} 个资产数量无效，已跳过`);
+    if (skipped.partialStack) notes.push(`${skipped.partialStack} 项只选了部分数量，已跳过。Steam 只支持整组分解`);
+    if (skipped.noGooValue) notes.push(`${skipped.noGooValue} 项无法确定分解所得宝石数`);
+    if (skipped.invalidQuantity) notes.push(`${skipped.invalidQuantity} 项数量无效，已跳过`);
 
     return showProcessingConfirmation({
       title: "确认转化宝石",
@@ -387,13 +393,13 @@ import {
       confirmLabel: "转化宝石",
       danger: true,
       summaryHtml:
-        `资产 <b>${plan.length}</b> 个 · 预计获得 <b>${formatInt(totalGems)}</b> 宝石`,
+        `本次分解 <b>${plan.length}</b> 项 · 预计获得 <b>${formatInt(totalGems)}</b> 宝石`,
       rows: plan.map(item => [
         `${item.row.gameName ? `${item.row.gameName} · ` : ""}${item.itemName}`,
         `${formatInt(item.gooValueExpected)} 宝石`,
       ]),
       note:
-        [...notes, "不可逆销毁物品"].join("；") + "。",
+        [...notes, "分解后无法恢复物品"].join(" · "),
     });
   }
 
@@ -402,11 +408,11 @@ import {
     const ui = mode === "card" ? surplusStatus : grindStatus;
     if (sell ? isPriceOverviewProbeBlocked(state.surplusActionRunning) : mode === "market" || isSharedActionBusy()) return;
     if (!isItemCollectionHealthy()) {
-      ui.log(sell ? "收藏数据已损坏，为保护物品已停止出售" : "收藏数据已损坏，为保护物品已停止分解", "err");
+      ui.log(sell ? "收藏数据损坏，已停止出售" : "收藏数据损坏，已停止分解", "err");
       return;
     }
     if (!getSelectedGroups(mode).length) {
-      ui.log(sell ? "请先选择要出售的物品" : "请先选择要转化宝石的物品", "warn");
+      ui.log(sell ? "请先选择要出售的物品" : "请先选择要分解的物品", "warn");
       return;
     }
 
@@ -420,10 +426,10 @@ import {
     let submitted = 0;
     let failed = 0;
     try {
-      ui.log(sell ? "开始生成出售计划" : "开始读取选中资产的可分解宝石值", "info");
+      ui.log(sell ? "正在计算售价" : "正在计算分解所得宝石", "info");
       const planData = await (sell ? buildSellPlan : buildGemPlan)(mode, ui, queue);
       if (!planData.plan.length) {
-        errorStatus = sell ? "没有可上架出售的选中项目" : "没有可转化宝石的选中项目";
+        errorStatus = sell ? "所选物品均无法出售" : "所选物品均无法分解";
         if (planData.skipped.incomplete) errorStatus = incompleteItemsMessage(planData.skipped.incomplete);
         ui.log(errorStatus, "warn");
         return;
@@ -459,7 +465,7 @@ import {
         }
         if (index + 1 < assets.length) await new Promise(resolve => setTimeout(resolve, 500));
       }
-      const finalStatus = sell ? `上架出售结束: 成功 ${submitted}, 失败 ${failed}` : `转化宝石结束: 成功 ${submitted}, 失败 ${failed}`;
+      const finalStatus = sell ? `上架成功 ${submitted}，失败 ${failed}` : `分解成功 ${submitted}，失败 ${failed}`;
       ui.log(finalStatus, failed ? "warn" : "ok");
       if (failed) errorStatus = finalStatus;
     } catch (error) {

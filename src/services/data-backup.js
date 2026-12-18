@@ -77,14 +77,23 @@ export function parseDataBackup(raw) {
       throw new Error("备份文件不是有效 JSON");
     }
   }
-  return normalizeBackup(value);
+  const backup = normalizeBackup(value);
+  const config = backup.storage.stch_config;
+  if (config != null) {
+    let parsed = config;
+    if (typeof config === "string") {
+      try { parsed = JSON.parse(config); } catch { parsed = null; }
+    }
+    if (!isObject(parsed)) throw new Error("备份中的设置数据无效");
+  }
+  return backup;
 }
 
 export function restoreDataBackup(backup, { getValue, setValue }) {
   if (typeof getValue !== "function" || typeof setValue !== "function") {
     throw new TypeError("缺少数据读写函数");
   }
-  const normalized = normalizeBackup(backup);
+  const normalized = parseDataBackup(backup);
   const keys = Object.keys(normalized.storage);
   const previous = new Map(keys.map(key => [key, getValue(key, null)]));
   const written = [];

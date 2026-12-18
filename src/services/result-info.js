@@ -3,7 +3,7 @@ import { state } from "../state.js";
 
 import { getProfileUrl } from "../utils/steam.js";
 
-import { getGameCardsUrl } from "../utils/badge.js";
+import { getBadgeTargetLevel, getGameCardsUrl } from "../utils/badge.js";
 
 import { parseGameCardsHtml } from "../parsers/gamecards.js";
 
@@ -19,6 +19,17 @@ import { getHtmlRequestConcurrency, runWithConcurrency } from "../utils/concurre
 
   export function getResultKey(info) {
     return `${info.appid}_${info.isFoil ? 1 : 0}`;
+  }
+
+  export function setResultTarget(info, targetLevel) {
+    info.targetLevel = getBadgeTargetLevel(info, targetLevel);
+    info.setsToLevel5 = Math.max(0, info.targetLevel - info.level);
+    info.level5CostCents = info.hasIncompletePricing ? null : info.cards.reduce((sum, card) => {
+      const count = info.setsToLevel5 - card.owned;
+      return count > 0
+        ? sum + card.lowestCents + (count - 1) * Math.max(card.lowestCents, card.medianCents || 0)
+        : sum;
+    }, 0);
   }
 
   export function getMinCardVolume(cards, total = cards.length) {
@@ -41,7 +52,7 @@ import { getHtmlRequestConcurrency, runWithConcurrency } from "../utils/concurre
 
   export async function refreshResultInfo(existing, queue, observations) {
     const profileUrl = getProfileUrl();
-    if (!profileUrl) throw new Error("未找到 Profile URL");
+    if (!profileUrl) throw new Error("未找到个人资料地址");
 
     const res = await queue.fetch(
       getGameCardsUrl(profileUrl, existing.appid, existing, { language: "english" })
@@ -58,8 +69,6 @@ import { getHtmlRequestConcurrency, runWithConcurrency } from "../utils/concurre
 
     let setCostCents = 0;
     let fullSetCostCents = 0;
-    let level5CostCents = 0;
-    const setsToTarget = Math.max(0, info.targetLevel - info.level);
     let noPriceDataCount = 0;
     const marketRecords = observations || [];
     let failedPriceCount = 0;
@@ -73,7 +82,7 @@ import { getHtmlRequestConcurrency, runWithConcurrency } from "../utils/concurre
           applyPriceCardResult(card, {
             outcome: PRICE_CARD_OUTCOMES.ERROR,
             errorKind: PRICE_CARD_ERROR_KINDS.INVALID_INPUT,
-            errorMessage: "缺少 market_hash_name",
+            errorMessage: "缺少市场物品名",
             httpStatus: null,
             record: null,
             currencyId: info.currencyId,
@@ -98,12 +107,8 @@ import { getHtmlRequestConcurrency, runWithConcurrency } from "../utils/concurre
           info.hasMedianFallback = true;
         }
         const need1 = Math.max(0, 1 - card.owned);
-        const need5 = Math.max(0, setsToTarget - card.owned);
         setCostCents += pk.lowestSellCents * need1;
         fullSetCostCents += pk.lowestSellCents;
-        level5CostCents += need5 > 0
-          ? pk.lowestSellCents + (need5 - 1) * Math.max(pk.lowestSellCents, pk.medianCents)
-          : 0;
         }
       );
     } finally {
@@ -115,7 +120,7 @@ import { getHtmlRequestConcurrency, runWithConcurrency } from "../utils/concurre
     info.hasIncompletePricing = noPriceDataCount + failedPriceCount > 0;
     info.cheapestSetCostCents = info.hasIncompletePricing ? null : setCostCents;
     info.fullSetCostCents = info.hasIncompletePricing ? null : fullSetCostCents;
-    info.level5CostCents = info.hasIncompletePricing ? null : level5CostCents;
+    setResultTarget(info, existing.targetLevel);
     info.minVolume = getMinCardVolume(info.cards);
     return info;
   }

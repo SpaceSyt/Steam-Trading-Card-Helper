@@ -37,7 +37,7 @@ export function initTradeOffer() {
   let expiryTimer = 0;
   let stopped = false;
   const schedule = () => {
-    if (!stopped && !frame) frame = requestAnimationFrame(render);
+    if (!stopped && !doc.hidden && !frame) frame = requestAnimationFrame(render);
   };
   const prices = createTradePrices({ currencyContext, cfg: state.cfg, onChange: schedule });
   retry.addEventListener("click", () => prices.retry());
@@ -48,6 +48,7 @@ export function initTradeOffer() {
     frame = 0;
     clearTimeout(expiryTimer);
     const status = unsafeWindow.g_rgCurrentTradeStatus;
+    prices.beginOffer();
     const sides = slots.map((slot, index) => {
       const descriptions = new Map();
       const currencySlot = doc.getElementById(index ? "their_slots_currency" : "your_slots_currency");
@@ -88,8 +89,16 @@ export function initTradeOffer() {
     const root = doc.getElementById(id);
     if (root) observer.observe(root, { childList: true, subtree: true, characterData: true });
   }
+  function visibilityChanged() {
+    cancelAnimationFrame(frame);
+    frame = 0;
+    clearTimeout(expiryTimer);
+    if (doc.hidden) prices.pause();
+    else render();
+  }
   const stop = () => {
     stopped = true;
+    doc.removeEventListener("visibilitychange", visibilityChanged);
     observer.disconnect();
     cancelAnimationFrame(frame);
     clearTimeout(expiryTimer);
@@ -97,6 +106,7 @@ export function initTradeOffer() {
   };
   window.addEventListener("pagehide", event => { if (!event.persisted) stop(); });
   window.addEventListener("pageshow", event => { if (event.persisted) schedule(); });
-  render();
+  doc.addEventListener("visibilitychange", visibilityChanged);
+  visibilityChanged();
   return { stop, refresh: schedule };
 }

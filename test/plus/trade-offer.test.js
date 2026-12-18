@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createRequestQueuePool } from "../../src/utils/concurrency.js";
 import { tradeAssetKey, readTradeSide, summarizeTradeSide, compareTradeSides } from "../../src/plus/trade-model.js";
 import { createTradePrices, TRADE_PRICE_TTL } from "../../src/plus/trade-prices.js";
 import { clearActiveCurrencyContext, getCurrencyContextById, initializeCurrencyContext } from "../../src/services/currency.js";
@@ -104,6 +105,76 @@ test("same item across sides and repeated renders share one request and cached r
   assert.equal(url.pathname, "/market/listings/753/123-Card");
   assert.equal(h.writes[0][0].source, "listing-page");
   assert.equal(h.writes.length, 1);
+});
+
+test("a changed offer skips obsolete queued prices and can price re-added items", async () => {
+  const calls = [];
+  let release;
+  const queue = createRequestQueuePool(1, () => ({
+    async fetch(url) {
+      calls.push(decodeURIComponent(new URL(url).pathname.split("/").pop()));
+      if (calls.length === 1) await new Promise(resolve => { release = resolve; });
+      return listingResponse(url);
+    },
+    stop() {},
+  }));
+  const prices = createTradePrices({
+    currencyContext: getCurrencyContextById(23), queue,
+    cache: { ok: true }, persist: () => ({ ok: true }),
+  });
+  const removed = { ...card, marketHashName: "Removed" };
+  const kept = { ...card, marketHashName: "Kept" };
+  prices.beginOffer();
+  prices.get(card);
+  prices.get(removed);
+  const pending = prices.get(kept);
+  await settle();
+  prices.beginOffer();
+  assert.equal(prices.get(kept), pending);
+  release();
+  await settle();
+  assert.deepEqual(calls, [card.marketHashName, "Kept"]);
+  assert.equal(prices.get(kept).priceMinor, 123);
+  assert.equal(prices.get(removed).state, "pending");
+  await settle();
+  assert.equal(prices.get(removed).priceMinor, 123);
+  assert.deepEqual(calls, [card.marketHashName, "Kept", "Removed"]);
+  prices.stop();
+});
+
+test("hidden offers defer a late listing fallback and resume only for a retained item", async () => {
+  for (const keep of [false, true]) {
+    const calls = [];
+    let finish;
+    const queue = createRequestQueuePool(1, () => ({
+      fetch(url) {
+        calls.push(new URL(url).pathname);
+        if (calls.length === 1) return new Promise(resolve => { finish = resolve; });
+        return { status: 200, data: { success: true, lowest_price: "¥ 1.23" } };
+      },
+      stop() {},
+    }));
+    const prices = createTradePrices({
+      currencyContext: getCurrencyContextById(23), queue,
+      cache: { ok: true }, persist: () => ({ ok: true }),
+    });
+    prices.beginOffer();
+    const pending = prices.get(card);
+    await settle();
+    prices.pause();
+    finish({ status: 200, text: "" });
+    await settle();
+    assert.equal(calls.length, 1);
+    prices.beginOffer();
+    if (keep) assert.equal(prices.get(card), pending);
+    await settle();
+    assert.equal(calls.length, keep ? 2 : 1);
+    if (keep) {
+      assert.equal(calls[1], "/market/priceoverview/");
+      assert.equal(prices.get(card).priceMinor, 123);
+    }
+    prices.stop();
+  }
 });
 
 test("separate app identities request independently and persist a batch once", async () => {

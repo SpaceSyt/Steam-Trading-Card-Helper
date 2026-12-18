@@ -11,18 +11,12 @@ export function applyScanModeTheme() {
   foilLabel?.classList.toggle("active", enabled);
   foilLabel?.classList.toggle("disabled", state.scanning);
   if (foilInput) foilInput.disabled = !!state.scanning;
+  const mode = state.cfg.buyMode || DEFAULT_CONFIG.buyMode;
+  const orderMode = document.getElementById("stch-order-buy-mode");
+  if (orderMode) orderMode.value = mode;
   if (buyMode) {
-    if (enabled) {
-      if (!buyMode.dataset.normalValue && buyMode.value !== "complete1") {
-        buyMode.dataset.normalValue = buyMode.value;
-      }
-      buyMode.value = "complete1";
-      buyMode.disabled = true;
-    } else {
-      buyMode.disabled = false;
-      buyMode.value = buyMode.dataset.normalValue || state.cfg.buyMode || DEFAULT_CONFIG.buyMode;
-      delete buyMode.dataset.normalValue;
-    }
+    buyMode.value = enabled ? "complete1" : mode;
+    buyMode.disabled = enabled;
   }
   buyModeLabel?.classList.toggle("stch-control-disabled", enabled);
 }

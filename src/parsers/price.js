@@ -141,7 +141,7 @@ function getPriceCurrencyContext(options = {}) {
 function makePriceCardResult(record, currencyContext, options, observedAt, legacy = toLegacyPriceResult(record)) {
   if (!record || !legacy) {
     return makePriceCardError(PRICE_CARD_ERROR_KINDS.PARSE, {
-      errorMessage: "价格响应无法规范化",
+      errorMessage: "无法识别返回的价格",
       currencyId: currencyContext.currencyId,
     });
   }
@@ -181,7 +181,7 @@ export async function priceCard(marketHashName, queue, options = {}) {
   const normalizedMarketHashName = String(marketHashName || "").trim();
   if (!normalizedMarketHashName || typeof queue?.fetch !== "function") {
     return makePriceCardError(PRICE_CARD_ERROR_KINDS.INVALID_INPUT, {
-      errorMessage: !normalizedMarketHashName ? "缺少 market_hash_name" : "价格请求队列不可用",
+      errorMessage: !normalizedMarketHashName ? "缺少市场物品名" : "价格请求队列不可用",
     });
   }
 
@@ -294,7 +294,7 @@ export async function priceCard(marketHashName, queue, options = {}) {
     const legacy = toLegacyPriceResult(record);
     if (!record || !legacy) {
       return makePriceCardError(PRICE_CARD_ERROR_KINDS.PARSE, {
-        errorMessage: "价格响应无法规范化",
+        errorMessage: "无法识别返回的价格",
         currencyId: currencyContext.currencyId,
       });
     }

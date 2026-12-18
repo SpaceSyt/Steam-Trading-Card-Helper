@@ -6,7 +6,7 @@ import { RequestQueue } from "../request/queue.js";
 
 import { refreshResultInfo, getResultKey, getSelectedResults, getSelectedOrderResults } from "../services/result-info.js";
 
-import { upsertOrderResult, removeOrderResultByKey, saveOrderCache, normalizeOrderResult } from "../services/order-cache.js";
+import { upsertOrderResult, removeOrderResultByKey, saveOrderCache, normalizeOrderResult, isOrderCacheFresh } from "../services/order-cache.js";
 
 import { getBadgeTargetLevel } from "../utils/badge.js";
 
@@ -31,7 +31,6 @@ const { setStatus: setOrderStatus } = orderStatus;
     const statusFn = isOrder ? setOrderStatus : setStatus;
     const logFn = isOrder ? orderLog : log;
     const selectedSet = isOrder ? state.selectedOrderResults : state.selectedResults;
-    const targetResults = isOrder ? state.orderResults : state.results;
 
     state.recalculationRunning = true;
     updateAllActionStates();
@@ -58,16 +57,20 @@ const { setStatus: setOrderStatus } = orderStatus;
         statusFn(`重新计算 ${index + 1}/${selected.length}: ${existing.gameName}`);
         try {
           const next = await refreshResultInfo(existing, queue, marketRecords);
-          const resultIndex = targetResults.findIndex(info => getResultKey(info) === key);
-          if (next.level >= getBadgeTargetLevel(next)) {
-            if (resultIndex >= 0) targetResults.splice(resultIndex, 1);
+          const targetResults = isOrder ? state.orderResults : state.results;
+          const resultIndex = targetResults.indexOf(existing);
+          if (resultIndex < 0 || (isOrder && !isOrderCacheFresh(existing))) throw new Error("缓存项已变更，请重新查价");
+          if (!next.isUnlimitedLevelBadge && next.level >= getBadgeTargetLevel(next)) {
+            targetResults.splice(resultIndex, 1);
             selectedSet.delete(key);
             if (!isOrder) removeOrderResultByKey(key, { persist: false });
             removed++;
             logFn(`[${existing.appid}] ${existing.gameName}: 已满级，从结果中移除`, "info");
-          } else if (resultIndex >= 0) {
+          } else {
             if (isOrder) {
-              targetResults[resultIndex] = normalizeOrderResult(next, Date.now());
+              const result = normalizeOrderResult(next, Date.now(), existing.currencyId);
+              if (!result) throw new Error("钱包币种已改变，请重新查价");
+              targetResults[resultIndex] = result;
             } else {
               targetResults[resultIndex] = next;
               upsertOrderResult(next, { persist: false });
@@ -79,7 +82,7 @@ const { setStatus: setOrderStatus } = orderStatus;
             const level = next.hasIncompletePricing ? "-" : formatMoney(next.level5CostCents);
             logFn(
               `[${existing.appid}] ${existing.gameName}: 重算完成，` +
-              `补全 ${completion} | 满级 ${level}`,
+              `补全 ${completion} | 目标 ${level}`,
               next.hasIncompletePricing ? "warn" : "ok"
             );
           }
@@ -94,13 +97,14 @@ const { setStatus: setOrderStatus } = orderStatus;
     } finally {
       queue.stop();
       persistMarketObservations(marketRecords);
-      state.recalculationRunning = false;
       statusFn(null);
+      let saveError;
       try {
-        saveOrderCache();
+        if (await saveOrderCache()) saveError = "缓存项已变更，请重新查价";
       } catch (error) {
-        logFn(`订购缓存保存失败: ${error?.message || error}`, "warn");
+        saveError = `订购缓存保存失败: ${error?.message || error}`;
       }
+      state.recalculationRunning = false;
       if (isOrder) {
         renderOrderResults();
       } else {
@@ -109,7 +113,8 @@ const { setStatus: setOrderStatus } = orderStatus;
         renderOrderResults();
       }
       updateAllActionStates();
-      logFn(
+      if (saveError) logFn(saveError, "warn");
+      else logFn(
         `选中项重算结束: 成功 ${refreshed}, 移除 ${removed}, 失败 ${failed}`,
         failed ? "warn" : "ok"
       );

@@ -64,9 +64,10 @@ test("automatic pricing uses strategy offsets without a second persisted adjustm
     },
   });
   cfg.automaticPricingEnabled = false;
+  assert.equal(cfg.orderPriceSource, "lowest");
   assert.deepEqual(getActiveOrderPricingProfile(cfg), {
     automatic: false,
-    priceSource: "median",
+    priceSource: "lowest",
     adjustment: -0.02,
   });
 });

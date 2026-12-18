@@ -88,6 +88,9 @@ await build({
         if (compatibility && args.path === join(root, "src", "plus", "trade-offer.css")) {
           source += "\n" + normalizeNewlines(readFileSync(join(root, "src", "plus", "trade-compat.css"), "utf8"));
         }
+        if (compatibility && args.path === join(root, "src", "ui", "style.css")) {
+          source += "\n" + normalizeNewlines(readFileSync(join(root, "src", "ui", "badge-compat.css"), "utf8"));
+        }
         const result = await transform(
           english ? localizeStyles(source) : source,
           {

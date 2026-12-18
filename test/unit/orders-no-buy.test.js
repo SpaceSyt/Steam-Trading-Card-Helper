@@ -523,6 +523,32 @@ test("existing-order parse diagnostics block order planning", async () => {
   );
 });
 
+test("buy five sets uses five copies for sale badges in multibuy and order plans", async t => {
+  const { openMultibuy } = await import("../../src/features/multibuy.js");
+  Object.assign(state.cfg, { buyMode: "buy5", automaticPricingEnabled: false, orderPriceSource: "lowest", priceAdjustment: 0 });
+  const card = { ...selected[0].cards[0], owned: 2, priceSource: "lowest", lowestCents: 26 };
+  const badge = { ...selected[0], isUnlimitedLevelBadge: true, level: 3, cards: [card] };
+  let url;
+  window.open = href => (url = new URL(href));
+  t.after(() => { delete window.open; });
+  openMultibuy(badge);
+  assert.deepEqual(url.searchParams.getAll("qty[]"), ["5"]);
+  const quantity = async info => (await buildBuyOrderPlan([info], new Map(), makeUi())).plan[0].quantity;
+  assert.equal(await quantity(badge), 5);
+  assert.equal(await quantity({ ...badge, targetLevel: 4 }), 5);
+  assert.equal(await quantity({ ...badge, isFoil: true, level: 0 }), 1);
+  state.cfg.buyMode = "complete5";
+  assert.equal(await quantity(badge), 3);
+  const edited = { ...badge, targetLevel: 12 };
+  openMultibuy(edited);
+  assert.deepEqual(url.searchParams.getAll("qty[]"), ["7"]);
+  assert.equal(await quantity(edited), 7);
+  const active = new Map([[MARKET_HASH_NAME, { quantity: 3 }]]);
+  assert.equal((await buildBuyOrderPlan([edited], active, makeUi())).plan[0].quantity, 4);
+  assert.equal((await buildBuyOrderPlan([{ ...edited, level: 12 }], active, makeUi())).plan.length, 0);
+  assert.equal(await quantity({ ...selected[0], cards: [card], targetLevel: 12 }), 3);
+});
+
 test("new orders deduct the authenticated remaining quantity and recently submitted units", async t => {
   const { data } = JSON.parse(await readFile(new URL("../fixtures-public/market/buy-orders.json", import.meta.url)));
   const items = data.rgItems.slice(0, 3);

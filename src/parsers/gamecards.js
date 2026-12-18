@@ -128,7 +128,8 @@ function parseCardImageUrl(cardElement) {
 
     cardList.forEach(card => {
       if (!card.marketHashName && appid && card.name) {
-        card.marketHashName = `${appid}-${card.name}`;
+        const suffix = isFoil && !card.name.endsWith(" (Foil)") ? " (Foil)" : "";
+        card.marketHashName = `${appid}-${card.name}${suffix}`;
       }
     });
     const totalInSet = cardList.length;
