@@ -9,6 +9,7 @@ import { getProfileUrl } from "../utils/steam.js";
 
 import { RequestQueue } from "../request/queue.js";
 
+import { createSetPriceLookup } from "../services/badge-prices.js";
 import { scanBadgePages } from "../services/badge-pages.js";
 
 import { parseGameCardsHtml } from "../parsers/gamecards.js";
@@ -166,7 +167,12 @@ const { log, setStatus, setProgress, hideProgress } = scanStatus;
 
       const getThresholdCents = () => Math.round((Number(state.cfg.threshold) || 0) * 100);
       const blacklistedAppids = new Set((cfg.blacklist || "").split(",").map(value => value.trim()));
-      let currencyId;
+      let currencyId, lookupSetPrice;
+      const needsSearch = b => {
+        if (blacklistedAppids.has(b.appid) || (!b.isFoil && !state.cfg.includeDrops && b.dropsRemaining)) return false;
+        const cached = getCachedOrderResult(b);
+        return !cached || (!cfg.skipCachedOrderResults && Date.now() - cached.cachedAt >= 5 * 60 * 1000);
+      };
       const ahead = [];
       let cursor = 0;
       const nextCandidate = async () => {
@@ -178,14 +184,31 @@ const { log, setStatus, setProgress, hideProgress } = scanStatus;
             continue;
           }
           if (!b.isFoil && skipRemainingDrops(b)) continue;
-          if (!currencyId) currencyId = (await getWalletForPricing(queue)).currencyId;
+          if (!currencyId) {
+            const wallet = await getWalletForPricing(queue);
+            currencyId = wallet.currencyId;
+            lookupSetPrice = createSetPriceLookup(badges, wallet, queue, concurrency, needsSearch);
+          }
           const cached = cfg.skipCachedOrderResults && getCachedOrderResult(b);
-          if (!cached) return { b, index, controller: new AbortController() };
-          log(
-            `[${b.appid}] ${b.gameName || cached.gameName || ""}: 已缓存 ` +
-            `(${getOrderCacheAgeDays(cached.cachedAt)} 天)，跳过`,
-            "info"
-          );
+          if (cached) {
+            log(
+              `[${b.appid}] ${b.gameName || cached.gameName || ""}: 已缓存 ` +
+              `(${getOrderCacheAgeDays(cached.cachedAt)} 天)，跳过`,
+              "info"
+            );
+            continue;
+          }
+          if (!state.cfg.autoBlackEnabled && !state.skipCurrent) {
+            const total = await lookupSetPrice(index);
+            if (state.stopRequested || queue.stopped) return;
+            if (!state.skipCurrent && !state.cfg.autoBlackEnabled && total > getThresholdCents()) {
+              if (!skipPricingBadge) setProgress(index + 1 - ahead.length - pendingBadges.size, badges.length);
+              log(`[${b.appid}] ${b.gameName || ""}: ` +
+                `→ 全套超出上限（${formatMoney(total)} > ${formatMoney(getThresholdCents())}），跳过`, "info");
+              continue;
+            }
+          }
+          return { b, index, controller: new AbortController() };
         }
       };
       const readDetails = ({ b, controller }) => queue.fetch(
@@ -196,8 +219,9 @@ const { log, setStatus, setProgress, hideProgress } = scanStatus;
         while (ahead.length < concurrency && cursor < badges.length && (!ahead.length || queue.hasIdleSlot)) {
           const next = await nextCandidate();
           if (!next) break;
-          if (!state.skipCurrent || ahead.length) next.detail = readDetails(next);
           ahead.push(next);
+          if (state.skipCurrent && ahead.length === 1) break;
+          next.detail = readDetails(next);
         }
       };
       while (true) {

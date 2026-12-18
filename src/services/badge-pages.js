@@ -125,7 +125,7 @@ export async function findFullyReservedGroups(groups, profileUrl, queue) {
           if (dm) dropsRemaining = parseInt(dm[1], 10);
         }
 
-        candidates.push({ appid, isFoil, gameName, dropsRemaining });
+        candidates.push({ appid, isFoil, gameName, dropsRemaining, totalInSet });
         pageCandidateCount++;
       }
 
