@@ -5,10 +5,16 @@ export const MARKET_DATA_SCHEMA_VERSION = 1;
 export const MARKET_DATA_SOURCES = Object.freeze({
   PRICE_OVERVIEW: "priceoverview",
   LISTING_PAGE: "listing-page",
+  SEARCH_HISTORY: "search-history",
   LISTING_ORDERBOOK: "listing-orderbook",
   PRICE_HISTORY: "price-history",
   LEGACY_PRICE_RESULT: "legacy-price-result",
 });
+
+export function isMarketQuoteSource(source) {
+  return source === MARKET_DATA_SOURCES.PRICE_OVERVIEW || source === MARKET_DATA_SOURCES.LISTING_PAGE
+    || source === MARKET_DATA_SOURCES.SEARCH_HISTORY;
+}
 
 const hasOwn = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
 

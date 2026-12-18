@@ -70,7 +70,7 @@ export async function runWithConcurrency(items, concurrency, operation) {
 
 export function createBadgePriceScheduler(overviewQueue) {
   let overviewTail = Promise.resolve();
-  return async function scanListings(cards, concurrency, htmlQueue, isCancelled, priceOne, signal) {
+  return async function scanListings(cards, concurrency, htmlQueue, isCancelled, priceOne, signal, confirmed) {
     const jobs = [];
     let failure;
     let settled = 0;
@@ -100,7 +100,7 @@ export function createBadgePriceScheduler(overviewQueue) {
       if (jobs.length === cards.length) releaseTail?.();
     });
     // Give an expensive set a chance to cross the threshold before opening all slots.
-    const sampleSize = concurrency > 1 ? Math.min(2, Math.ceil(concurrency / 2)) : 0;
+    const sampleSize = !confirmed && concurrency > 1 ? Math.min(2, Math.ceil(concurrency / 2)) : 0;
     await Promise.all(cards.slice(0, sampleSize).map(scanCard));
     const scanRemaining = () => !isCancelled() && runWithConcurrency(cards.slice(sampleSize), concurrency, scanCard);
     const finish = () => Promise.all(jobs).then(() => { if (failure) throw failure; });

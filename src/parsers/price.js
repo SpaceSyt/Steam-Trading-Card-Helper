@@ -7,12 +7,14 @@ import {
 } from "../services/currency.js";
 import {
   MARKET_DATA_SOURCES,
+  isMarketQuoteSource,
   normalizeListingPage,
   normalizePriceOverview,
   toLegacyPriceResult,
 } from "../services/market-data.js";
 import { persistMarketObservations } from "../services/market-observations.js";
 import { loadMarketCache } from "../services/market-cache.js";
+import { fetchCardHistory, isScanQuoteFresh } from "../services/badge-prices.js";
 import { fetchMarketListing } from "./market-listing.js";
 
 export const PRICE_CARD_OUTCOMES = Object.freeze({
@@ -173,7 +175,8 @@ function makePriceCardResult(record, currencyContext, options, observedAt, legac
 // Build one index per scan. Reused quotes keep their observation time and never enter history again.
 export function createScanPricer(observations) {
   let prices;
-  return async (name, queue, reuse = true) => {
+  let historyAvailable = true;
+  return async (name, queue, reuse = true, quote) => {
     const currency = getActiveCurrencyContext();
     if (reuse && currency?.verified) {
       if (!prices) {
@@ -182,17 +185,38 @@ export function createScanPricer(observations) {
         for (const record of cache.ok ? cache.envelope.records : []) {
           if (record.appid !== "753" || record.currencyId !== currency.currencyId
             || record.currencyCode !== currency.code
-            || (record.source !== MARKET_DATA_SOURCES.LISTING_PAGE && record.source !== MARKET_DATA_SOURCES.PRICE_OVERVIEW)) continue;
+            || !isMarketQuoteSource(record.source)) continue;
           const key = record.marketHashName;
           if ((prices.get(key)?.observedAt ?? 0) <= record.observedAt) prices.set(key, record);
         }
       }
+      const ask = quote?.currencyId === currency.currencyId && isScanQuoteFresh(quote.time) && quote.cards.get(name);
       const record = prices.get(name);
       if (record && record.currencyId === currency.currencyId && record.currencyCode === currency.code
-        && record.lowestSellMinor > 0 && record.volume != null && (record.volume === 0 || record.medianMinor > 0)) {
-        const age = Date.now() - record.observedAt;
-        if (age >= 0 && age < 5 * 60 * 1000) {
-          return makePriceCardResult(record, currency, { persistMarketCache: false }, record.observedAt);
+        && record.lowestSellMinor > 0 && record.volume != null && (record.volume === 0 || record.medianMinor > 0)
+        && (!ask || record.lowestSellMinor === ask) && isScanQuoteFresh(record.observedAt)) {
+        return makePriceCardResult(record, currency, { persistMarketCache: false }, record.observedAt);
+      }
+      if (historyAvailable && ask > 0) {
+        try {
+          const history = await fetchCardHistory(name, queue);
+          if (history && history.historyCurrency !== currency.currencyId) historyAvailable = false;
+          if (history?.historyCurrency === currency.currencyId && isScanQuoteFresh(quote.time)) {
+            const combined = normalizeListingPage({ ...history, currency: quote.currencyId, lowestSellCents: ask }, {
+              appid: "753", marketHashName: name, currencyId: currency.currencyId, currencyCode: currency.code,
+              decimalDigits: currency.decimalDigits, observedAt: quote.time,
+            });
+            if (combined?.lowestSellMinor && (combined.volume === 0 || combined.medianMinor > 0)) {
+              combined.source = MARKET_DATA_SOURCES.SEARCH_HISTORY;
+              observations.push(combined);
+              return makePriceCardResult(combined, currency, { persistMarketCache: false }, quote.time);
+            }
+          }
+        } catch (error) {
+          const failure = classifyRequestError(error, currency.currencyId);
+          if (failure.errorKind === PRICE_CARD_ERROR_KINDS.STOPPED) return failure;
+          historyAvailable = false;
+          if (failure.httpStatus === 429) return failure;
         }
       }
     }

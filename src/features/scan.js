@@ -9,7 +9,7 @@ import { getProfileUrl } from "../utils/steam.js";
 
 import { RequestQueue } from "../request/queue.js";
 
-import { createSetPriceLookup } from "../services/badge-prices.js";
+import { createSetPriceLookup, isScanQuoteFresh } from "../services/badge-prices.js";
 import { scanBadgePages } from "../services/badge-pages.js";
 
 import { parseGameCardsHtml } from "../parsers/gamecards.js";
@@ -171,7 +171,7 @@ const { log, setStatus, setProgress, hideProgress } = scanStatus;
       const needsSearch = b => {
         if (blacklistedAppids.has(b.appid) || (!b.isFoil && !state.cfg.includeDrops && b.dropsRemaining)) return false;
         const cached = getCachedOrderResult(b);
-        return !cached || (!cfg.skipCachedOrderResults && Date.now() - cached.cachedAt >= 5 * 60 * 1000);
+        return !cached || (!cfg.skipCachedOrderResults && !isScanQuoteFresh(cached.cachedAt));
       };
       const ahead = [];
       let cursor = 0;
@@ -198,8 +198,10 @@ const { log, setStatus, setProgress, hideProgress } = scanStatus;
             );
             continue;
           }
+          let quote;
           if (!state.cfg.autoBlackEnabled && !state.skipCurrent) {
-            const total = await lookupSetPrice(index);
+            quote = await lookupSetPrice(index);
+            const total = quote?.total;
             if (state.stopRequested || queue.stopped) return;
             if (!state.skipCurrent && !state.cfg.autoBlackEnabled && total > getThresholdCents()) {
               if (!skipPricingBadge) setProgress(index + 1 - ahead.length - pendingBadges.size, badges.length);
@@ -208,20 +210,21 @@ const { log, setStatus, setProgress, hideProgress } = scanStatus;
               continue;
             }
           }
-          return { b, index, controller: new AbortController() };
+          return { b, index, quote, controller: new AbortController() };
         }
       };
       const readDetails = ({ b, controller }) => queue.fetch(
         getGameCardsUrl(profileUrl, b.appid, b, { language: "english" }),
         { signal: controller.signal }
       ).catch(() => null);
-      const fillDetails = async () => {
-        while (ahead.length < concurrency && cursor < badges.length && (!ahead.length || queue.hasIdleSlot)) {
+      const fillDetails = async (minimum = 1) => {
+        while (ahead.length < concurrency && cursor < badges.length && (ahead.length < minimum || queue.hasIdleSlot)) {
           const next = await nextCandidate();
           if (!next) break;
           ahead.push(next);
           if (state.skipCurrent && ahead.length === 1) break;
           next.detail = readDetails(next);
+          if (next.quote && ahead.length > Math.ceil(concurrency / next.b.totalInSet)) break;
         }
       };
       while (true) {
@@ -289,7 +292,11 @@ const { log, setStatus, setProgress, hideProgress } = scanStatus;
 
           log(`[${b.appid}] ${info.gameName} ${scanModeLabel} Lv${info.level}/${info.targetLevel} 缺 ${info.need}/${info.totalInSet} 张，正在查价…`);
 
-          // Phase 3: price each card type
+          const quote = candidate.quote;
+          const confirmed = quote && isScanQuoteFresh(quote.time) && !state.cfg.autoBlackEnabled && quote.total <= getThresholdCents()
+            && info.cards.length === quote.cards.size && info.cards.every(card => quote.cards.has(card.marketHashName))
+            && new Set(info.cards.map(card => card.marketHashName)).size === quote.cards.size;
+
           let setCostCents = 0;
           let fullSetCostCents = 0;
           const isCancelled = () => controller.signal.aborted || queue.stopped || state.stopRequested;
@@ -314,7 +321,7 @@ const { log, setStatus, setProgress, hideProgress } = scanStatus;
               return;
             }
 
-            const pk = await scanPrice(card.marketHashName, cardQueue, !state.cfg.autoBlackEnabled);
+            const pk = await scanPrice(card.marketHashName, cardQueue, !state.cfg.autoBlackEnabled, confirmed ? quote : undefined);
             if (isCancelled()) return;
             const appliedPrice = applyPriceCardResult(card, pk, info.currencyId);
             if (appliedPrice.outcome === PRICE_CARD_OUTCOMES.ERROR) {
@@ -347,7 +354,7 @@ const { log, setStatus, setProgress, hideProgress } = scanStatus;
               return;
             }
 
-            if (!hasIncompletePricing && state.cfg.earlyPricePrediction) {
+            if (!confirmed && !hasIncompletePricing && state.cfg.earlyPricePrediction) {
               const prediction = predictFullSetLowerBound(
                 pricedCards,
                 info.totalInSet,
@@ -392,8 +399,10 @@ const { log, setStatus, setProgress, hideProgress } = scanStatus;
               }
             }
           };
-          const prices = scheduleBadgePrices(info.cards, concurrency, queue, isCancelled, priceOne, controller.signal);
-          if (concurrency > 1 && queue.hasIdleSlot) await fillDetails();
+          const prices = scheduleBadgePrices(info.cards, concurrency, queue, isCancelled, priceOne, controller.signal, confirmed);
+          if (concurrency > 1 && (confirmed || queue.hasIdleSlot)) {
+            await fillDetails(confirmed ? Math.ceil(concurrency / info.totalInSet) : 1);
+          }
           const { complete } = await prices;
           const finishBadge = async () => {
             if (queue.stopped || state.stopRequested) return;

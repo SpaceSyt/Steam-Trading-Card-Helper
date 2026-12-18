@@ -1,8 +1,14 @@
+import { parseRecentPriceHistory } from "../parsers/market-listing.js";
 import { parseCurrencyAmount } from "./currency.js";
 
 const PAGE_SIZE = 100;
 
-// Search supplies asks, not recent sales. Only complete sets can be ruled out here.
+export function isScanQuoteFresh(time) {
+  const age = Date.now() - time;
+  return age >= 0 && age < 5 * 60 * 1000;
+}
+
+// Search supplies asks, not recent sales. Only keep complete sets.
 async function searchSets(batch, currency, queue) {
   const query = {
     appid: 753,
@@ -22,7 +28,8 @@ async function searchSets(batch, currency, queue) {
   const page = data?.data;
   const rows = page?.results;
   if (page?.eResult !== 1 || page.start !== 0 || !Array.isArray(rows)) return;
-  if (page.total_count !== rows.length) return { totals: new Map(), time: Date.now() };
+  const time = Date.now();
+  if (page.total_count !== rows.length) return new Map();
 
   const groups = new Map(batch.map(b => [b.appid, new Map()]));
   for (const row of rows) {
@@ -32,22 +39,24 @@ async function searchSets(batch, currency, queue) {
     const cards = groups.get(id);
     if (!cards) continue;
     const item = row.asset_description;
-    const ask = parseCurrencyAmount(row.strMinSellSubtotal, currency);
+    const subtotal = String(row.strMinSellSubtotal || "");
+    const ask = parseCurrencyAmount(currency.code === "USD" ? subtotal.replace(/^US(?=\$)/, "")
+      : currency.code === "CNY" ? subtotal.replace(/^CN(?=[¥￥])/, "") : subtotal, currency);
     if (item?.appid !== 753 || item.commodity !== true || item.market_hash_name !== name
       || /\(Foil(?: Trading Card)?\)$/.test(name) !== batch[0].isFoil
       || cards.has(name) || !(row.cSellOrders > 0) || !(ask > 0)) {
       groups.delete(id);
     } else cards.set(name, ask);
   }
-  const totals = new Map();
+  const quotes = new Map();
   for (const { appid, totalInSet } of batch) {
     const cards = groups.get(appid);
     if (cards?.size !== totalInSet) continue;
     let total = 0;
     for (const price of cards.values()) total += price;
-    if (Number.isSafeInteger(total)) totals.set(appid, total);
+    if (Number.isSafeInteger(total)) quotes.set(appid, { total, cards, time, currencyId: currency.currencyId });
   }
-  return { totals, time: Date.now() };
+  return quotes;
 }
 
 // Keep at most one window of searches ahead of the current badge.
@@ -81,6 +90,35 @@ export function createSetPriceLookup(badges, currency, queue, concurrency, eligi
     if (!response) return;
     const page = await response;
     if (!page) disabled = true;
-    else if (Date.now() - page.time < 5 * 60 * 1000) return page.totals.get(b.appid);
+    const quote = page?.get(b.appid);
+    if (quote && isScanQuoteFresh(quote.time)) return quote;
   };
+}
+
+// Steam sends the currency before a chronological series. A partial tail must
+// include an older point so the 24-hour window cannot start inside the gap.
+function readHistoryTail(text) {
+  const parts = [...text.matchAll(/Content-Range: bytes (\d+)-(\d+)\/(\d+)\r?\n\r?\n([^\r\n]+)/gi)];
+  if (parts.length !== 2) return;
+  const [, start, end, size, head] = parts[0];
+  const [, from, to, total, tail] = parts[1];
+  if (start !== "0" || +end + 1 !== head.length || size !== total
+    || +to + 1 !== +size || +from + tail.length !== +size) return;
+  if (+from <= head.length) return JSON.parse(head.slice(0, +from) + tail).data;
+  const currency = /^\{"data":\{"ecurrency":(\d+),"prices":\[/.exec(head);
+  const first = tail.indexOf('{"time":');
+  if (!currency || first < 0 || !tail.endsWith("]}}")) return;
+  const prices = JSON.parse("[" + tail.slice(first, -2));
+  if (!(prices[0]?.time <= Date.now() / 1000 - 26 * 3600)
+    || prices.some((point, i) => i && point.time <= prices[i - 1].time)) return;
+  return { ecurrency: Number(currency[1]), prices };
+}
+
+export async function fetchCardHistory(name, queue) {
+  const params = new URLSearchParams({ q: "QueryPriceHistory", qp: JSON.stringify([753, name]) });
+  const response = await queue.fetch("https://steamcommunity.com/market/actions?" + params, {
+    headers: { "x-valve-request-type": "queryAction", Range: "bytes=0-63,-4096" },
+  });
+  const data = response.data?.data || (response.status === 206 && readHistoryTail(response.text));
+  return parseRecentPriceHistory(data);
 }

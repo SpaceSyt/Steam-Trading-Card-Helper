@@ -3,6 +3,7 @@ import {
 } from "./market-storage.js";
 import {
   MARKET_DATA_SCHEMA_VERSION,
+  isMarketQuoteSource,
   normalizeMarketRecord,
 } from "./market-data.js";
 
@@ -341,9 +342,7 @@ export function getMarketHistoryStatistics(points, field) {
 
 function getRollingPriceRecords(records, sorted = false) {
   const overview = (Array.isArray(records) ? records : [])
-    .filter(record => (
-      record?.source === "priceoverview" || record?.source === "listing-page"
-    ));
+    .filter(record => isMarketQuoteSource(record?.source));
   return sorted
     ? overview
     : overview.sort((left, right) => Number(left.observedAt) - Number(right.observedAt));

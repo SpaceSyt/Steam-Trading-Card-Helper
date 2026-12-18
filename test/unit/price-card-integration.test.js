@@ -692,3 +692,113 @@ test("scan pricing rejects incomplete, future, unrelated and mismatched observat
     assert.equal(queue.calls.length, 1);
   }
 });
+
+function setQuote(time, name = MARKET_HASH_NAME) {
+  return { currencyId: 23, time, cards: new Map([[name, 42]]) };
+}
+
+function historyRanges(points, startIndex = 1) {
+  const json = JSON.stringify({ data: { ecurrency: 23, prices: points } });
+  const offset = json.indexOf(JSON.stringify(points[startIndex])) - 4;
+  const part = (start, end) => "--test\r\nContent-Type: application/json\r\n"
+    + "Content-Range: bytes " + start + "-" + (end - 1) + "/" + json.length
+    + "\r\n\r\n" + json.slice(start, end) + "\r\n";
+  return { status: 206, text: part(0, 64) + part(offset, json.length) + "--test--\r\n" };
+}
+
+test("a ranged sale history and a batch ask yield the same recent sales as the complete timeline", async () => {
+  initializeActiveCurrency(23);
+  const time = Date.now();
+  const hour = Math.floor(time / 1000);
+  const points = [90, 40, 25, 13, 5, 1].map((h, index) => ({
+    time: hour - h * 3600, price_median: (index + 1) / 10, purchases: index === 4 ? 20 : 1,
+  }));
+  const observations = [];
+  const quote = setQuote(time);
+  const calls = [];
+  const scan = createScanPricer(observations);
+  for (const response of [historyRanges(points), { status: 200, data: { data: { prices: points, ecurrency: 23 } } }]) {
+    const result = await scan(MARKET_HASH_NAME, { async fetch(url, options) {
+      calls.push(new URL(url));
+      assert.equal(options.headers.Range, "bytes=0-63,-4096");
+      assert.equal(options.headers["x-valve-request-type"], "queryAction");
+      return response;
+    } }, true, quote);
+    assert.equal(result.lowestSellCents, 42);
+    assert.equal(result.volume, 22);
+    assert.equal(result.medianCents, 50);
+    assert.equal(result.observedAt, time);
+    assert.equal(result.record.source, "search-history");
+    assert.equal(result.record.highestBuyMinor, null);
+  }
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].searchParams.get("q"), "QueryPriceHistory");
+  assert.deepEqual(JSON.parse(calls[0].searchParams.get("qp")), [753, MARKET_HASH_NAME]);
+  assert.deepEqual(observations[0], observations[1]);
+  gmStore.set(MARKET_CACHE_STORAGE_KEY, JSON.stringify({ schemaVersion: 1, records: observations.slice(0, 1) }));
+  const hits = [];
+  const cached = await createScanPricer(hits)(MARKET_HASH_NAME, {});
+  assert.equal(cached.volume, 22);
+  assert.equal(cached.lowestSellCents, 42);
+  assert.deepEqual(hits, []);
+});
+
+test("incomplete windows, mixed currencies and damaged ranges use live listing data", async () => {
+  initializeActiveCurrency(23);
+  const now = Date.now();
+  const points = [100, 40, 7, 4, 1].map(h => ({
+    time: Math.floor(now / 1000) - h * 3600, price_median: 0.5, purchases: 5,
+  }));
+  const valid = historyRanges(points);
+  for (const response of [
+    historyRanges(points, 2),
+    historyRanges([points[0], points[1], points[3], points[2], points[4]]),
+    { ...valid, text: valid.text.replace("0-63", "0-64") },
+    { ...valid, text: valid.text.replace("ecurrency\":23", "ecurrency\":21") },
+    { ...valid, text: valid.text.slice(0, -20) },
+    { status: 200, data: { data: { ecurrency: 23 } } },
+  ]) {
+    const observations = [];
+    const live = badgePriceQueue({ eCurrency: 23, amtMinSellOrder: 17 }, { ecurrency: 23, prices: points });
+    const result = await createScanPricer(observations)(MARKET_HASH_NAME, {
+      fetch: url => url.includes("QueryPriceHistory") ? response : live.fetch(url),
+    }, true, setQuote(now));
+    assert.equal(live.calls.length, 1);
+    assert.equal(result.lowestSellCents, 17);
+    assert.equal(result.volume, 15);
+    assert.equal(observations.length, 1);
+    assert.equal(observations[0].source, "listing-page");
+  }
+});
+
+test("expired and unmatched batch prices are ignored and cancelled history requests never retry", async () => {
+  initializeActiveCurrency(23);
+  for (const quote of [setQuote(Date.now() - 300000), setQuote(Date.now(), "other"), { ...setQuote(Date.now()), currencyId: 1 }]) {
+    const queue = badgePriceQueue({ eCurrency: 23, amtMinSellOrder: 17 });
+    const result = await createScanPricer([])(MARKET_HASH_NAME, queue, true, quote);
+    assert.equal(result.lowestSellCents, 17);
+    assert.equal(queue.calls.length, 1);
+  }
+  for (const status of [0, 429]) {
+    let requests = 0;
+    const queue = { async fetch() { requests++; throw { status }; } };
+    const result = await createScanPricer([])(MARKET_HASH_NAME, queue, true, setQuote(Date.now()));
+    assert.equal(requests, 1);
+    assert.ok(isPriceCardError(result));
+  }
+});
+
+test("a new ask supersedes an older cached price and zero sales stay distinct from unknown history", async () => {
+  initializeActiveCurrency(23);
+  const quote = setQuote(Date.now());
+  const cached = expectedRecord({ currencyId: 23, currencyCode: "CNY", lowestSellMinor: 25,
+    medianMinor: 33, volume: 8, observedAt: quote.time - 1000 });
+  gmStore.set(MARKET_CACHE_STORAGE_KEY, JSON.stringify({ schemaVersion: 1, records: [cached] }));
+  const records = [];
+  const result = await createScanPricer(records)(MARKET_HASH_NAME, {
+    async fetch() { return { status: 200, data: { data: { ecurrency: 23, prices: [] } } }; },
+  }, true, quote);
+  assert.equal(result.lowestSellCents, 42);
+  assert.equal(result.volume, 0);
+  assert.equal(records[0].medianMinor, null);
+});

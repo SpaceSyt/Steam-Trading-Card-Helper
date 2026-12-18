@@ -24,16 +24,19 @@ function search(badges, fetch, concurrency = 4, eligible = () => true) {
 test("one Steam search totals interleaved cards by game and card border in wallet units", async () => {
   for (const isFoil of [false, true]) {
     const calls = [];
+    const suffix = isFoil ? " (Foil)" : "";
     const lookup = search(badges.map(b => ({ ...b, isFoil })), (url, options) => {
       calls.push({ url: new URL(url), options });
-      const suffix = isFoil ? " (Foil)" : "";
       return page([
         quote("440-SPY" + (isFoil ? " (Foil Trading Card)" : " (Trading Card)")),
         quote("730-FBI" + suffix, "¥1.02"), quote("440-PYRO" + suffix), quote("730-SWAT" + suffix),
       ]);
     });
-    assert.equal(await lookup(0), 147);
-    assert.equal(await lookup(1), 90);
+    const first = await lookup(0);
+    assert.equal(first.total, 147);
+    assert.equal(first.cards.get("730-FBI" + suffix), 102);
+    assert.equal(first.currencyId, 23);
+    assert.equal((await lookup(1)).total, 90);
     assert.equal(calls.length, 1);
     const [{ url, options }] = calls;
     assert.equal(url.pathname, "/market/actions");
@@ -60,7 +63,7 @@ test("missing, ambiguous or incomplete sets cannot suppress a detailed lookup", 
   ]) {
     const lookup = search(badges, () => page([...bad, quote("440-a"), quote("440-b")]));
     assert.equal(await lookup(0), undefined);
-    assert.equal(await lookup(1), 90);
+    assert.equal((await lookup(1)).total, 90);
   }
 });
 
@@ -105,4 +108,12 @@ test("a failed search stops further windows, and old search prices expire during
   await other(0);
   Date.now = () => original() + 300000;
   assert.equal(await other(1), undefined);
+});
+
+test("regional price prefixes are accepted only for the matching wallet", async () => {
+  for (const [id, prefix, expected] of [[1, "US$", 90], [23, "CN¥", 90], [23, "US$", undefined], [1, "CN¥", undefined]]) {
+    const rows = ["730-a", "730-b"].map(name => ({ ...quote(name, prefix + "0.45"), eCurrency: id }));
+    const lookup = createSetPriceLookup(badges, getCurrencyContextById(id), { fetch: () => page(rows) }, 1, () => true);
+    assert.equal((await lookup(0))?.total, expected);
+  }
 });

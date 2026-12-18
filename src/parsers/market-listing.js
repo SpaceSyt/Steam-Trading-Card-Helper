@@ -46,7 +46,7 @@ import { parseCompactBuyOrderLevels } from "../services/order-wall.js";
     return `https://community.fastly.steamstatic.com/economy/image/${icon}`;
   }
 
-  function parseRecentPriceHistory(history) {
+  export function parseRecentPriceHistory(history) {
     if (!Array.isArray(history?.prices)) return null;
 
     const points = [];

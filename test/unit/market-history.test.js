@@ -430,3 +430,11 @@ test("multi-item overview grouping isolates one currency in a single index", () 
   );
   assert.equal(groups.get(otherName).length, 1);
 });
+
+test("the overview includes combined search and history observations", () => {
+  const sample = makeRecord({ source: "search-history", volume: 7, lowestSellMinor: 55 });
+  const metrics = getMarketOverviewMetrics([sample]);
+  assert.equal(metrics.currentMinor, 55);
+  assert.equal(metrics.volume24h, 7);
+  assert.equal(getMarketSparklinePoints([sample]).length, 1);
+});

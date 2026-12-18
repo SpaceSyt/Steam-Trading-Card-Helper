@@ -225,3 +225,19 @@ test("a trailing listing can overlap the next badge without completing its own b
   await first.complete;
   assert.deepEqual(done, [1, 2, 4, 3]);
 });
+
+test("sets confirmed within budget can use all available slots without waiting for a sample", async () => {
+  const schedule = createBadgePriceScheduler({});
+  const requests = [];
+  let release;
+  const waiting = new Promise(resolve => { release = resolve; });
+  const pool = createRequestQueuePool(4, () => ({
+    fetch(id) { requests.push(id); return waiting; },
+  }));
+  const result = schedule([1, 2, 3, 4, 5], 4, pool, () => false, (card, queue) => queue.fetch(card), undefined, true);
+  await new Promise(setImmediate);
+  assert.deepEqual(requests, [1, 2, 3, 4]);
+  release();
+  await (await result).complete;
+  assert.deepEqual(requests, [1, 2, 3, 4, 5]);
+});
