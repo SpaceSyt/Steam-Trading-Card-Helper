@@ -4,7 +4,7 @@
 
   export const CONFIG_STORAGE_KEY = "stch_config";
 
-  export const CONFIG_SCHEMA_VERSION = 36;
+  export const CONFIG_SCHEMA_VERSION = 37;
   export const MAX_REQUEST_CONCURRENCY = 32;
 
   export function normalizeConcurrency(value, fallback) {
@@ -145,6 +145,15 @@
     if (sellSource === "instant") merged.surplusSellPriceSource = "highest";
     else if (saved.sellAutomaticPricingEnabled === true) merged.surplusSellPriceSource = normalizeStrategy(sellSource, true);
     else if (!SELL_PRICE_SOURCES.includes(sellSource)) merged.surplusSellPriceSource = "lowest";
+    if ((saved.configVersion ?? 0) < 37) {
+      if (saved.parallelOrderPricingEnabled === false && Number(saved.parallelOrderPricingConcurrency) === 4) {
+        merged.parallelOrderPricingEnabled = defaults.parallelOrderPricingEnabled;
+        merged.parallelOrderPricingConcurrency = defaults.parallelOrderPricingConcurrency;
+      }
+      if (saved.parallelOtherRequestsEnabled === true && Number(saved.parallelOtherRequestsConcurrency) === 8) {
+        merged.parallelOtherRequestsConcurrency = defaults.parallelOtherRequestsConcurrency;
+      }
+    }
     merged.parallelOrderPricingEnabled = merged.parallelOrderPricingEnabled === true;
     merged.parallelOtherRequestsEnabled = merged.parallelOtherRequestsEnabled !== false;
     merged.showAdvancedSettings = merged.showAdvancedSettings === true;

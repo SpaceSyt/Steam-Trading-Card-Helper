@@ -45,6 +45,27 @@ test("only an explicitly configured currency may replace a missing wallet", () =
   assert.equal(normalizeConfig({ configVersion: CONFIG_SCHEMA_VERSION, currencyId: 23 }).currencyId, 23);
 });
 
+test("each legacy concurrency group adopts new defaults only once", () => {
+  const legacy = {
+    configVersion: 36, currencyId: 23, threshold: 8.5,
+    parallelOrderPricingEnabled: false, parallelOrderPricingConcurrency: 4,
+    parallelOtherRequestsEnabled: true, parallelOtherRequestsConcurrency: 8,
+  };
+  const values = cfg => [
+    cfg.parallelOrderPricingEnabled, cfg.parallelOrderPricingConcurrency,
+    cfg.parallelOtherRequestsEnabled, cfg.parallelOtherRequestsConcurrency,
+  ];
+  const migrated = normalizeConfig(legacy);
+  assert.deepEqual(values(migrated), [true, 10, true, 16]);
+  assert.equal(migrated.currencyId, 23);
+  assert.equal(migrated.threshold, 8.5);
+  assert.deepEqual(values(normalizeConfig({ ...legacy, parallelOrderPricingEnabled: true })), [true, 4, true, 16]);
+  assert.deepEqual(values(normalizeConfig({ ...legacy, parallelOtherRequestsEnabled: false })), [true, 10, false, 8]);
+  assert.deepEqual(values(normalizeConfig({ ...legacy, parallelOrderPricingConcurrency: 7 })), [false, 7, true, 16]);
+  assert.deepEqual(values(normalizeConfig({ ...legacy, parallelOtherRequestsConcurrency: 12 })), [true, 10, true, 12]);
+  assert.deepEqual(values(normalizeConfig({ ...legacy, configVersion: migrated.configVersion })), [false, 4, true, 8]);
+});
+
 test("automatic pricing uses strategy offsets without a second persisted adjustment", () => {
   const cfg = normalizeConfig({
     orderPriceSource: "median",
