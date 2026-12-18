@@ -267,8 +267,9 @@ function persist(envelope) {
   return raw;
 }
 
-function remember(currencyId, items, raw) {
-  snapshots.set(items, { currencyId, items: items.slice(), raw });
+function remember(currencyId, items, raw, envelope) {
+  const singleCurrency = envelope && Object.keys(envelope.partitions).every(key => Number(key) === currencyId);
+  snapshots.set(items, { currencyId, items: items.slice(), raw, singleCurrency });
   return items;
 }
 
@@ -340,7 +341,7 @@ export function loadOrderCache(currencyId = getActiveOrderCurrencyId()) {
     if (decoded.corrupt) throw decoded.error;
     const items = decoded.envelope.partitions[id]?.items || [];
     const fresh = items.filter(isOrderCacheFresh);
-    remember(id, fresh, raw);
+    remember(id, fresh, raw, decoded.envelope);
     if (decoded.migrated || fresh.length !== items.length) {
       const view = snapshots.get(fresh);
       maintainCache(current => {
@@ -369,7 +370,10 @@ function writeOrders(currencyId, raw) {
   const view = snapshots.get(state.orderResults);
   if (view && view.currencyId !== currencyId) throw new Error("钱包币种已改变，请重新查价");
   const changed = view && (typeof raw !== "string" || raw !== view.raw);
-  const decoded = decodeOrderCache(raw, { now, replacingCurrencyId: changed ? null : currencyId });
+  // An unchanged, already validated single-currency snapshot will be replaced in full.
+  const decoded = view?.singleCurrency && !changed
+    ? { envelope: createOrderCacheEnvelope(now) }
+    : decodeOrderCache(raw, { now, replacingCurrencyId: changed ? null : currencyId });
   if (decoded.corrupt) throw decoded.error;
   const local = state.orderResults;
   const { items, conflicts } = changed
@@ -379,7 +383,7 @@ function writeOrders(currencyId, raw) {
     decoded.envelope, currencyId, items.filter(isOrderCacheFresh), now, true
   );
   const serialized = persist(next);
-  state.orderResults = remember(currencyId, next.partitions[currencyId].items, serialized);
+  state.orderResults = remember(currencyId, next.partitions[currencyId].items, serialized, next);
   pruneOrderSelection();
   return conflicts;
 }
@@ -445,18 +449,32 @@ export function pruneOrderCache(shouldPersist = false) {
   return before - state.orderResults.length;
 }
 
-export function createOrderCacheIndex() {
-  pruneOrderCache(true);
-  const index = new Map();
-  for (const item of state.orderResults) {
+// Rows are replaced on reload, removal and checkpoints. Positions survive same-key edits.
+const positions = new WeakMap();
+
+function orderPositions(persist) {
+  const rows = state.orderResults;
+  const days = getOrderCacheDays();
+  const index = positions.get(rows);
+  if (index && index.length === rows.length && index.days === days && Date.now() < index.expires) return index;
+  pruneOrderCache(persist);
+  const current = state.orderResults;
+  const byKey = new Map();
+  let oldest = Infinity;
+  current.forEach((item, i) => {
     const key = getResultKey(item);
-    if (!index.has(key)) index.set(key, item);
-  }
-  return index;
+    if (!byKey.has(key)) byKey.set(key, i);
+    oldest = Math.min(oldest, item.cachedAt);
+  });
+  const next = { byKey, days, length: current.length, expires: oldest + (days + 1) * 86400000 };
+  positions.set(current, next);
+  return next;
 }
 
-export function getCachedOrderResult(info, index = createOrderCacheIndex()) {
-  const item = index.get(getResultKey(info));
+export function getCachedOrderResult(info, index) {
+  const key = getResultKey(info);
+  const position = index ? null : orderPositions(true).byKey.get(key);
+  const item = index ? index.get(key) : state.orderResults[position];
   return item && item.currencyId === getActiveOrderCurrencyId() && isOrderCacheFresh(item) ? item : null;
 }
 
@@ -467,11 +485,14 @@ export function upsertOrderResult(info, options = {}) {
   if (!item) return null;
   item.cachedAt = options.cachedAt || Date.now();
   item.currencyId = currencyId;
-  pruneOrderCache(false);
+  const index = orderPositions(false);
   const key = getResultKey(item);
-  const index = state.orderResults.findIndex(existing => getResultKey(existing) === key);
-  if (index >= 0) state.orderResults[index] = item;
-  else state.orderResults.push(item);
+  const position = index.byKey.get(key);
+  if (position === undefined) {
+    index.byKey.set(key, index.length++);
+    state.orderResults.push(item);
+  } else state.orderResults[position] = item;
+  index.expires = Math.min(index.expires, Number(item.cachedAt) + (index.days + 1) * 86400000);
   if (options.select) state.selectedOrderResults.add(key);
   if (options.persist !== false) maintainCache(raw => writeOrders(currencyId, raw));
   return item;

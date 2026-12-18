@@ -16,7 +16,7 @@ import { loadSidebarGemPrice } from "../sidebar/gems.js";
 import {
   isPriceCardNoPrice,
   isPriceCardPriced,
-  priceCard,
+  createScanPricer,
 } from "../parsers/price.js";
 import { persistMarketObservations } from "../services/market-observations.js";
 
@@ -312,6 +312,7 @@ const { log: surplusLog, setStatus: setSurplusStatus, setProgress: setSurplusPro
     );
     state.surplusQueue = queue;
     const marketRecords = [];
+    const scanPrice = createScanPricer(marketRecords);
 
     try {
       setSurplusProgress(0, 1, "正在读取库存");
@@ -422,10 +423,7 @@ const { log: surplusLog, setStatus: setSurplusStatus, setProgress: setSurplusPro
             }
             const hash = result.marketHashName;
             if (!priceCache.has(hash)) {
-              priceCache.set(hash, priceCard(hash, queue, { includeHistory: true, persistMarketCache: false }).then(price => {
-                if (price.record) marketRecords.push(price.record);
-                return price;
-              }));
+              priceCache.set(hash, scanPrice(hash, queue));
             }
             applySurplusMarketInfo(result, await priceCache.get(hash), state.surplusGemPrice?.priceCents || 0);
             if (result.priceLookupFailed) priceFailed++;

@@ -335,3 +335,17 @@ test("cache refuses records without a known currency id", () => {
     /currencyId/
   );
 });
+
+test("large overflows preserve sequential eviction when the oldest keys are refreshed", () => {
+  const initial = createMarketCacheEnvelope(Array.from({ length: 60 }, (_, i) =>
+    makeRecord({ marketHashName: String(i), observedAt: Math.floor(i / 2) + 1 })));
+  const updates = Array.from({ length: 90 }, (_, i) =>
+    makeRecord({ marketHashName: String(i % 4 ? i + 60 : i / 4), observedAt: 100 + i }));
+  const options = { ttlMs: Infinity, maxEntries: 60 };
+  const expected = updates.reduce((cache, record) =>
+    pruneMarketCache(upsertMarketCache(cache, record), options), initial);
+  const result = upsertManyStoredMarketCache(updates, {
+    ...options, getValue: () => JSON.stringify(initial), setValue() {},
+  });
+  assert.deepEqual(result.envelope, expected);
+});

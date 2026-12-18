@@ -253,6 +253,17 @@ export function upsertManyStoredMarketCache(records, options = {}) {
 
   const { limit, cutoff } = getCacheLimits(options);
   const byKey = indexMarketRecords(loaded.envelope.records);
+  // A large scan usually displaces older records. Sort those candidates only once.
+  let oldest;
+  if (records.length > 32 && byKey.size + records.length > limit && limit > 0) {
+    let earliest = Infinity;
+    for (const record of records) {
+      if (!Number.isSafeInteger(record?.observedAt)) { earliest = -Infinity; break; }
+      earliest = Math.min(earliest, record.observedAt);
+    }
+    oldest = [...byKey].filter(([, item]) => item.observedAt < earliest)
+      .sort((a, b) => a[1].observedAt - b[1].observedAt).values();
+  }
   for (let index = 0; index < records.length; index++) {
     const key = mergeMarketRecord(byKey, records[index], options);
     if (index === 0) {
@@ -262,6 +273,11 @@ export function upsertManyStoredMarketCache(records, options = {}) {
       }
     } else if (byKey.get(key).observedAt < cutoff) {
       byKey.delete(key);
+    }
+    while (oldest && byKey.size > limit) {
+      const entry = oldest.next().value;
+      if (!entry) oldest = null;
+      else if (byKey.get(entry[0]) === entry[1]) byKey.delete(entry[0]);
     }
     trimMarketRecords(byKey, limit);
   }

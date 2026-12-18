@@ -17,7 +17,7 @@ import {
   PRICE_CARD_ERROR_KINDS,
   PRICE_CARD_OUTCOMES,
   applyPriceCardResult,
-  priceBadgeCard,
+  createScanPricer,
   predictFullSetLowerBound,
 } from "../parsers/price.js";
 
@@ -27,7 +27,6 @@ import { getBadgeModeLabel, getBadgeTargetLevel, getGameCardsUrl } from "../util
 
 import {
   getCachedOrderResult,
-  createOrderCacheIndex,
   getOrderCacheAgeDays,
   saveOrderCache,
 } from "../services/order-cache.js";
@@ -152,6 +151,7 @@ const { log, setStatus, setProgress, hideProgress } = scanStatus;
     }
 
     const marketRecords = [];
+    const scanPrice = createScanPricer(marketRecords);
     try {
       const scanModeLabel = getBadgeModeLabel(cfg.foilScanMode);
       setProgress(0, 1, "正在扫描徽章页");
@@ -166,7 +166,8 @@ const { log, setStatus, setProgress, hideProgress } = scanStatus;
 
       const getThresholdCents = () => Math.round((Number(state.cfg.threshold) || 0) * 100);
       const blacklistedAppids = new Set((cfg.blacklist || "").split(",").map(value => value.trim()));
-      let currencyId, cachedOrders, ahead;
+      let currencyId;
+      const ahead = [];
       let cursor = 0;
       const nextCandidate = async () => {
         while (cursor < badges.length && !state.stopRequested && !queue.stopped) {
@@ -177,11 +178,8 @@ const { log, setStatus, setProgress, hideProgress } = scanStatus;
             continue;
           }
           if (!b.isFoil && skipRemainingDrops(b)) continue;
-          if (!currencyId) {
-            currencyId = (await getWalletForPricing(queue)).currencyId;
-            if (cfg.skipCachedOrderResults) cachedOrders = createOrderCacheIndex();
-          }
-          const cached = cachedOrders && getCachedOrderResult(b, cachedOrders);
+          if (!currencyId) currencyId = (await getWalletForPricing(queue)).currencyId;
+          const cached = cfg.skipCachedOrderResults && getCachedOrderResult(b);
           if (!cached) return { b, index, controller: new AbortController() };
           log(
             `[${b.appid}] ${b.gameName || cached.gameName || ""}: 已缓存 ` +
@@ -194,15 +192,24 @@ const { log, setStatus, setProgress, hideProgress } = scanStatus;
         getGameCardsUrl(profileUrl, b.appid, b, { language: "english" }),
         { signal: controller.signal }
       ).catch(() => null);
+      const fillDetails = async () => {
+        while (ahead.length < concurrency && cursor < badges.length && (!ahead.length || queue.hasIdleSlot)) {
+          const next = await nextCandidate();
+          if (!next) break;
+          if (!state.skipCurrent || ahead.length) next.detail = readDetails(next);
+          ahead.push(next);
+        }
+      };
       while (true) {
         skipPricingBadge = null;
         if (state.stopRequested) { log("已手动停止", "warn"); break; }
-        const candidate = ahead || await nextCandidate();
-        ahead = null;
+        if (!ahead.length) await fillDetails();
+        const candidate = ahead.shift();
         if (!candidate) break;
         const { b, index, controller } = candidate;
         if (state.skipCurrent) {
           state.skipCurrent = false;
+          controller.abort();
           log(`[${b.appid}] 跳过 (手动)`, "warn");
           continue;
         }
@@ -217,7 +224,7 @@ const { log, setStatus, setProgress, hideProgress } = scanStatus;
             controller.abort();
           };
           skipPricingBadge = skipBadge;
-          const res = await (candidate.detail || readDetails(candidate));
+          const res = await candidate.detail;
           if (state.stopRequested) break;
           if (skippedByUser) {
             log(`[${b.appid}] ${b.gameName || ""}: 已跳过当前徽章`, "warn");
@@ -283,9 +290,8 @@ const { log, setStatus, setProgress, hideProgress } = scanStatus;
               return;
             }
 
-            const pk = await priceBadgeCard(card.marketHashName, cardQueue);
+            const pk = await scanPrice(card.marketHashName, cardQueue, !state.cfg.autoBlackEnabled);
             if (isCancelled()) return;
-            if (pk?.record) marketRecords.push(pk.record);
             const appliedPrice = applyPriceCardResult(card, pk, info.currencyId);
             if (appliedPrice.outcome === PRICE_CARD_OUTCOMES.ERROR) {
               log(
@@ -363,10 +369,7 @@ const { log, setStatus, setProgress, hideProgress } = scanStatus;
             }
           };
           const prices = scheduleBadgePrices(info.cards, concurrency, queue, isCancelled, priceOne, controller.signal);
-          if (concurrency > 1) {
-            ahead = await nextCandidate();
-            if (ahead && queue.hasIdleSlot) ahead.detail = readDetails(ahead);
-          }
+          if (concurrency > 1 && queue.hasIdleSlot) await fillDetails();
           const { complete } = await prices;
           const finishBadge = async () => {
             if (queue.stopped || state.stopRequested) return;

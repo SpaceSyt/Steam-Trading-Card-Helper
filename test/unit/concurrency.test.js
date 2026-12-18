@@ -39,6 +39,7 @@ test("badge listings continue across sets while one fallback waits and another i
 });
 
 test("HTML request concurrency uses the shared setting", () => {
+  assert.equal(getHtmlRequestConcurrency({}), 4);
   assert.equal(getHtmlRequestConcurrency({ parallelOrderPricingEnabled: false }), 1);
   assert.equal(getHtmlRequestConcurrency({
     parallelOrderPricingEnabled: true,
@@ -190,4 +191,35 @@ test("shared concurrency runner respects its worker limit", async () => {
     active--;
   });
   assert.equal(peak, 2);
+});
+
+test("a queued request uses the next free worker even when the first worker is blocked", async () => {
+  let release;
+  const slow = new Promise(resolve => { release = resolve; });
+  const pool = createRequestQueuePool(2, index => ({
+    fetch(value) { return value === "slow" ? slow : index; },
+  }));
+  const pending = pool.fetch("slow");
+  const fast = pool.fetch("fast");
+  const next = pool.fetch("next");
+  assert.equal(await fast, 1);
+  assert.equal(await next, 1);
+  release();
+  await pending;
+});
+
+test("a trailing listing can overlap the next badge without completing its own badge early", async () => {
+  let release;
+  const slow = new Promise(resolve => { release = resolve; });
+  const schedule = createBadgePriceScheduler({});
+  const queue = { fetch(card) { return card === 3 ? slow : Promise.resolve(); } };
+  const done = [];
+  const price = async (card, q) => { await q.fetch(card); done.push(card); };
+  const first = await schedule([1, 2, 3], 4, queue, () => false, price);
+  const next = await schedule([4], 4, queue, () => false, price);
+  await next.complete;
+  assert.deepEqual(done, [1, 2, 4]);
+  release();
+  await first.complete;
+  assert.deepEqual(done, [1, 2, 4, 3]);
 });

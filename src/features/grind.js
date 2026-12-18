@@ -16,7 +16,7 @@ import {
   isPriceCardError,
   isPriceCardNoPrice,
   isPriceCardPriced,
-  priceCard,
+  createScanPricer,
 } from "../parsers/price.js";
 import { persistMarketObservations } from "../services/market-observations.js";
 
@@ -436,6 +436,7 @@ const { log: grindLog, setStatus: setGrindStatus, setProgress: setGrindProgress,
     };
     state.grindQueue = { stop: stopQueues };
     const marketRecords = [];
+    const scanPrice = createScanPricer(marketRecords);
 
     try {
       if (state.processingApp) {
@@ -489,11 +490,7 @@ const { log: grindLog, setStatus: setGrindStatus, setProgress: setGrindProgress,
           );
 
           if (item.marketHashName && item.marketableCount > 0) {
-            const price = await priceCard(item.marketHashName, htmlQueue, {
-              includeHistory: true,
-              persistMarketCache: false,
-            });
-            if (price?.record) marketRecords.push(price.record);
+            const price = await scanPrice(item.marketHashName, htmlQueue);
             item.marketRecord = price.record;
             item.volume = price.record?.volume ?? null;
             if (isPriceCardPriced(price)) {

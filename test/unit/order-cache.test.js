@@ -353,3 +353,26 @@ test("runtime upsert can defer persistence for a batch checkpoint", () => {
   assert.equal(state.orderResults.length, 1);
   assert.equal(writeCount, 0);
 });
+
+test("order positions track appends, first duplicates, expiration and changed retention", () => {
+  const now = Date.now();
+  const original = Date.now;
+  try {
+    Date.now = () => now;
+    state.cfg = { ...state.cfg, orderCacheDays: 3 };
+    state.currencyContext = { currencyId: 23 };
+    const first = makeOrderResult("5", { cachedAt: now - 2 * 86400000, gameName: "old" });
+    const next = makeOrderResult("5", { gameName: "fresh" });
+    state.orderResults = [first, next];
+    assert.equal(getCachedOrderResult(first), first);
+    const foil = upsertOrderResult({ appid: "5", isFoil: true }, { persist: false });
+    assert.equal(getCachedOrderResult(foil), foil);
+    state.cfg.orderCacheDays = 1;
+    assert.equal(getCachedOrderResult(first), next);
+    Date.now = () => now + 2 * 86400000;
+    assert.equal(getCachedOrderResult(foil), null);
+    assert.equal(state.orderResults.length, 0);
+  } finally {
+    Date.now = original;
+  }
+});

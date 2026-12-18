@@ -77,7 +77,7 @@
     automaticBalancedNoWallOffset: -0.01,
     automaticAggressiveWallOffset: 0.01,
     automaticAggressiveNoWallOffset: 0.01,
-    parallelOrderPricingEnabled: false,
+    parallelOrderPricingEnabled: true,
     parallelOrderPricingConcurrency: 4,
     parallelOtherRequestsEnabled: true,
     parallelOtherRequestsConcurrency: 8,

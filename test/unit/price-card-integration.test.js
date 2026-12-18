@@ -8,6 +8,7 @@ import {
   isPriceCardError,
   isPriceCardNoPrice,
   isPriceCardPriced,
+  createScanPricer,
   priceBadgeCard,
   priceCard,
 } from "../../src/parsers/price.js";
@@ -645,5 +646,49 @@ test("AUD priceoverview keeps Steam ID 21 and rejects a different wallet's price
     const unknown = new FakeRequestQueue({});
     assert.equal((await priceCard(MARKET_HASH_NAME, unknown)).errorKind, PRICE_CARD_ERROR_KINDS.CURRENCY);
     assert.ok(unknown.calls.every(({ url }) => url.pathname === "/my/inventory/"));
+  }
+});
+
+test("scan prices keep the original observation, expire mid-scan and never replace a live refresh", async () => {
+  initializeActiveCurrency(23);
+  const observedAt = Date.now();
+  const cached = expectedRecord({ currencyId: 23, currencyCode: "CNY", lowestSellMinor: 20, medianMinor: 25, volume: 8, observedAt });
+  gmStore.set(MARKET_CACHE_STORAGE_KEY, JSON.stringify({ schemaVersion: 1, records: [
+    cached, { ...cached, source: MARKET_DATA_SOURCES.LISTING_PAGE, observedAt: observedAt + 1, lowestSellMinor: 21 },
+  ] }));
+  const queue = badgePriceQueue({ eCurrency: 23, amtMinSellOrder: 32 });
+  const observations = [];
+  const scan = createScanPricer(observations);
+  Date.now = () => observedAt + 300000;
+  const hit = await scan(MARKET_HASH_NAME, queue);
+  assert.equal(hit.lowestSellCents, 21);
+  assert.equal(hit.observedAt, observedAt + 1);
+  assert.equal(hit.volume, 8);
+  assert.deepEqual(observations, []);
+  assert.equal(queue.calls.length, 0);
+  assert.equal((await priceBadgeCard(MARKET_HASH_NAME, queue)).lowestSellCents, 32);
+  assert.equal((await scan(MARKET_HASH_NAME, queue, false)).lowestSellCents, 32);
+  Date.now = () => observedAt + 300001;
+  assert.equal((await scan(MARKET_HASH_NAME, queue)).lowestSellCents, 32);
+  assert.equal(queue.calls.length, 3);
+  assert.equal(observations.length, 2);
+  assert.deepEqual(gmWrites, []);
+});
+
+test("scan pricing rejects incomplete, future, unrelated and mismatched observations", async () => {
+  initializeActiveCurrency(23);
+  const observedAt = Date.now();
+  Date.now = () => observedAt;
+  const cached = expectedRecord({ currencyId: 23, currencyCode: "CNY", lowestSellMinor: 20, medianMinor: 25, volume: 8, observedAt });
+  for (const diff of [
+    { currencyId: 1 }, { currencyCode: "USD" }, { appid: "570" }, { marketHashName: MARKET_HASH_NAME + " (Foil)" },
+    { volume: null }, { medianMinor: null }, { lowestSellMinor: null }, { observedAt: observedAt + 1 },
+    { source: MARKET_DATA_SOURCES.PRICE_HISTORY },
+  ]) {
+    gmStore.set(MARKET_CACHE_STORAGE_KEY, JSON.stringify({ schemaVersion: 1, records: [{ ...cached, ...diff }] }));
+    const queue = badgePriceQueue({ eCurrency: 23, amtMinSellOrder: 32 });
+    const result = await createScanPricer([])(MARKET_HASH_NAME, queue);
+    assert.equal(result.lowestSellCents, 32);
+    assert.equal(queue.calls.length, 1);
   }
 });

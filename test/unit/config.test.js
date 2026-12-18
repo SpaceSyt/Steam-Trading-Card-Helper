@@ -80,7 +80,7 @@ test("new ordering, sidebar, advanced, and blacklist settings normalize safely",
   assert.equal(defaults.blacklistExpiryDays, 7);
   assert.equal(defaults.showScanCompletionColumn, true);
   assert.equal(defaults.showScanSellSetColumn, true);
-  assert.equal(defaults.parallelOrderPricingEnabled, false);
+  assert.equal(defaults.parallelOrderPricingEnabled, true);
   assert.equal(defaults.parallelOrderPricingConcurrency, 4);
   assert.equal(defaults.parallelOtherRequestsEnabled, true);
   assert.equal(defaults.parallelOtherRequestsConcurrency, 8);
@@ -95,7 +95,7 @@ test("new ordering, sidebar, advanced, and blacklist settings normalize safely",
     blacklistExpiryDays: 3.9,
     showScanCompletionColumn: false,
     showScanSellSetColumn: false,
-    parallelOrderPricingEnabled: true,
+    parallelOrderPricingEnabled: false,
     parallelOrderPricingConcurrency: 8.9,
     parallelOtherRequestsEnabled: false,
     parallelOtherRequestsConcurrency: 12.9,
@@ -109,7 +109,7 @@ test("new ordering, sidebar, advanced, and blacklist settings normalize safely",
   assert.equal(optedOut.blacklistExpiryDays, 3);
   assert.equal(optedOut.showScanCompletionColumn, false);
   assert.equal(optedOut.showScanSellSetColumn, false);
-  assert.equal(optedOut.parallelOrderPricingEnabled, true);
+  assert.equal(optedOut.parallelOrderPricingEnabled, false);
   assert.equal(optedOut.parallelOrderPricingConcurrency, 8);
   assert.equal(optedOut.parallelOtherRequestsEnabled, false);
   assert.equal(optedOut.parallelOtherRequestsConcurrency, 12);
