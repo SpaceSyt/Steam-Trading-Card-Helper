@@ -12,12 +12,9 @@ export function createTradePrices({ currencyContext, cfg = {}, onChange = () => 
   queue = createRequestQueuePool(Math.min(4, getOtherRequestConcurrency(cfg)), () => new RequestQueue(cfg.requestInterval, { cfg })),
   cache = loadMarketCache(), now = Date.now, persist = persistMarketObservations } = {}) {
   const prices = new Map();
-  const wanted = new Set();
   const observations = [];
   let active = 0;
   let stopped = false;
-  let paused;
-  let resume;
   let storageError = !cache.ok;
   let walletState = "idle";
   function readCachedPrices() {
@@ -35,15 +32,6 @@ export function createTradePrices({ currencyContext, cfg = {}, onChange = () => 
   return {
     get currencyContext() { return currencyContext; },
     get storageError() { return storageError; },
-    pause() {
-      paused ??= new Promise(resolve => { resume = resolve; });
-    },
-    beginOffer() {
-      // Both sides repopulate wanted synchronously before suspended requests resume.
-      wanted.clear();
-      resume?.();
-      paused = resume = null;
-    },
     get(item) {
       if (stopped) return { state: "missing" };
       if (!currencyContext?.verified) {
@@ -58,37 +46,15 @@ export function createTradePrices({ currencyContext, cfg = {}, onChange = () => 
         return { state: walletState };
       }
       const key = tradePriceKey(item, currencyContext.currencyId);
-      wanted.add(key);
       const existing = prices.get(key);
       if (existing && (existing.state !== "priced" || now() - existing.observedAt < TRADE_PRICE_TTL)) return existing;
       const entry = { state: "pending" };
       prices.set(key, entry);
       active++;
-      // A slot can disappear while its listing or fallback is still queued.
-      let skipped = false;
-      const itemQueue = {
-        async fetch(url, options) {
-          for (;;) {
-            let wait;
-            try {
-              return await queue.fetch(url, options, () => {
-                wait = paused;
-                skipped = !wanted.has(key);
-                return !!wait || skipped;
-              });
-            } catch (error) {
-              if (!wait || skipped || stopped) throw error;
-              // Resume the same request so a fallback can reuse its listing.
-              await wait;
-            }
-          }
-        },
-      };
-      void priceCard(item.marketHashName, itemQueue, {
+      void priceCard(item.marketHashName, queue, {
         appid: item.appid, currencyContext, persistMarketCache: false,
         requestPolicy: { base: "priceoverview", retry429: false },
       }).then(result => {
-        if (skipped) return prices.delete(key);
         const record = result.record;
         const price = record?.lowestSellMinor;
         if (result.outcome === "priced" && record?.currencyId === currencyContext.currencyId
@@ -103,7 +69,7 @@ export function createTradePrices({ currencyContext, cfg = {}, onChange = () => 
           try { storageError = !persist(observations.splice(0)).ok; }
           catch (_) { storageError = true; }
         }
-        if (!active || wanted.has(key)) onChange();
+        onChange();
       });
       return entry;
     },
@@ -112,6 +78,6 @@ export function createTradePrices({ currencyContext, cfg = {}, onChange = () => 
       for (const [key, entry] of prices) if (entry.state === "missing") prices.delete(key);
       onChange();
     },
-    stop() { stopped = true; resume?.(); queue.stop(); },
+    stop() { stopped = true; queue.stop(); },
   };
 }

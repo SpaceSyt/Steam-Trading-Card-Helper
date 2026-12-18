@@ -50,19 +50,16 @@ export function getGemSackSellerNetCents(priceCents, currencyContextOrWalletInfo
 }
 
 export function getGemValueSellerNetCents(gems, gemSackPriceCents, currencyContextOrWalletInfo) {
-  return getGemValueFromSackNet(gems, getGemSackSellerNetCents(gemSackPriceCents, currencyContextOrWalletInfo));
-}
-
-export function getGemValueFromSackNet(gems, sackNet) {
+  const sackNet = getGemSackSellerNetCents(gemSackPriceCents, currencyContextOrWalletInfo);
   if (sackNet == null) return null;
   return sackNet > 0 ? (sackNet * Math.max(0, Number(gems) || 0)) / GEM_SACK_SIZE : 0;
 }
 
 export function getGemBreakEvenBuyerPrice(gems, gemSackPriceCents, currencyContextOrWalletInfo) {
   const gemValue = getGemValueSellerNetCents(gems, gemSackPriceCents, currencyContextOrWalletInfo);
-  return getBreakEvenBuyerPriceForNet(gemValue, currencyContextOrWalletInfo);
-}
-
-export function getBreakEvenBuyerPriceForNet(gemValue, currencyContextOrWalletInfo) {
-  return gemValue == null ? null : getBuyerPriceForSellerReceive(Math.ceil(gemValue), currencyContextOrWalletInfo);
+  if (gemValue == null) return null;
+  const desiredSellerNet = Math.ceil(gemValue);
+  return desiredSellerNet > 0
+    ? getBuyerPriceForSellerReceive(desiredSellerNet, currencyContextOrWalletInfo)
+    : 0;
 }

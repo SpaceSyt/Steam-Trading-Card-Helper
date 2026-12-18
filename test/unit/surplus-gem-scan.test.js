@@ -19,7 +19,6 @@ globalThis.GM_setValue = () => {};
 const { state } = await import("../../src/state.js");
 const { getSurplusResultKey, startSurplusScan, updateSurplusSummary } = await import("../../src/features/surplus.js");
 const { loadGrindInventoryItems } = await import("../../src/features/grind.js");
-const { loadCommunityInventoryCards } = await import("../../src/services/inventory.js");
 
 function card(itemType, name, value = "") {
   return {
@@ -57,35 +56,6 @@ test("card summary describes the remaining copies and current selection", t => {
   assert.equal(text([processed]), "共 1 个徽章 · 1 种卡牌 · 已处理 3 张");
   state.cfg.surplusKeepMaxLevelCards = false;
   assert.match(text([item]), /个卡牌组 · 1 种卡牌 · 12 张不可出售/);
-});
-
-test("event processing shares inventory and filters before card and decoration lookups", async t => {
-  const previous = state.cfg;
-  state.cfg = { ...previous, surplusItemMode: "event", grindReserveCopies: 1 };
-  t.after(() => { state.cfg = previous; });
-  const descriptions = [
-    { ...card(1, "Snow Dragon"), market_fee_app: 5612210, market_hash_name: "5612210-Snow Dragon" },
-    card(2, "Snow Dragon"),
-    ...[5612210, 730].map(appid => ({
-      classid: String(appid), marketable: 1, market_hash_name: `${appid}-Blue Blizzard`,
-      tags: [{ category: "Game", internal_name: `app_${appid}` }, { category: "item_class", internal_name: "item_class_3" }],
-      owner_actions: [{ link: `GetGooValue(1, 2, ${appid}, 29, 0)` }],
-    })),
-  ];
-  const assets = descriptions.map(({ classid, instanceid }) => ({ classid, instanceid, assetid: classid, amount: "2" }));
-  const requests = [];
-  const queue = { async fetch(url) {
-    requests.push(new URL(url));
-    return { data: { success: 1, descriptions, assets, goo_value: 40 } };
-  } };
-  const snapshot = {};
-  const { groups } = await loadCommunityInventoryCards("123", queue, snapshot);
-  const { items } = await loadGrindInventoryItems("123", queue, snapshot);
-  assert.deepEqual(groups.map(group => group.appid), ["5612210"]);
-  assert.deepEqual(items.map(item => [item.appid, item.quantity]), [["5612210", 1]]);
-  assert.equal(requests.length, 2);
-  assert.equal(requests[0].pathname, "/inventory/123/753/6");
-  assert.equal(requests[1].searchParams.get("appid"), "5612210");
 });
 
 test("decoration scanning queries only types with surplus across all inventory pages", async t => {

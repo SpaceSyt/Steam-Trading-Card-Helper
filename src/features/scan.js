@@ -93,7 +93,7 @@ const { log, setStatus, setProgress, hideProgress } = scanStatus;
   export function skipCurrentBadge() {
     if (skipPricingBadge) skipPricingBadge();
     else state.skipCurrent = true;
-    log("正在跳过当前徽章…", "warn");
+    log("跳过当前徽章...", "warn");
   }
 
   export async function startScan() {
@@ -140,7 +140,7 @@ const { log, setStatus, setProgress, hideProgress } = scanStatus;
     state.queue = { stop: stopQueues };
     const profileUrl = getProfileUrl();
     if (!profileUrl) {
-      log("未找到个人资料地址", "err");
+      log("未找到 Profile URL", "err");
       stopQueues();
       state.scanning = false;
       state.queue = null;
@@ -173,7 +173,7 @@ const { log, setStatus, setProgress, hideProgress } = scanStatus;
           const index = cursor++;
           const b = badges[index];
           if (blacklistedAppids.has(String(b.appid))) {
-            log(`[${b.appid}] ${b.gameName || ""}: 已列入黑名单，跳过`, "info");
+            log(`[${b.appid}] ${b.gameName || ""}: 在游戏/AppID黑名单中, 跳过`, "info");
             continue;
           }
           if (!b.isFoil && skipRemainingDrops(b)) continue;
@@ -182,25 +182,22 @@ const { log, setStatus, setProgress, hideProgress } = scanStatus;
             if (cfg.skipCachedOrderResults) cachedOrders = createOrderCacheIndex();
           }
           const cached = cachedOrders && getCachedOrderResult(b, cachedOrders);
-          if (!cached) return { b, index, controller: new AbortController() };
+          if (!cached) return { b, index };
           log(
-            `[${b.appid}] ${b.gameName || cached.gameName || ""}: 已缓存 ` +
-            `(${getOrderCacheAgeDays(cached.cachedAt)} 天)，跳过`,
+            `[${b.appid}] ${b.gameName || cached.gameName || ""}: 订购缓存内已有结果 ` +
+            `(${getOrderCacheAgeDays(cached.cachedAt)} 天)，跳过扫描`,
             "info"
           );
         }
       };
-      const readDetails = ({ b, controller }) => queue.fetch(
-        getGameCardsUrl(profileUrl, b.appid, b, { language: "english" }),
-        { signal: controller.signal }
-      ).catch(() => null);
+      const readDetails = b => queue.fetch(getGameCardsUrl(profileUrl, b.appid, b, { language: "english" })).catch(() => null);
       while (true) {
         skipPricingBadge = null;
         if (state.stopRequested) { log("已手动停止", "warn"); break; }
         const candidate = ahead || await nextCandidate();
         ahead = null;
         if (!candidate) break;
-        const { b, index, controller } = candidate;
+        const { b, index } = candidate;
         if (state.skipCurrent) {
           state.skipCurrent = false;
           log(`[${b.appid}] 跳过 (手动)`, "warn");
@@ -211,29 +208,24 @@ const { log, setStatus, setProgress, hideProgress } = scanStatus;
 
         const reportError = e => log(`[${b.appid}] ${b.gameName || ""}: 出错 ${e?.error || e?.status || JSON.stringify(e)}`, "err");
         try {
-          let skippedByUser = false;
-          const skipBadge = () => {
-            skippedByUser = true;
-            controller.abort();
-          };
-          skipPricingBadge = skipBadge;
-          const res = await (candidate.detail || readDetails(candidate));
+          const res = await (candidate.detail || readDetails(b));
           if (state.stopRequested) break;
-          if (skippedByUser) {
+          if (state.skipCurrent) {
+            state.skipCurrent = false;
             log(`[${b.appid}] ${b.gameName || ""}: 已跳过当前徽章`, "warn");
             continue;
           }
           if (!res) {
-            log(`[${b.appid}] ${b.gameName || ""}: 卡牌页加载失败（网络错误）`, "warn");
+            log(`[${b.appid}] ${b.gameName || ""}: 拉取 gamecards 网络错误`, "warn");
             continue;
           }
           if (!res.text) {
-            log(`[${b.appid}] ${b.gameName || ""}: 未读到卡牌页内容`, "warn");
+            log(`[${b.appid}] ${b.gameName || ""}: 拉取 gamecards 失败`, "warn");
             continue;
           }
           // skip non-trading-card badges
           if (!res.text.includes('badge_card_set_card')) {
-            log(`[${b.appid}] ${b.gameName || ""}: 没有卡组，跳过`, "info");
+            log(`[${b.appid}] ${b.gameName || ""}: 无卡牌套组 (可能是社区徽章)`, "info");
             continue;
           }
 
@@ -255,14 +247,18 @@ const { log, setStatus, setProgress, hideProgress } = scanStatus;
             continue;
           }
 
-          log(`[${b.appid}] ${info.gameName} ${scanModeLabel} Lv${info.level}/${info.targetLevel} 缺 ${info.need}/${info.totalInSet} 张，正在查价…`);
+          log(`[${b.appid}] ${info.gameName} ${scanModeLabel} Lv${info.level}/${info.targetLevel} 缺 ${info.need}/${info.totalInSet} 张, 正在查价...`);
 
           // Phase 3: price each card type
           let setCostCents = 0;
           let fullSetCostCents = 0;
           let level5CostCents = 0;
           const setsToTarget = Math.max(0, info.targetLevel - info.level);
-          const isCancelled = () => controller.signal.aborted || queue.stopped || state.stopRequested;
+          let thresholdSkip = false;
+          let skippedByUser = false;
+          const skipBadge = () => { skippedByUser = true; };
+          skipPricingBadge = skipBadge;
+          const isCancelled = () => thresholdSkip || skippedByUser || queue.stopped || state.stopRequested;
           const pricedCards = [];
           let noPriceDataCount = 0;
           let failedPriceCount = 0;
@@ -270,11 +266,11 @@ const { log, setStatus, setProgress, hideProgress } = scanStatus;
           const priceOne = async (card, cardQueue) => {
             if (isCancelled()) return;
             if (!card.marketHashName) {
-              log(`  ⚠ "${card.name}" 缺少市场物品名，无法查价`, "warn");
+              log(`  ⚠ 卡牌 "${card.name}" 无 market hash name，保留为缺价`, "warn");
               applyPriceCardResult(card, {
                 outcome: PRICE_CARD_OUTCOMES.ERROR,
                 errorKind: PRICE_CARD_ERROR_KINDS.INVALID_INPUT,
-                errorMessage: "缺少市场物品名",
+                errorMessage: "缺少 market_hash_name",
                 httpStatus: null,
                 record: null,
                 currencyId: info.currencyId,
@@ -290,14 +286,15 @@ const { log, setStatus, setProgress, hideProgress } = scanStatus;
             const appliedPrice = applyPriceCardResult(card, pk, info.currencyId);
             if (appliedPrice.outcome === PRICE_CARD_OUTCOMES.ERROR) {
               log(
-                `  ⚠ "${card.name}" 查价失败（${describePriceCardError(appliedPrice)}），记为缺价`,
+                `  ⚠ 卡牌 "${card.name}" (market: ${card.marketHashName}) ` +
+                `${describePriceCardError(appliedPrice)}，保留为缺价`,
                 "warn"
               );
               failedPriceCount++;
               return;
             }
             if (appliedPrice.outcome === PRICE_CARD_OUTCOMES.NO_PRICE) {
-              log(`  ⚠ "${card.name}" 暂无报价`, "warn");
+              log(`  ⚠ 卡牌 "${card.name}" Steam 未返回可用价格，保留为缺价`, "warn");
               noPriceDataCount++;
               return;
             }
@@ -317,8 +314,8 @@ const { log, setStatus, setProgress, hideProgress } = scanStatus;
 
             const hasIncompletePricing = noPriceDataCount + failedPriceCount > 0;
             if (!hasIncompletePricing && fullSetCostCents > getThresholdCents()) {
-              log(`  → 已查 ${pricedCards.length}/${info.totalInSet}，累计 ${formatMoney(fullSetCostCents)} > ${formatMoney(getThresholdCents())}，跳过`, "info");
-              controller.abort();
+              log(`  → 已查${pricedCards.length}/${info.totalInSet}张, 全套 ${formatMoney(fullSetCostCents)} > ${formatMoney(getThresholdCents())}，跳过`, "info");
+              thresholdSkip = true;
               return;
             }
 
@@ -354,32 +351,33 @@ const { log, setStatus, setProgress, hideProgress } = scanStatus;
                   if (added.ok) {
                     blacklistedAppids.add(String(b.appid));
                     log(
-                      `  → 已自动加入黑名单，预计全套 ${formatMoney(prediction.predictedCents)} > ` +
+                      `  → 价格预测自动加入游戏黑名单: ` +
+                      `预测全套≥${formatMoney(prediction.predictedCents)} > ` +
                       formatMoney(predictionAutoBlacklistCents),
                       "info"
                     );
                   } else {
-                    log(`  → 自动加入黑名单失败：${describeBlacklistWriteError(added)}`, "warn");
+                    log(`  → 自动加入游戏黑名单失败: ${describeBlacklistWriteError(added)}`, "warn");
                   }
                 }
-                controller.abort();
+                thresholdSkip = true;
                 return;
               }
             }
           };
-          const prices = scheduleBadgePrices(info.cards, concurrency, queue, isCancelled, priceOne, controller.signal);
+          const prices = scheduleBadgePrices(info.cards, concurrency, queue, isCancelled, priceOne);
           if (concurrency > 1) {
             ahead = await nextCandidate();
-            if (ahead && queue.hasIdleSlot) ahead.detail = readDetails(ahead);
+            if (ahead && queue.hasIdleSlot) ahead.detail = readDetails(ahead.b);
           }
           const { complete } = await prices;
-          const finishBadge = async () => {
+          const finishBadge = () => {
             if (queue.stopped || state.stopRequested) return;
             if (skippedByUser) {
               log(`[${b.appid}] ${info.gameName}: 已跳过当前徽章`, "warn");
               return;
             }
-            if (controller.signal.aborted) return;
+            if (thresholdSkip) return;
 
             info.noPriceDataCount = noPriceDataCount;
             info.failedPriceCount = failedPriceCount;
@@ -400,23 +398,19 @@ const { log, setStatus, setProgress, hideProgress } = scanStatus;
               });
               if (added.ok) {
                 blacklistedAppids.add(String(b.appid));
-                log(`  → 已自动加入黑名单，全套 ${formatMoney(fullSetCostCents)} > ${formatMoney(autoBlCents)}`, "info");
+                log(`  → 自动加入游戏黑名单: 全套 ${formatMoney(fullSetCostCents)} > ${formatMoney(autoBlCents)}`, "info");
                 return;
               }
-              log(`  → 自动加入黑名单失败：${describeBlacklistWriteError(added)}`, "warn");
+              log(`  → 自动加入游戏黑名单失败: ${describeBlacklistWriteError(added)}`, "warn");
             }
 
             if (!info.hasIncompletePricing && fullSetCostCents > getThresholdCents()) {
-              log(`  → 全套超出上限（${formatMoney(fullSetCostCents)} > ${formatMoney(getThresholdCents())}），跳过`, "info");
+              log(`  → 整套卡牌价格已大于上限(${formatMoney(fullSetCostCents)} > ${formatMoney(getThresholdCents())})，跳过`, "info");
               return;
             }
 
             state.results.push(info);
             renderGameRow(info);
-            if (state.results.length % 10 === 0) {
-              if (await saveOrderCache()) log("缓存项已变更，请重新查价", "warn");
-              renderOrderResults();
-            }
             if (info.hasIncompletePricing) {
               log(
                 `[${b.appid}] ${info.gameName}: 缺价 ` +
@@ -453,7 +447,7 @@ const { log, setStatus, setProgress, hideProgress } = scanStatus;
       await Promise.all(Array.from(pendingBadges.values(), badge => badge.finished));
       persistMarketObservations(marketRecords);
       try {
-        if (state.results.length > 0 && await saveOrderCache()) log("缓存项已变更，请重新查价", "warn");
+        if (state.results.length > 0) saveOrderCache();
       } catch (error) {
         log(`订购缓存保存失败: ${error?.message || error}`, "warn");
       }
@@ -479,7 +473,7 @@ const { log, setStatus, setProgress, hideProgress } = scanStatus;
     if (state.scanning) {
       state.stopRequested = true;
       state.queue?.stop();
-      log("正在停止扫描…", "warn");
+      log("已请求停止...", "warn");
 
       _stopTimeout = setTimeout(() => {
         if (state.scanning) {

@@ -139,33 +139,6 @@ test("skipping a priceoverview retry keeps its remaining 429 cooldown for the ne
   queue.stop();
 });
 
-test("discarding a waiting quote preserves the full overview window for its replacement", async () => {
-  const timers = new ManualTimers();
-  for (let i = 0; i < 20; i++) assert.equal(reservePriceOverviewRequest(0), 0);
-  const calls = [];
-  const queue = createQueue({ timers, fetchImpl: async url => {
-    calls.push([url, timers.now()]);
-    return response(200);
-  } });
-  let discarded = false;
-  const old = capture(queue.fetch(PRICE_URL, {}, () => discarded));
-  await flushUntil(() => queue.cooling, "old quote waiting");
-  discarded = true;
-  timers.advanceBy(250);
-  assert.equal((await old).status, "rejected");
-  const replacement = PRICE_URL + "&current=1";
-  const next = queue.fetch(replacement);
-  await flushUntil(() => queue.cooling, "new quote waiting");
-  timers.advanceBy(59749);
-  await flushUntil(() => timers.pendingCount > 0, "last cooldown tick");
-  assert.equal(calls.length, 0);
-  timers.advanceBy(1);
-  await next;
-  assert.deepEqual(calls, [[replacement, 60000]]);
-  assert.equal(getPriceOverviewRateState(timers.now()).count, 1);
-  queue.stop();
-});
-
 test("a scoped stop predicate ignores another feature's stop flag", async () => {
   const state = {
     stopRequested: false,

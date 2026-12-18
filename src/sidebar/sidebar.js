@@ -100,7 +100,7 @@ import { isPriceOverviewProbeBlocked, updateAllActionStates } from "../ui/action
       ? getGemBreakEvenBuyerPrice(10, gemPrice.priceCents)
       : 0;
     const breakEvenTitle = breakEven10
-      ? `按每袋税后 ${formatMoney(gemSackNetCents)} 折算，卖出所得相当于 10 宝石时的买家支付价`
+      ? `按宝石袋税后到手 ${formatMoney(gemSackNetCents)} 折算，为达到 10 宝石价值所需的理论买家支付价`
       : "暂无宝石袋市场价格";
     setSidebarText(
       "stch-sidebar-grind-threshold",

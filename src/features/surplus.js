@@ -42,10 +42,10 @@ import {
   getHtmlRequestConcurrency,
   runWithConcurrency,
 } from "../utils/concurrency.js";
-import { appendInventoryTileText, createInventoryTile, renderInventoryTiles, selectInventoryTiles, createFrameScheduler } from "../utils/dom.js";
-import { countSelected, getInventoryResultKey as getSurplusResultKey } from "../utils/selection.js";
+import { appendInventoryTileText, createInventoryTile, renderInventoryTiles, createFrameScheduler } from "../utils/dom.js";
+import { countSelected, getInventoryResultKey as getSurplusResultKey, pruneSelection, setItemsSelected } from "../utils/selection.js";
 import { processingModeIncludesCards } from "../services/processing-mode.js";
-import { shouldRefreshProcessing, syncProcessingView } from "../ui/processing-view.js";
+import { syncProcessingView } from "../ui/processing-view.js";
 
 const { log: surplusLog, setStatus: setSurplusStatus, setProgress: setSurplusProgress, hideProgress: hideSurplusProgress } = surplusStatus;
 
@@ -155,9 +155,8 @@ const { log: surplusLog, setStatus: setSurplusStatus, setProgress: setSurplusPro
   }
 
   export function setAllVisibleSurplusSelection(selected) {
-    const visible = getVisibleSurplusResults();
-    selectInventoryTiles(visible, state.selectedSurplusResults, getSurplusResultKey, selected);
-    updateSurplusSummary(visible);
+    setItemsSelected(state.selectedSurplusResults, getVisibleSurplusResults().filter(item => !item.processed), getSurplusResultKey, selected);
+    renderSurplusResults();
   }
 
   function sortSurplusResults() {
@@ -207,7 +206,7 @@ const { log: surplusLog, setStatus: setSurplusStatus, setProgress: setSurplusPro
     updateSurplusActionState();
   });
 
-  export function renderSurplusResults(changed, previous) {
+  export function renderSurplusResults() {
     const list = document.getElementById("stch-surplus-list");
     if (!list) return;
     enableTileDragSelection(list, {
@@ -220,6 +219,7 @@ const { log: surplusLog, setStatus: setSurplusStatus, setProgress: setSurplusPro
     });
 
     const visible = getVisibleSurplusResults();
+    pruneSelection(state.selectedSurplusResults, visible.filter(item => !item.processed), getSurplusResultKey);
     renderInventoryTiles(list, visible, state.selectedSurplusResults, getSurplusResultKey, (result, key) => {
       const volumeZero = result.volume === 0;
       const label = result.cardName || result.marketHashName;
@@ -229,9 +229,9 @@ const { log: surplusLog, setStatus: setSurplusStatus, setProgress: setSurplusPro
           ? result.isUnlimitedLevelBadge
             ? `特卖徽章 Lv${result.level}（Lv1 后可处理多余卡牌）`
             : `徽章 Lv${result.level}/${result.targetLevel}`
-          : "满级卡牌不保留",
+          : "未预留满级卡牌",
         result.keepMaxLevelCards
-          ? `库存 ${result.inventoryCount}，保留 ${result.reservedCount}，多余 ${result.surplusCount}`
+          ? `库存 ${result.inventoryCount}，预留 ${result.reservedCount}，多余 ${result.surplusCount}`
           : `库存 ${result.inventoryCount}`,
         `可出售 ${result.marketableCount}`,
         result.volume === 0
@@ -264,7 +264,7 @@ const { log: surplusLog, setStatus: setSurplusStatus, setProgress: setSurplusPro
       appendInventoryTileText(tile, "div", "stch-inv-name", label || "未知卡牌");
 
       return tile;
-    }, changed, previous);
+    });
 
     updateSurplusSummary(visible);
     updateSurplusActionState();
@@ -325,12 +325,12 @@ const { log: surplusLog, setStatus: setSurplusStatus, setProgress: setSurplusPro
       }
 
       if (groups.length === 0) {
-        if (cfg.surplusItemMode !== "event") surplusLog("库存中没有集换式卡牌", "warn");
+        surplusLog("库存中没有检测到集换式卡牌", "warn");
         return;
       }
 
       surplusLog(
-        `库存 ${inventory.totalInventoryCount || inventory.totalAssetsSeen} 件，` +
+        `库存读取完成：库存 ${inventory.totalInventoryCount || inventory.totalAssetsSeen} 件，` +
         `卡牌 ${inventory.totalCards} 张，${inventory.cardTypeCount} 种，` +
         `${groups.length} 个${state.cfg.surplusKeepMaxLevelCards ? "徽章候选" : "卡牌组"}`,
         "ok"
@@ -377,7 +377,7 @@ const { log: surplusLog, setStatus: setSurplusStatus, setProgress: setSurplusPro
           } finally {
             completed++;
             setSurplusProgress(completed, groups.length);
-            if (fullyReserved && shouldRefreshProcessing(completed)) renderSurplusResults();
+            if (completed === 1 || completed % 5 === 0) renderSurplusResults();
           }
         }
       );
@@ -431,11 +431,12 @@ const { log: surplusLog, setStatus: setSurplusStatus, setProgress: setSurplusPro
             if (result.priceLookupFailed) priceFailed++;
             if (result.volume === 0) zeroVolume++;
             priceCompleted++;
-            if (shouldRefreshProcessing(priceCompleted)) renderSurplusResults();
+            if (priceCompleted === 1 || priceCompleted % 5 === 0) renderSurplusResults();
           }
         );
 
         sortSurplusResults();
+        renderSurplusResults();
       }
 
       if (state.surplusStopRequested) {
@@ -471,6 +472,6 @@ const { log: surplusLog, setStatus: setSurplusStatus, setProgress: setSurplusPro
     if (!state.surplusScanning) return;
     state.surplusStopRequested = true;
     state.surplusQueue?.stop();
-    surplusLog("正在停止检测…", "warn");
+    surplusLog("已请求停止检测", "warn");
     updateSurplusActionState();
   }

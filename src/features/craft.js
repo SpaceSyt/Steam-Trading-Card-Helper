@@ -84,8 +84,8 @@ const { log: craftLog, setStatus: setCraftStatus, setProgress: setCraftProgress,
       const empty = document.createElement("div");
       empty.className = "stch-game-row";
       empty.textContent = state.craftScanning
-        ? "正在查找可合成的徽章…"
-        : "尚未扫描徽章";
+        ? "正在读取可合成徽章..."
+        : "尚未扫描可合成徽章";
       list.appendChild(empty);
       updateCraftSummary();
       updateCraftActionState();
@@ -166,8 +166,8 @@ const { log: craftLog, setStatus: setCraftStatus, setProgress: setCraftProgress,
         : Math.max(0, Math.min(result.maxCraftable, result.craftCount || 0));
       countInput.value = String(displayedCraftCount);
       countInput.title = state.cfg.craftMode === "max"
-        ? "一次合成所有可用套数"
-        : "输入合成次数";
+        ? "一次提交当前可合成最大次数"
+        : "输入本次要逐级合成的次数";
       countInput.disabled = state.craftScanning
         || state.craftActionRunning
         || state.surplusActionRunning
@@ -322,7 +322,7 @@ const { log: craftLog, setStatus: setCraftStatus, setProgress: setCraftProgress,
           seen.add(key);
           if (blacklist.has(String(candidate.appid))) {
             craftLog(
-              `[${candidate.appid}] ${candidate.gameName}: 已列入黑名单，跳过`,
+              `[${candidate.appid}] ${candidate.gameName}: 位于游戏/AppID黑名单，跳过`,
               "info"
             );
             continue;
@@ -331,7 +331,7 @@ const { log: craftLog, setStatus: setCraftStatus, setProgress: setCraftProgress,
         }
 
         craftLog(
-          `徽章页 ${page}: 找到 ${pageCandidates.length} 个可合成徽章`,
+          `徽章页 ${page}: 找到 ${pageCandidates.length} 个可合成入口`,
           "info"
         );
         const nextLink = doc.querySelector(
@@ -345,7 +345,7 @@ const { log: craftLog, setStatus: setCraftStatus, setProgress: setCraftProgress,
         return;
       }
       if (candidates.length === 0) {
-        craftLog("暂无可合成的徽章", "warn");
+        craftLog("没有找到可立即合成的徽章", "warn");
         return;
       }
 
@@ -370,7 +370,7 @@ const { log: craftLog, setStatus: setCraftStatus, setProgress: setCraftProgress,
           );
           if (result.maxCraftable <= 0) {
             craftLog(
-              `[${candidate.appid}] ${candidate.gameName}: 已无法合成，跳过`,
+              `[${candidate.appid}] ${candidate.gameName}: 页面已不可合成，跳过`,
               "warn"
             );
             return;
@@ -427,8 +427,8 @@ const { log: craftLog, setStatus: setCraftStatus, setProgress: setCraftProgress,
     return showConfirmation({
       title: "确认批量合成徽章",
       confirmLabel: "开始合成",
-      summaryHtml: `合成 <b>${plan.length}</b> 个徽章，共 <b>${totalLevels}</b> 次 · 预计增加 <b>${totalLevels * 100}</b> XP · <b>${craftMode === "max" ? "一次升满" : "逐级升级"}</b>`,
-      note: "无法确认结果时会停止合成。",
+      summaryHtml: `游戏 <b>${plan.length}</b> 个 · 合成 <b>${totalLevels}</b> 次 · 预计增加 <b>${totalLevels * 100}</b> XP · 模式 <b>${craftMode === "max" ? "一次升满" : "逐级升级"}</b>`,
+      note: "合成结果不明时停止。",
     }, list => {
       plan.forEach(item => {
         const row = document.createElement("div");
@@ -449,11 +449,11 @@ const { log: craftLog, setStatus: setCraftStatus, setProgress: setCraftProgress,
     const profileUrl = getProfileUrl();
     const sessionId = getSessionId();
     if (!profileUrl) throw new Error("未找到 Steam 个人资料地址");
-    if (!sessionId) throw new Error("无法读取 Steam 登录信息，请刷新页面");
+    if (!sessionId) throw new Error("未找到 Steam sessionid");
 
     const requestedLevels = Math.max(1, parseInt(levels, 10) || 1);
     if (requestedLevels > result.maxCraftable) {
-      throw new Error("合成次数超过 Steam 上限");
+      throw new Error("合成次数超过 Steam 当前允许的最大值");
     }
 
     const body = new URLSearchParams({
@@ -595,13 +595,13 @@ const { log: craftLog, setStatus: setCraftStatus, setProgress: setCraftProgress,
               uncertain = true;
               state.craftStopRequested = true;
               craftLog(
-                "Steam 可能已完成合成。已停止后续合成，请刷新或重新扫描核对等级。",
+                "请求可能已经被 Steam 执行，已停止后续合成；请刷新或重新扫描确认实际等级",
                 "warn"
               );
             } else if (error.status === 429) {
               state.craftStopRequested = true;
               craftLog(
-                "Steam 限流（429），已停止合成。请等 30 分钟再试。",
+                "Steam 返回 429，已停止后续合成；建议等待至少半小时或者更换 IP 后再继续",
                 "warn"
               );
             }
@@ -637,7 +637,7 @@ const { log: craftLog, setStatus: setCraftStatus, setProgress: setCraftProgress,
       }
 
       if (state.craftStopRequested && !uncertain) {
-        craftLog("已停止合成", "warn");
+        craftLog("已按请求停止后续合成", "warn");
       }
       craftLog(
         `批量合成结束：成功 ${completedLevels}/${totalLevels} 次，失败 ${failedGames} 个游戏`,
@@ -659,8 +659,8 @@ const { log: craftLog, setStatus: setCraftStatus, setProgress: setCraftProgress,
     state.craftQueue?.stop();
     craftLog(
       state.craftActionRunning
-        ? "本次合成结束后停止"
-        : "正在停止扫描…",
+        ? "已请求停止，将在当前合成请求结束后停止"
+        : "已请求停止扫描",
       "warn"
     );
     updateCraftActionState();

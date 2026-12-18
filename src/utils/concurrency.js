@@ -39,7 +39,7 @@ export function createRequestQueuePool(concurrency, createQueue) {
       if (!target.queue) target.queue = createQueue(target.index);
       const send = () => {
         if (stopped || isCancelled?.()) throw { status: 0, error: stopped ? "stopped" : "skipped" };
-        return target.queue.fetch(url, options, isCancelled);
+        return target.queue.fetch(url, options);
       };
       target.pending++;
       const request = (target.tail || Promise.resolve()).then(send, send);
@@ -67,7 +67,7 @@ export async function runWithConcurrency(items, concurrency, operation) {
 
 export function createBadgePriceScheduler(overviewQueue) {
   let overviewTail = Promise.resolve();
-  return async function scanListings(cards, concurrency, htmlQueue, isCancelled, priceOne, signal) {
+  return async function scanListings(cards, concurrency, htmlQueue, isCancelled, priceOne) {
     const jobs = [];
     let failure;
     let settled = 0;
@@ -75,10 +75,7 @@ export function createBadgePriceScheduler(overviewQueue) {
       if (isCancelled()) return releaseListing();
       const cardQueue = {
         fetch(url, options) {
-          if (options?.requestPolicy !== "priceoverview") {
-            return htmlQueue.fetch(url, { ...options, signal }, isCancelled);
-          }
-          if (isCancelled()) return Promise.reject({ status: 0, error: "skipped" });
+          if (options?.requestPolicy !== "priceoverview") return htmlQueue.fetch(url, options, isCancelled);
           releaseListing();
           const response = overviewTail.then(() => {
             if (isCancelled()) throw { status: 0, error: "skipped" };

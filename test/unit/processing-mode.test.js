@@ -12,9 +12,6 @@ test("processing modes map to card and decoration pipelines", () => {
   assert.equal(normalizeProcessingMode("invalid"), "card");
   assert.equal(processingModeIncludesCards("all"), true);
   assert.equal(processingModeIncludesCards("card"), true);
-  assert.equal(normalizeProcessingMode("event"), "event");
-  assert.equal(processingModeIncludesCards("event"), true);
-  assert.deepEqual(getProcessingDecorationCategories("event"), ["background", "emoticon"]);
   assert.equal(processingModeIncludesCards("decoration"), false);
   assert.equal(processingModeIncludesDecorations("all"), true);
   assert.equal(processingModeIncludesDecorations("card"), false);

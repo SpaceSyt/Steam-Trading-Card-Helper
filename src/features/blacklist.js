@@ -235,7 +235,7 @@ export function findExpiredBlacklistEntries(expiryDays, now = Date.now()) {
       header.appendChild(createTextSpan("stch-bl-fixed-col", ""));
       header.appendChild(createTextSpan("stch-bl-source", "来源"));
       const priceHeader = createTextSpan("stch-bl-price", "单套价格");
-      priceHeader.title = "绿色表示全部查到实价，黄色表示含预测或估价";
+      priceHeader.title = "绿色：完整查价且无估算\n黄色：提前预测跳过或价格包含估算";
       header.appendChild(priceHeader);
       header.appendChild(createTextSpan("stch-bl-days", "天数"));
       header.appendChild(createTextSpan("stch-bl-cb-hd", ""));
@@ -269,7 +269,7 @@ export function findExpiredBlacklistEntries(expiryDays, now = Date.now()) {
           priceCell.title = priceEntry.accuracy === "exact"
             ? "完整查价"
             : priceEntry.reason === "prediction"
-              ? "预计超出上限，已跳过"
+              ? "提前预测后跳过"
               : "价格包含中位价或缺价估算";
         }
         row.appendChild(priceCell);

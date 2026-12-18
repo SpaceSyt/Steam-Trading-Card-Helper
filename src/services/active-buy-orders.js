@@ -7,7 +7,7 @@ function positiveInteger(value) {
   return Number.isSafeInteger(number) && number > 0 ? number : null;
 }
 
-export function parseActiveBuyOrdersResponse({ data, dataUpdatedAt = Date.now() } = {}, { currencyContext, seen = new Set() } = {}) {
+export function parseActiveBuyOrdersResponse({ data } = {}, { currencyContext, seen = new Set() } = {}) {
   if (data?.eResult !== 1 || !Number.isSafeInteger(data.cTotal) || data.cTotal < 0
     || !Array.isArray(data.rgItems) || data.rgItems.length > data.cTotal) {
     throw new Error("Steam 未返回现有订购单");
@@ -34,16 +34,7 @@ export function parseActiveBuyOrdersResponse({ data, dataUpdatedAt = Date.now() 
       || (description?.market_hash_name != null && description.market_hash_name !== marketHashName)) {
       diagnostics.push({ orderId, appid, marketHashName });
     } else {
-      const typicalMinor = item.recent_price_currency === order.wallet_currency
-        && positiveInteger(description?.appid) === Number(appid)
-        && description.market_hash_name === marketHashName
-        && (order.bucket_id == null || order.bucket_id === marketHashName)
-        && (order.market_bucket_id == null || order.market_bucket_id === description.market_bucket_id)
-        && positiveInteger(item.recent_price);
       orders.push({
-        ...(typicalMinor && Number.isSafeInteger(dataUpdatedAt) && dataUpdatedAt > 0 && dataUpdatedAt <= Date.now()
-          ? { typical: { minor: typicalMinor, currencyId: order.wallet_currency, observedAt: dataUpdatedAt } }
-          : {}),
         orderId, appid, marketHashName, remainingQuantity, unitPriceMinor, frozenMinor,
         displayName: description?.name || marketHashName,
         gameName: description?.tags?.find(tag => tag.category === "Game")?.localized_tag_name || "",
@@ -70,7 +61,6 @@ export function aggregateActiveBuyOrders(orders) {
         gameName: order.gameName || "",
         imageUrl: order.imageUrl || "",
         listingUrl: order.listingUrl || "",
-        typical: order.typical,
         orders: [],
         orderCount: 0,
         remainingQuantity: 0,
@@ -79,11 +69,6 @@ export function aggregateActiveBuyOrders(orders) {
         maxPriceMinor: null,
       };
       groups.set(key, group);
-    }
-    if (group.typical) {
-      if (group.typical.minor !== order.typical?.minor || group.typical.currencyId !== order.typical.currencyId) {
-        group.typical = undefined;
-      } else if (order.typical.observedAt < group.typical.observedAt) group.typical = order.typical;
     }
     group.orders.push(order);
     group.orderCount += 1;

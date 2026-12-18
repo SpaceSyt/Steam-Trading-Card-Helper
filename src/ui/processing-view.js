@@ -1,10 +1,5 @@
 import { state } from "../state.js";
 
-export function shouldRefreshProcessing(count) {
-  return (count === 1 || count % 5 === 0)
-    && document.getElementById("stch-tab-surplus")?.classList.contains("active");
-}
-
 export function syncProcessingView() {
   const root = document.getElementById("stch-processing-list");
   const empty = document.getElementById("stch-processing-empty");
@@ -15,7 +10,7 @@ export function syncProcessingView() {
       empty.textContent = state.surplusScanning || state.grindScanning
         ? "正在检测物品..."
         : state.surplusResults.length || state.grindResults.length
-          ? "没有符合条件的物品"
+          ? "当前筛选下没有物品"
           : "尚未检测到物品";
     }
   }

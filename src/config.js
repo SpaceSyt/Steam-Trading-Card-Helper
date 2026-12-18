@@ -24,12 +24,10 @@
   });
 
   export const SELL_AUTOMATIC_PRICE_STRATEGY_CONFIG = Object.freeze({
+    instant: { wallOffsetKey: "sellInstantOffset", noWallOffsetKey: "sellInstantOffset" },
     follow: { wallOffsetKey: "sellFollowOffset", noWallOffsetKey: "sellFollowOffset" },
     conservative: { anchorKey: "sellConservativeAnchor", wallOffsetKey: "sellConservativeOffset", noWallOffsetKey: "sellConservativeOffset" },
   });
-  const MANUAL_PRICE_SOURCES = ["lowest", "highest"];
-  export const BUY_PRICE_SOURCES = [...MANUAL_PRICE_SOURCES, ...Object.keys(AUTOMATIC_PRICE_STRATEGY_CONFIG)];
-  export const SELL_PRICE_SOURCES = [...MANUAL_PRICE_SOURCES, ...Object.keys(SELL_AUTOMATIC_PRICE_STRATEGY_CONFIG)];
   function strategyConfig(sell) {
     return sell ? SELL_AUTOMATIC_PRICE_STRATEGY_CONFIG : AUTOMATIC_PRICE_STRATEGY_CONFIG;
   }
@@ -93,6 +91,9 @@
     surplusKeepMaxLevelCards: true,
     surplusSellPriceSource: "lowest",
     surplusSellPriceAdjustment: 0,
+    sellAutomaticPricingEnabled: false,
+    sellAutomaticPriceStrategy: "follow",
+    sellInstantOffset: 0,
     sellFollowOffset: -0.01,
     sellConservativeAnchor: "bottom",
     sellConservativeOffset: 0,
@@ -133,12 +134,7 @@
       ? currencyId
       : defaults.currencyId;
     merged.automaticPricingEnabled = merged.automaticPricingEnabled === true;
-    if (!MANUAL_PRICE_SOURCES.includes(merged.orderPriceSource)) merged.orderPriceSource = "lowest";
-    const sellSource = saved.sellAutomaticPricingEnabled === true
-      ? saved.sellAutomaticPriceStrategy : merged.surplusSellPriceSource;
-    if (sellSource === "instant") merged.surplusSellPriceSource = "highest";
-    else if (saved.sellAutomaticPricingEnabled === true) merged.surplusSellPriceSource = normalizeStrategy(sellSource, true);
-    else if (!SELL_PRICE_SOURCES.includes(sellSource)) merged.surplusSellPriceSource = "lowest";
+    merged.sellAutomaticPricingEnabled = merged.sellAutomaticPricingEnabled === true;
     merged.parallelOrderPricingEnabled = merged.parallelOrderPricingEnabled === true;
     merged.parallelOtherRequestsEnabled = merged.parallelOtherRequestsEnabled !== false;
     merged.showAdvancedSettings = merged.showAdvancedSettings === true;
@@ -164,7 +160,9 @@
     merged.parallelOtherRequestsConcurrency = Number.isFinite(parallelOtherRequestsConcurrency)
       ? Math.min(20, Math.max(1, Math.floor(parallelOtherRequestsConcurrency)))
       : defaults.parallelOtherRequestsConcurrency;
-    merged.automaticPriceStrategy = normalizeStrategy(merged.automaticPriceStrategy, false);
+    for (const key of ["automaticPriceStrategy", "sellAutomaticPriceStrategy"]) {
+      merged[key] = normalizeStrategy(merged[key], key === "sellAutomaticPriceStrategy");
+    }
     for (const key of [
       "priceAdjustment",
       "surplusSellPriceAdjustment",
@@ -196,10 +194,12 @@
   }
 
   export function getActiveOrderPricingProfile(cfg = DEFAULT_CONFIG, automaticDraft = null, sell = false) {
-    const source = sell ? cfg.surplusSellPriceSource : cfg.orderPriceSource;
-    if (sell && source === "highest") return { automatic: false, priceSource: source, adjustment: 0 };
-    if (sell ? Object.hasOwn(SELL_AUTOMATIC_PRICE_STRATEGY_CONFIG, source) : cfg.automaticPricingEnabled) {
-      const priceSource = sell ? source : normalizeStrategy(cfg.automaticPriceStrategy, false);
+    const enabledKey = sell ? "sellAutomaticPricingEnabled" : "automaticPricingEnabled";
+    const strategyKey = sell ? "sellAutomaticPriceStrategy" : "automaticPriceStrategy";
+    const sourceKey = sell ? "surplusSellPriceSource" : "orderPriceSource";
+    const adjustmentKey = sell ? "surplusSellPriceAdjustment" : "priceAdjustment";
+    if (cfg?.[enabledKey]) {
+      const priceSource = normalizeStrategy(cfg[strategyKey], sell);
       const draftRule = automaticDraft?.strategy === priceSource
         ? automaticDraft
         : null;
@@ -216,11 +216,14 @@
           : getAutomaticPriceStrategyRule(cfg, priceSource, sell),
       };
     }
-    const adjustment = Number(sell ? cfg.surplusSellPriceAdjustment : cfg.priceAdjustment);
     return {
       automatic: false,
-      priceSource: !sell && MANUAL_PRICE_SOURCES.includes(source) ? source : "lowest",
-      adjustment: Number.isFinite(adjustment) ? adjustment : 0,
+      priceSource: ["lowest", "median", "highest"].includes(cfg?.[sourceKey])
+        ? cfg[sourceKey]
+        : DEFAULT_CONFIG[sourceKey],
+      adjustment: Number.isFinite(Number(cfg?.[adjustmentKey]))
+        ? Number(cfg[adjustmentKey])
+        : DEFAULT_CONFIG[adjustmentKey],
     };
   }
 

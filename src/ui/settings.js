@@ -1,7 +1,7 @@
 import { state } from "../state.js";
 import { AUTOMATIC_PRICE_STRATEGY_CONFIG, SELL_AUTOMATIC_PRICE_STRATEGY_CONFIG, DEFAULT_CONFIG, saveConfig } from "../config.js";
 import { CURRENCY_IDS, createCurrencyContext, getActiveCurrencyContext, setActiveCurrencyContext } from "../services/currency.js";
-import { restoreWithOrderCache, clearOrderCache, loadOrderCache, pruneOrderCache, readRawOrderCache } from "../services/order-cache.js";
+import { clearOrderCache, loadOrderCache, pruneOrderCache, readRawOrderCache } from "../services/order-cache.js";
 import { createDataBackup, getDataBackupFileName, parseDataBackup, restoreDataBackup, serializeDataBackup } from "../services/data-backup.js";
 import { normalizeHexColor, normalizeTabColors } from "../services/tab-preferences.js";
 import { resetActiveBuyOrdersRuntime } from "../features/active-orders.js";
@@ -12,7 +12,6 @@ import { renderGrindResults } from "../features/grind.js";
 import { refreshSidebarData, setSidebarEnabled } from "../sidebar/sidebar.js";
 import { applyTabColors } from "./tab-drag.js";
 import { applyScanModeTheme } from "./scan-controls.js";
-import { getOrderPriceSourceLabel } from "./pricing-controls.js";
 import { renderOrderResults, updateResultColumns, updateSummary, updateOrderSummary } from "./render.js";
 import { isSharedActionBusy, updateAllActionStates } from "./action-state.js";
 
@@ -20,18 +19,18 @@ function getCurrencySourceLabel(context) {
   if (context?.source === "walletInfo") return "Steam 钱包识别";
   if (context?.source === "application_config") return "Steam 页面钱包识别";
   if (context?.source === "page") return "市场页面识别";
-  if (context?.isFallback || context?.source === "configured") return "备用币种";
+  if (context?.isFallback || context?.source === "configured") return "用户设置回退";
   return "未识别";
 }
 
-function getCurrencyDisplayStatus(context = getActiveCurrencyContext()) {
+export function getCurrencyDisplayStatus(context = getActiveCurrencyContext()) {
   if (!context?.currencyId) return "未识别币种";
   return `${context.code} (${context.symbol}) · ${getCurrencySourceLabel(context)}`
     + `${context.verified ? "" : " · 格式/费用规则未验证"}`;
 }
 
 export const AUTOMATIC_STRATEGY_SETTING_ROWS = [AUTOMATIC_PRICE_STRATEGY_CONFIG, SELL_AUTOMATIC_PRICE_STRATEGY_CONFIG].map(config => Object.entries(config).map(([id, fields]) => ({
-  id, label: getOrderPriceSourceLabel(id), ...fields,
+  id, label: { conservative: "保守", balanced: "平衡", aggressive: "抢单", instant: "速售", follow: "跟价" }[id], ...fields,
 })));
 
 function resetCurrencyBoundState() {
@@ -71,14 +70,6 @@ function applyConfiguredCurrency(currencyId) {
 }
 
 export function bindSettingsControls(modal, { applySurplusItemMode, rebuildModal }) {
-  state.refreshCurrencyLabels = () => {
-    const context = getActiveCurrencyContext();
-    for (const label of modal.querySelectorAll(".stch-currency-symbol")) {
-      label.textContent = context?.symbol || "¤";
-    }
-    modal.querySelector("#stch-currency-status").textContent = getCurrencyDisplayStatus(context);
-  };
-  state.refreshCurrencyLabels();
   const tabsContainer = modal.querySelector(".stch-tabs");
   const activateSettingsPage = pageName => {
     modal.querySelectorAll("[data-settings-page]").forEach(button => {
@@ -236,7 +227,7 @@ export function bindSettingsControls(modal, { applySurplusItemMode, rebuildModal
       state.grindGemPrice = null;
     }
     if (changedId?.startsWith("stch-grind-")) renderGrindResults();
-    if (changedId?.startsWith("stch-auto-")) {
+    if (changedId?.startsWith("stch-auto-") && changedId !== "stch-auto-pricing") {
       updateSummary();
       updateOrderSummary();
     }
@@ -313,10 +304,10 @@ export function bindSettingsControls(modal, { applySurplusItemMode, rebuildModal
       const backup = parseDataBackup(await file.text());
       const count = Object.keys(backup.storage).length;
       if (!confirm(`将覆盖本机 ${count} 项设置与缓存，确定导入？`)) return;
-      const result = await restoreWithOrderCache(backup, data => restoreDataBackup(data, {
+      const result = restoreDataBackup(backup, {
         getValue: (key, fallback) => GM_getValue(key, fallback),
         setValue: (key, value) => GM_setValue(key, value),
-      }));
+      });
       setSettingsActionStatus(`已导入 ${result.restored} 项数据，请刷新页面`);
     } catch (error) {
       setSettingsActionStatus(`导入失败：${error?.message || error}`);
@@ -327,14 +318,14 @@ export function bindSettingsControls(modal, { applySurplusItemMode, rebuildModal
     const previousConfiguredId = state.cfg.currencyId ?? "";
     if (isSharedActionBusy()) {
       input.value = String(previousConfiguredId);
-      setSettingsActionStatus("请先停止当前操作，再更改备用币种");
+      setSettingsActionStatus("请先停止当前操作，再修改回退币种");
       return;
     }
 
     const currencyId = input.value === "" ? null : Number(input.value);
     if (currencyId !== null && !Object.values(CURRENCY_IDS).includes(currencyId)) {
       input.value = String(previousConfiguredId);
-      setSettingsActionStatus("不支持该备用币种");
+      setSettingsActionStatus("不支持的回退币种");
       return;
     }
 
@@ -343,7 +334,7 @@ export function bindSettingsControls(modal, { applySurplusItemMode, rebuildModal
     const activeChanged = applyConfiguredCurrency(currencyId);
     if (!activeChanged) {
       setSettingsActionStatus(
-        `已保存备用币种，当前使用 ${getCurrencyDisplayStatus()}`
+        `回退币种已保存；当前仍使用 ${getCurrencyDisplayStatus()}`
       );
       return;
     }
@@ -357,20 +348,21 @@ export function bindSettingsControls(modal, { applySurplusItemMode, rebuildModal
       });
     }
   });
-  const clearCachedOrders = async event => {
+  const clearCachedOrders = event => {
     if (event.currentTarget.classList.contains("disabled")) return;
-    const items = readRawOrderCache();
-    const cachedCount = items.length;
-    if (cachedCount && !confirm(`清除 ${cachedCount} 项订购缓存？`)) return;
-    try {
-      await clearOrderCache(items);
-    } catch (error) {
-      setSettingsActionStatus(`订购缓存保存失败: ${error?.message || error}`);
+    const cachedCount = readRawOrderCache().length;
+    if (cachedCount === 0) {
+      clearOrderCache();
+      renderOrderResults();
+      updateAllActionStates();
+      setSettingsActionStatus("订购缓存为空");
       return;
     }
+    if (!confirm(`将移除 ${cachedCount} 项订购卡牌缓存，确定？`)) return;
+    clearOrderCache();
     renderOrderResults();
     updateAllActionStates();
-    setSettingsActionStatus(cachedCount ? `已移除 ${cachedCount} 项缓存` : "订购缓存为空");
+    setSettingsActionStatus(`已移除 ${cachedCount} 项缓存`);
   };
   const restoreDefaultSettings = event => {
     if (
@@ -397,7 +389,6 @@ export function bindSettingsControls(modal, { applySurplusItemMode, rebuildModal
     state.cfg = { ...DEFAULT_CONFIG, ...preserved };
     saveConfig(state.cfg);
     applyConfiguredCurrency(state.cfg.currencyId);
-    setSidebarEnabled(!state.cfg.sidebarDisabled);
 
     rebuildModal();
     const status = document.getElementById("stch-settings-action-status");
@@ -455,7 +446,7 @@ export function bindSettingsControls(modal, { applySurplusItemMode, rebuildModal
     });
     const cleanupButton = document.getElementById("stch-bl-cleanup");
     if (cleanupButton) {
-      cleanupButton.title = `清理超过 ${state.cfg.blacklistExpiryDays} 天的未固定项`;
+      cleanupButton.title = `清理超过 ${state.cfg.blacklistExpiryDays} 天的普通黑名单；固定黑名单不会清理`;
     }
   };
   autoBlacklistEnabledIds.forEach(id => {

@@ -3,8 +3,7 @@ import { unsafeWindow } from "../globals.js";
 
 import { readInventoryPages } from "./inventory-pages.js";
 
-import { addInventoryCard, getCardGameAppid, getDescriptionKey } from "../parsers/inventory.js";
-import { WINTER_SALE_APPID } from "./processing-mode.js";
+import { addInventoryCard, getDescriptionKey } from "../parsers/inventory.js";
 
 import { surplusStatus } from "../status-controllers.js";
 
@@ -40,7 +39,6 @@ export async function loadInventoryApps() {
   }
 
   export async function loadCommunityInventoryCards(steamId, queue, snapshot) {
-    const eventOnly = state.cfg.surplusItemMode === "event";
     const groupMap = new Map();
     let totalInventoryCount = 0;
     let totalAssetsSeen = 0;
@@ -56,7 +54,6 @@ export async function loadInventoryApps() {
       totalAssetsSeen += assets.length;
       for (const asset of assets) {
         const description = descriptions.get(getDescriptionKey(asset));
-        if (eventOnly && getCardGameAppid(description) !== WINTER_SALE_APPID) continue;
         totalCards += addInventoryCard(groupMap, asset, description);
       }
     }

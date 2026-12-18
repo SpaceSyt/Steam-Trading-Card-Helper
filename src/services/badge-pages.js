@@ -61,7 +61,7 @@ export async function findFullyReservedGroups(groups, profileUrl, queue) {
     for (let page = 1; page <= cfg.maxBadgePages; page++) {
       const rangeStart = (page - 1) * perPage + 1;
       const rangeEnd = page * perPage;
-      onProgress?.(`扫描${scanModeLabel}徽章 ${rangeStart}-${rangeEnd}（第 ${page} 页）…`);
+      onProgress?.(`正在扫描${scanModeLabel}候选徽章 ${rangeStart}-${rangeEnd} (页${page})...`);
       const url = `${profileUrl}/badges/?sort=${curSort}&p=${page}`;
       const res = await queue.fetch(url);
       if (!res || !res.text) {
@@ -135,6 +135,6 @@ export async function findFullyReservedGroups(groups, profileUrl, queue) {
       if (!nextLink) break;
     }
 
-    onProgress?.(`扫描完成，共 ${candidates.length} 个${scanModeLabel}候选卡组`);
+    onProgress?.(`徽章列表扫描完成, 共 ${candidates.length} 个${scanModeLabel}候选`);
     return candidates;
   }
