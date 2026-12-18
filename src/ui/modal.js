@@ -454,11 +454,11 @@ import {
           </div>
           <div class="stch-toolbar">
             <label><input id="stch-parallel-order-pricing" type="checkbox" ${state.cfg.parallelOrderPricingEnabled ? "checked" : ""}> 并发读取网页</label>
-            <label>并发数 <input id="stch-parallel-order-pricing-concurrency" class="stch-input" type="number" min="1" max="20" step="1" value="${state.cfg.parallelOrderPricingConcurrency}" style="width:55px"></label>
+            <label>并发数 <input id="stch-parallel-order-pricing-concurrency" class="stch-input" type="number" min="1" step="1" value="${state.cfg.parallelOrderPricingConcurrency}" style="width:55px"></label>
           </div>
           <div class="stch-toolbar">
             <label><input id="stch-parallel-other-requests" type="checkbox" ${state.cfg.parallelOtherRequestsEnabled ? "checked" : ""}> 并发处理其他请求</label>
-            <label>并发数 <input id="stch-parallel-other-requests-concurrency" class="stch-input" type="number" min="1" max="20" step="1" value="${state.cfg.parallelOtherRequestsConcurrency}" style="width:55px"></label>
+            <label>并发数 <input id="stch-parallel-other-requests-concurrency" class="stch-input" type="number" min="1" step="1" value="${state.cfg.parallelOtherRequestsConcurrency}" style="width:55px"></label>
           </div>
           <div class="stch-toolbar stch-advanced-setting">
             <label>价格概览请求间隔 <input id="stch-req-interval" class="stch-input" type="number" min="100" step="10" value="${state.cfg.requestInterval}" style="width:70px"> ms</label>

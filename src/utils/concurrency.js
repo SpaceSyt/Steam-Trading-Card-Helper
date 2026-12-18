@@ -1,13 +1,13 @@
+import { DEFAULT_CONFIG, normalizeConcurrency } from "../config.js";
+
 export function getHtmlRequestConcurrency(cfg) {
   if (cfg?.parallelOrderPricingEnabled === false) return 1;
-  const value = Math.floor(Number(cfg?.parallelOrderPricingConcurrency));
-  return Number.isFinite(value) ? Math.min(20, Math.max(1, value)) : 4;
+  return normalizeConcurrency(cfg?.parallelOrderPricingConcurrency, DEFAULT_CONFIG.parallelOrderPricingConcurrency);
 }
 
 export function getOtherRequestConcurrency(cfg) {
   if (cfg?.parallelOtherRequestsEnabled === false) return 1;
-  const value = Math.floor(Number(cfg?.parallelOtherRequestsConcurrency));
-  return Number.isFinite(value) ? Math.min(20, Math.max(1, value)) : 8;
+  return normalizeConcurrency(cfg?.parallelOtherRequestsConcurrency, DEFAULT_CONFIG.parallelOtherRequestsConcurrency);
 }
 
 export function createRequestQueuePool(concurrency, createQueue) {

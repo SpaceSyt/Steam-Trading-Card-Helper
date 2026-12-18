@@ -1,5 +1,5 @@
 import { state } from "../state.js";
-import { AUTOMATIC_PRICE_STRATEGY_CONFIG, SELL_AUTOMATIC_PRICE_STRATEGY_CONFIG, DEFAULT_CONFIG, saveConfig } from "../config.js";
+import { AUTOMATIC_PRICE_STRATEGY_CONFIG, SELL_AUTOMATIC_PRICE_STRATEGY_CONFIG, DEFAULT_CONFIG, MAX_REQUEST_CONCURRENCY, saveConfig } from "../config.js";
 import { CURRENCY_IDS, createCurrencyContext, getActiveCurrencyContext, setActiveCurrencyContext } from "../services/currency.js";
 import { restoreWithOrderCache, clearOrderCache, loadOrderCache, pruneOrderCache, readRawOrderCache } from "../services/order-cache.js";
 import { createDataBackup, getDataBackupFileName, parseDataBackup, restoreDataBackup, serializeDataBackup } from "../services/data-backup.js";
@@ -134,6 +134,7 @@ export function bindSettingsControls(modal, { applySurplusItemMode, rebuildModal
     if (Number.isFinite(options.max)) value = Math.min(options.max, value);
     return value;
   };
+  const concurrency = { integer: true, min: 1, max: MAX_REQUEST_CONCURRENCY };
   const configInputs = new Map([
     ["threshold","threshold",{"min":0}],
     ["req-interval","requestInterval",{"integer":true,"min":0}],
@@ -145,9 +146,9 @@ export function bindSettingsControls(modal, { applySurplusItemMode, rebuildModal
     ["show-advanced-settings","showAdvancedSettings"],
     ["sidebar-disabled","sidebarDisabled"],
     ["parallel-order-pricing","parallelOrderPricingEnabled"],
-    ["parallel-order-pricing-concurrency","parallelOrderPricingConcurrency",{"integer":true,"min":1,"max":20}],
+    ["parallel-order-pricing-concurrency","parallelOrderPricingConcurrency",concurrency],
     ["parallel-other-requests","parallelOtherRequestsEnabled"],
-    ["parallel-other-requests-concurrency","parallelOtherRequestsConcurrency",{"integer":true,"min":1,"max":20}],
+    ["parallel-other-requests-concurrency","parallelOtherRequestsConcurrency",concurrency],
     ["buy-mode","buyMode"],
     ["order-buy-mode","buyMode"],
     ["early-price-prediction","earlyPricePrediction"],
@@ -235,8 +236,12 @@ export function bindSettingsControls(modal, { applySurplusItemMode, rebuildModal
       updateOrderSummary();
     }
   };
-  for (const id of configInputs.keys()) {
+  for (const [id, [key, options]] of configInputs) {
     const input = document.getElementById(id);
+    if (input && options === concurrency) {
+      input.max = concurrency.max;
+      input.addEventListener("change", () => { input.value = state.cfg[key]; });
+    }
     input?.addEventListener(input.type === "number" ? "input" : "change", () => syncConfigFromInputs(id));
   }
 

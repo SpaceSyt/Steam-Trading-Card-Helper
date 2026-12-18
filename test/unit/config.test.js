@@ -81,9 +81,9 @@ test("new ordering, sidebar, advanced, and blacklist settings normalize safely",
   assert.equal(defaults.showScanCompletionColumn, true);
   assert.equal(defaults.showScanSellSetColumn, true);
   assert.equal(defaults.parallelOrderPricingEnabled, true);
-  assert.equal(defaults.parallelOrderPricingConcurrency, 4);
+  assert.equal(defaults.parallelOrderPricingConcurrency, 10);
   assert.equal(defaults.parallelOtherRequestsEnabled, true);
-  assert.equal(defaults.parallelOtherRequestsConcurrency, 8);
+  assert.equal(defaults.parallelOtherRequestsConcurrency, 16);
   assert.equal(defaults.surplusItemMode, "card");
   assert.equal(defaults.surplusIncludeFoil, false);
   assert.equal(defaults.surplusKeepMaxLevelCards, true);
@@ -120,11 +120,11 @@ test("new ordering, sidebar, advanced, and blacklist settings normalize safely",
   assert.equal(normalizeConfig({ blacklistExpiryDays: 0 }).blacklistExpiryDays, 1);
   assert.equal(normalizeConfig({ blacklistExpiryDays: "invalid" }).blacklistExpiryDays, 7);
   assert.equal(normalizeConfig({ parallelOrderPricingConcurrency: 0 }).parallelOrderPricingConcurrency, 1);
-  assert.equal(normalizeConfig({ parallelOrderPricingConcurrency: 99 }).parallelOrderPricingConcurrency, 20);
-  assert.equal(normalizeConfig({ parallelOrderPricingConcurrency: "invalid" }).parallelOrderPricingConcurrency, 4);
+  assert.equal(normalizeConfig({ parallelOrderPricingConcurrency: 99 }).parallelOrderPricingConcurrency, 32);
+  assert.equal(normalizeConfig({ parallelOrderPricingConcurrency: "invalid" }).parallelOrderPricingConcurrency, 10);
   assert.equal(normalizeConfig({ parallelOtherRequestsConcurrency: 0 }).parallelOtherRequestsConcurrency, 1);
-  assert.equal(normalizeConfig({ parallelOtherRequestsConcurrency: 99 }).parallelOtherRequestsConcurrency, 20);
-  assert.equal(normalizeConfig({ parallelOtherRequestsConcurrency: "invalid" }).parallelOtherRequestsConcurrency, 8);
+  assert.equal(normalizeConfig({ parallelOtherRequestsConcurrency: 99 }).parallelOtherRequestsConcurrency, 32);
+  assert.equal(normalizeConfig({ parallelOtherRequestsConcurrency: "invalid" }).parallelOtherRequestsConcurrency, 16);
   assert.equal(normalizeConfig({ surplusItemMode: "invalid" }).surplusItemMode, "card");
 });
 

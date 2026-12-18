@@ -332,6 +332,17 @@
       assert(!state.selectedActiveBuyOrderGroups.size, "Checkbox listener lost");
       state.activeBuyOrderGroups = [];
     });
+    check("request limits match the settings shown after editing", () => {
+      for (const [group, count] of [["order-pricing", 10], ["other-requests", 16]]) {
+        const id = "stch-parallel-" + group + "-concurrency";
+        const field = document.getElementById(id);
+        assert(field.valueAsNumber === count && field.max === "32", "Incorrect concurrency defaults");
+        input(id, "99");
+        field.dispatchEvent(new Event("change"));
+        assert(field.value === "32", "Concurrency limit not reflected in the field");
+        input(id, count);
+      }
+    });
     check("settings synchronize shared fields and scan controls", () => {
       input("stch-max-pages", "7");
       assert(document.getElementById("stch-craft-max-pages").value === "7", "Craft page limit not synchronized");

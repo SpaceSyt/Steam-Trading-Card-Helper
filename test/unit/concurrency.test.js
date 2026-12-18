@@ -39,7 +39,8 @@ test("badge listings continue across sets while one fallback waits and another i
 });
 
 test("HTML request concurrency uses the shared setting", () => {
-  assert.equal(getHtmlRequestConcurrency({}), 4);
+  assert.equal(getHtmlRequestConcurrency({}), 10);
+  assert.equal(getHtmlRequestConcurrency({ parallelOrderPricingConcurrency: 64 }), 32);
   assert.equal(getHtmlRequestConcurrency({ parallelOrderPricingEnabled: false }), 1);
   assert.equal(getHtmlRequestConcurrency({
     parallelOrderPricingEnabled: true,
@@ -116,8 +117,9 @@ test("two missing sample prices hold only their own set until a fallback settles
   }
 });
 
-test("other request concurrency defaults to enabled with eight workers", () => {
-  assert.equal(getOtherRequestConcurrency({}), 8);
+test("other request concurrency uses its own default and the shared limit", () => {
+  assert.equal(getOtherRequestConcurrency({}), 16);
+  assert.equal(getOtherRequestConcurrency({ parallelOtherRequestsConcurrency: 64 }), 32);
   assert.equal(getOtherRequestConcurrency({ parallelOtherRequestsEnabled: false }), 1);
   assert.equal(getOtherRequestConcurrency({
     parallelOtherRequestsEnabled: true,

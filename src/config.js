@@ -5,6 +5,12 @@
   export const CONFIG_STORAGE_KEY = "stch_config";
 
   export const CONFIG_SCHEMA_VERSION = 36;
+  export const MAX_REQUEST_CONCURRENCY = 32;
+
+  export function normalizeConcurrency(value, fallback) {
+    const count = Math.floor(Number(value));
+    return Number.isFinite(count) ? Math.min(MAX_REQUEST_CONCURRENCY, Math.max(1, count)) : fallback;
+  }
 
   export const AUTOMATIC_PRICE_STRATEGY_CONFIG = Object.freeze({
     conservative: Object.freeze({
@@ -78,9 +84,9 @@
     automaticAggressiveWallOffset: 0.01,
     automaticAggressiveNoWallOffset: 0.01,
     parallelOrderPricingEnabled: true,
-    parallelOrderPricingConcurrency: 4,
+    parallelOrderPricingConcurrency: 10,
     parallelOtherRequestsEnabled: true,
-    parallelOtherRequestsConcurrency: 8,
+    parallelOtherRequestsConcurrency: 16,
     minimumPriceFallback: true,
     earlyPricePrediction: true,
     earlyPredictionAutoBlacklist: false,
@@ -156,14 +162,9 @@
     merged.blacklistExpiryDays = Number.isFinite(blacklistExpiryDays)
       ? Math.max(1, Math.floor(blacklistExpiryDays))
       : defaults.blacklistExpiryDays;
-    const parallelOrderPricingConcurrency = Number(merged.parallelOrderPricingConcurrency);
-    merged.parallelOrderPricingConcurrency = Number.isFinite(parallelOrderPricingConcurrency)
-      ? Math.min(20, Math.max(1, Math.floor(parallelOrderPricingConcurrency)))
-      : defaults.parallelOrderPricingConcurrency;
-    const parallelOtherRequestsConcurrency = Number(merged.parallelOtherRequestsConcurrency);
-    merged.parallelOtherRequestsConcurrency = Number.isFinite(parallelOtherRequestsConcurrency)
-      ? Math.min(20, Math.max(1, Math.floor(parallelOtherRequestsConcurrency)))
-      : defaults.parallelOtherRequestsConcurrency;
+    for (const key of ["parallelOrderPricingConcurrency", "parallelOtherRequestsConcurrency"]) {
+      merged[key] = normalizeConcurrency(merged[key], defaults[key]);
+    }
     merged.automaticPriceStrategy = normalizeStrategy(merged.automaticPriceStrategy, false);
     for (const key of [
       "priceAdjustment",

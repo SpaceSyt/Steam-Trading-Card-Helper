@@ -128,10 +128,10 @@ After confirmation, the script submits items one at a time. Accepted listings an
 
 | Setting | Default | Used for |
 | --- | --- | --- |
-| Load pages in parallel | Off, 4 concurrent requests when enabled | Card and badge scans, order books, price refreshes and item scans |
-| Run other requests in parallel | On, 8 concurrent requests | Gem values and other item lookups |
+| Load pages in parallel | On, 10 concurrent requests | Card and badge scans, order books, price refreshes and item scans |
+| Run other requests in parallel | On, 16 concurrent requests | Gem values and other item lookups |
 
-Concurrency ranges from 1 to 20. If requests fail repeatedly or return `429`, lower concurrency or pause before retrying. Orders, cancellations, sales, gem conversions and crafting run one at a time.
+Both settings accept 1–32 requests. Turn either off to run those requests one at a time. Your browser may queue some requests. If requests fail repeatedly or return `429`, lower concurrency or pause before retrying. Orders, cancellations, sales, gem conversions and crafting run one at a time.
 
 Price lookups start on the Steam Market listing page and fall back to `priceoverview` when needed. All `priceoverview` requests on the same page share a limit of 20 per minute. Pricing can reuse highest bids and order books less than 5 seconds old. The buy orders list can display cached lowest asks and typical prices for up to 10 minutes.
 
