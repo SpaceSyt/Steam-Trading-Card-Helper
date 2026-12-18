@@ -26,3 +26,24 @@ test("static packing preserves keys, templates and calls with dynamic code disab
   };
   assert.deepEqual(run(await compactBundle(source)), run(source));
 });
+
+test("one-use text expands only when its feature runs", async () => {
+  const text = "Repeated phrase with markers |~^$+@!?&* 简体中文 ".repeat(12);
+  const code = await compactBundle(`window.show = () => ${JSON.stringify(text)};`);
+  const window = {};
+  runInNewContext(`
+    const replace = String.prototype.replace;
+    String.prototype.replace = function(...args) {
+      const result = replace.apply(this, args);
+      if (result.includes("Repeated phrase")) window.expanded = true;
+      return result;
+    };
+    ${code}
+  `, { window, document: {}, URLSearchParams }, {
+    contextCodeGeneration: { strings: false, wasm: false },
+  });
+  assert.equal(window.expanded, undefined);
+  assert.equal(window.show(), text);
+  assert.equal(window.expanded, true);
+  assert.equal(window.show(), text);
+});

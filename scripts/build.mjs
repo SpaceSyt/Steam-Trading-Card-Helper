@@ -75,12 +75,11 @@ if (compatibility) {
 const { outputFiles } = await build({
   entryPoints: [join(root, "src", plus ? "plus/index.js" : "browser.js")],
   bundle: true,
-  format: "iife",
+  format: "esm",
   charset: "utf8",
   minify: true,
   legalComments: "none",
   sourcemap: false,
-  loader: { ".css": "text" },
   plugins: [{
     name: "compact-embedded-assets",
     setup(buildContext) {
@@ -102,8 +101,8 @@ const { outputFiles } = await build({
           }
         );
         return {
-          contents: normalizeNewlines(result.code).trim(),
-          loader: "text",
+          contents: `export default () => GM_addStyle(${JSON.stringify(normalizeNewlines(result.code).trim())})`,
+          loader: "js",
         };
       });
       buildContext.onLoad({ filter: /\.js$/ }, args => {

@@ -3,13 +3,13 @@ import { state } from "../state.js";
 import { initializeCurrencyContext, formatMoney } from "../services/currency.js";
 import { tradeAssetKey, readTradeSide, summarizeTradeSide, compareTradeSides } from "./trade-model.js";
 import { createTradePrices, TRADE_PRICE_TTL } from "./trade-prices.js";
-import css from "./trade-offer.css";
+import addStyles from "./trade-offer.css";
 
 export function initTradeOffer() {
   const doc = unsafeWindow.document;
   const slots = [doc.getElementById("your_slots"), doc.getElementById("their_slots")];
   if (slots.some(slot => !slot) || doc.getElementById("stch-trade-comparison")) return null;
-  GM_addStyle(css);
+  addStyles();
   const currencyContext = initializeCurrencyContext({ configuredCurrencyId: state.cfg.currencyId });
   const money = value => formatMoney(value, prices.currencyContext);
   const summaries = slots.map(slot => {

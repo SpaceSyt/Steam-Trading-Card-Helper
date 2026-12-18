@@ -3,8 +3,7 @@ import { transform } from "esbuild";
 
 const phraseThreshold = 20;
 
-// Each two-byte token stands for one repeated phrase. Keep the dictionary
-// flat so restoring the table takes one replace, regardless of its size.
+// Each two-byte token expands to one phrase in a single pass.
 function packStrings(values) {
   const original = values.join("\0");
   const counts = new Map();
@@ -42,14 +41,19 @@ function packStrings(values) {
     const index = c.charCodeAt(0) >= 256 ? c.charCodeAt(0) - 256 : markers.indexOf(c);
     return markers[index >> 6] + String.fromCharCode(48 + index % 64);
   });
-  const restore = (data, words, prefix) => data.replace(new RegExp("[" + prefix + "][0-o]", "g"),
-    pair => words[prefix.indexOf(pair[0]) * 64 + pair.charCodeAt(1) - 48]).split("\0");
-  if (restore(packed, phrases, markers).join("\0") !== original) throw new Error("String table mismatch");
-  return `(${restore})(${JSON.stringify(packed)},${JSON.stringify(phrases.join("\0"))}.split("\\0"),"${markers}")`;
+  const restore = (words, prefix) => {
+    const pairs = new RegExp("[" + prefix + "][0-o]", "g");
+    return data => data.replace(pairs,
+      pair => words[prefix.indexOf(pair[0]) * 64 + pair.charCodeAt(1) - 48]);
+  };
+  if (restore(phrases, markers)(packed) !== original) throw new Error("String table mismatch");
+  return {
+    encoded: packed.split("\0"),
+    decoder: `(${restore})(${JSON.stringify(phrases.join("\0"))}.split("\\0"),"${markers}")`,
+  };
 }
 
-// Work on the final localized IIFE. Reuse the actual property strings rather
-// than renaming keys shared with Steam, storage, and other userscripts.
+// Preserve property names shared with Steam, storage and other userscripts.
 export async function compactBundle(source) {
   const uses = new Map();
   function record(value, node, before = " ", after = " ", start = node.start) {
@@ -80,18 +84,28 @@ export async function compactBundle(source) {
   }
   visit(parse(source, { ecmaVersion: "latest" }));
 
-  const names = [], values = [], edits = [];
-  for (const value of [...uses.keys()].sort()) {
-    const sites = uses.get(value);
-    // Allow two bytes for a minified name and three for its table binding.
-    const saved = sites.reduce((sum, { start, end, before, after }) =>
+  const entries = [...uses.keys()].sort().filter(value => {
+    const saved = uses.get(value).reduce((sum, { start, end, before, after }) =>
       sum + Buffer.byteLength(source.slice(start, end)) - 2 - before.trim().length - after.trim().length, 0);
-    if (value.length < phraseThreshold && saved <= Buffer.byteLength(value) + 3) continue;
-    const name = "__stchString" + names.length;
-    names.push(name);
-    values.push(value);
+    return value.length >= phraseThreshold || saved > Buffer.byteLength(value) + 3;
+  });
+  const { encoded, decoder } = packStrings(entries);
+  const names = [], shared = [], edits = [];
+  entries.forEach((value, i) => {
+    const sites = uses.get(value);
+    const data = encoded[i];
+    // Expand single-use text at its call site so the shared table stays small.
+    let name;
+    if (sites.length === 1) {
+      if (Buffer.byteLength(data) + 3 >= Buffer.byteLength(value)) return;
+      name = `__stchText(${JSON.stringify(data)})`;
+    } else {
+      name = "__stchString" + names.length;
+      names.push(name);
+      shared.push(data);
+    }
     for (const site of sites) edits.push({ ...site, name });
-  }
+  });
   let body = "", position = 0;
   for (const { start, end, before, name, after } of edits.sort((a, b) => a.start - b.start)) {
     body += source.slice(position, start) + before + name + after;
@@ -100,6 +114,9 @@ export async function compactBundle(source) {
   body += source.slice(position);
 
   const globals = "document,Number,String,Math,Error,Object,Array,Date,JSON,Boolean,Promise,URLSearchParams,TypeError,globalThis,window,parseInt";
-  const wrapped = `(([${names.join(",")}],${globals})=>{${body}})(${packStrings(values)},${globals})`;
+  const data = JSON.stringify(shared.join("\0"));
+  const wrapped = `((__stchText,${globals})=>{
+    ((${names.join(",")})=>{${body}})(...__stchText(${data}).split("\\0"))
+  })(${decoder},${globals})`;
   return (await transform(wrapped, { charset: "utf8", minify: true })).code;
 }
