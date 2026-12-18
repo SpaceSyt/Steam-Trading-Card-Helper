@@ -5,7 +5,9 @@
 Steam Trading Card Helper is a Tampermonkey userscript for scanning Steam trading card prices, estimating badge costs, assisting or automating purchases, managing buy orders, and processing Community items in bulk.
 
 > [!IMPORTANT]
-> **v2.7.8** submits orders through Steam’s current buy-order API and applies the wallet’s per-item minimum in the preview. Relisting verifies the replacement price and item variant before cancelling the original order.
+> **v2.8.0** improves scan performance and pricing for both buying and selling, simplifies wording across the interface, and adds support for processing Winter Sale items.
+>
+> For high-volume cards, selling with **Follow** cuts estimated average wait time by 74% and increases net proceeds by 3% compared with listing at the lowest ask. Buying with **Aggressive** costs 25% less than buying at the lowest ask and cuts estimated average wait time by 72% compared with placing an order at the highest bid.
 
 ## Features
 
@@ -86,7 +88,6 @@ Foil badges have a maximum level of one, so foil mode uses the complete-one-set 
 Standing buy orders can use these price bases:
 
 - **Lowest sale price**: The lowest sell price collected during the scan; usually higher, with faster fills.
-- **Median sale price**: The median of recent sales; smoother, but may be low or high depending on the market trend.
 - **Highest buy order**: The current highest buy order, fetched before submission; usually lower, requiring a wait for a fill.
 
 The final unit price is “price base + buy price adjustment,” with a floor at Steam's market minimum for the current currency. Orders are not placed if the currency cannot be verified.
@@ -139,7 +140,7 @@ The wall anchor and the offsets with and without a wall can be changed separatel
 - Set default quantities to retain for backgrounds and emoticons, and choose whether to include Points Shop items.
 - Recommendations compare the after-fee proceeds from selling an item at its current market price with the after-fee value of its gems, converted using the Sack of Gems price.
 - Gem conversion is suggested when the after-fee market value is lower, no usable market price is available, or the item cannot be sold. Selling is suggested when the after-fee market value is higher.
-- Selling supports the lowest sale price, median sale price, and highest buy order as price bases, followed by the “Sell price adjustment.”
+- Choose Lowest ask, Highest bid, Follow, or Conservative when selling. Highest bid ignores the adjustment and uses the lowest ask if there are no bids. If neither side has a price, the item is skipped.
 - After confirmation, items are submitted one at a time. When Steam accepts a listing or gem conversion, the item turns gray. Scanning again on the same page skips quantities awaiting mobile confirmation. If part of a group succeeds, the remaining quantity stays available. Gem conversion is irreversible.
 
 Adding an item to **Item favorites** excludes that item type from sale and gem-conversion candidates. Favorites use an item-type identifier rather than an individual inventory asset ID.

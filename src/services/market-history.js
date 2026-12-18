@@ -151,15 +151,15 @@ function pruneNormalizedMarketHistory(envelope, options) {
           right[0].observedAt - left[0].observedAt || right[0].index - left[0].index
         ));
       const retained = new Set();
-      for (let depth = 0; retained.size < limit; depth += 1) {
-        let added = false;
+      for (let depth = 0; retained.size < limit; depth++) {
+        // Keep only groups with another sample, in their original priority order.
+        let remaining = 0;
         for (const group of rankedGroups) {
-          if (retained.size >= limit) break;
-          if (!group[depth]) continue;
           retained.add(group[depth].index);
-          added = true;
+          if (retained.size === limit) break;
+          if (depth + 1 < group.length) rankedGroups[remaining++] = group;
         }
-        if (!added) break;
+        rankedGroups.length = remaining;
       }
       records = records.filter((_, index) => retained.has(index));
     }
@@ -202,7 +202,11 @@ export function upsertMarketHistory(history, record, options = {}) {
 
 export function loadMarketHistory(options = {}) {
   const key = options.storageKey || options.key || MARKET_HISTORY_STORAGE_KEY;
-  return loadObservationStore("history", key, options, decodeMarketHistory);
+  return loadObservationStore("history", key, options, raw => (
+    typeof raw === "string" && options.previous?.ok && options.previous.raw === raw
+      ? options.previous
+      : decodeMarketHistory(raw, options)
+  ));
 }
 
 /** Read, sample, prune, and persist observations in one GM storage transaction. */

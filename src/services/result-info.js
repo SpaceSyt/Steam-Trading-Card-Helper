@@ -41,7 +41,7 @@ import { getHtmlRequestConcurrency, runWithConcurrency } from "../utils/concurre
 
   export async function refreshResultInfo(existing, queue, observations) {
     const profileUrl = getProfileUrl();
-    if (!profileUrl) throw new Error("未找到 Profile URL");
+    if (!profileUrl) throw new Error("未找到个人资料地址");
 
     const res = await queue.fetch(
       getGameCardsUrl(profileUrl, existing.appid, existing, { language: "english" })
@@ -73,7 +73,7 @@ import { getHtmlRequestConcurrency, runWithConcurrency } from "../utils/concurre
           applyPriceCardResult(card, {
             outcome: PRICE_CARD_OUTCOMES.ERROR,
             errorKind: PRICE_CARD_ERROR_KINDS.INVALID_INPUT,
-            errorMessage: "缺少 market_hash_name",
+            errorMessage: "缺少市场物品名",
             httpStatus: null,
             record: null,
             currencyId: info.currencyId,

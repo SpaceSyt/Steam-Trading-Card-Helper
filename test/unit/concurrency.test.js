@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { RequestQueue } from "../../src/request/queue.js";
 
 import {
   createBadgePriceScheduler,
@@ -60,6 +61,33 @@ test("parallel pricing checks the first two cards before starting the rest of an
   release();
   await (await result).complete;
   assert.deepEqual(requests, [1, 2]);
+});
+
+test("skipping one badge aborts its listing but leaves the next badge and fallback queue usable", async () => {
+  const controller = new AbortController();
+  const requests = [];
+  const pool = createRequestQueuePool(1, () => new RequestQueue(0, null, null, null, {
+    fetch(url, { signal }) {
+      requests.push(url);
+      if (url === "slow") return new Promise((_, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+      return new Response("ok");
+    },
+  }));
+  const schedule = createBadgePriceScheduler({ fetch(url) { requests.push(url); } });
+  const price = async (card, queue) => {
+    await queue.fetch(card).catch(() => {});
+    await queue.fetch(card + "-fallback", { requestPolicy: "priceoverview" });
+  };
+  const first = schedule(["slow", "unused"], 1, pool, () => controller.signal.aborted, price, controller.signal);
+  await new Promise(setImmediate);
+  const next = schedule(["next"], 1, pool, () => false, price);
+  controller.abort();
+  await assert.rejects((await first).complete, error => error.error === "skipped");
+  await (await next).complete;
+  assert.deepEqual(requests, ["slow", "next", "next-fallback"]);
+  pool.stop();
 });
 
 test("two missing sample prices hold only their own set until a fallback settles", async () => {

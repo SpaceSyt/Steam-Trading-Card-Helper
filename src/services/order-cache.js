@@ -41,7 +41,11 @@ export function createOrderCacheEnvelope(updatedAt = Date.now()) {
 
 export function normalizeOrderResult(info, cachedAt = Date.now(), currencyId = null) {
   if (!info?.appid) return null;
-  const copy = JSON.parse(JSON.stringify(info));
+  return normalizeParsedResult(JSON.parse(JSON.stringify(info)), cachedAt, currencyId);
+}
+
+function normalizeParsedResult(copy, cachedAt, currencyId) {
+  if (!copy?.appid) return null;
   copy.appid = String(copy.appid).trim();
   copy.isFoil = !!copy.isFoil;
   copy.targetLevel = getBadgeTargetLevel(copy);
@@ -71,24 +75,21 @@ export function normalizeOrderResult(info, cachedAt = Date.now(), currencyId = n
   return copy.appid ? copy : null;
 }
 
-function normalizePartition(value, currencyId, now = Date.now(), reuseNormalized = false) {
+function normalizePartition(value, currencyId, now, normalize = normalizeOrderResult) {
   const items = Array.isArray(value) ? value : value?.items;
   return {
     currencyId,
     updatedAt: Number(value?.updatedAt) || now,
     items: (Array.isArray(items) ? items : [])
-      .map(item => {
-        const canReuse = reuseNormalized
-          && normalizedOrderResults.has(item)
-          && item.currencyId === currencyId;
-        const normalized = canReuse
-          ? item
-          : normalizeOrderResult(item, item?.cachedAt || now, currencyId);
-        if (normalized) normalized.currencyId = currencyId;
-        return normalized;
-      })
+      .map(item => normalize(item, item?.cachedAt || now, currencyId))
       .filter(Boolean),
   };
+}
+
+function reuseOrderResult(item, cachedAt, currencyId) {
+  return normalizedOrderResults.has(item) && item.currencyId === currencyId
+    ? item
+    : normalizeOrderResult(item, cachedAt, currencyId);
 }
 
 function replaceDecodedOrderCachePartition(
@@ -109,7 +110,7 @@ function replaceDecodedOrderCachePartition(
         { items, updatedAt: now },
         normalizedCurrencyId,
         now,
-        reuseNormalized
+        reuseNormalized ? reuseOrderResult : normalizeOrderResult
       ),
     },
   };
@@ -131,10 +132,7 @@ export function decodeOrderCache(raw, options = {}) {
   }
 
   if (Array.isArray(parsed)) {
-    const envelope = createOrderCacheEnvelope(now);
-    const currencyId = LEGACY_ORDER_CACHE_CURRENCY_ID;
-    envelope.partitions[String(currencyId)] = normalizePartition(parsed, currencyId, now);
-    return { envelope, migrated: true, corrupt: false, error: null, raw };
+    parsed = { schemaVersion: 2, partitions: { [LEGACY_ORDER_CACHE_CURRENCY_ID]: parsed } };
   }
 
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed.partitions)) {
@@ -147,7 +145,8 @@ export function decodeOrderCache(raw, options = {}) {
     };
   }
 
-  if (Number(parsed.schemaVersion) !== ORDER_CACHE_SCHEMA_VERSION) {
+  const migrated = Number(parsed.schemaVersion) === 2;
+  if (!migrated && Number(parsed.schemaVersion) !== ORDER_CACHE_SCHEMA_VERSION) {
     return {
       envelope: createOrderCacheEnvelope(now),
       migrated: false,
@@ -158,12 +157,23 @@ export function decodeOrderCache(raw, options = {}) {
   }
 
   const envelope = createOrderCacheEnvelope(parsed.updatedAt || now);
-  for (const [key, value] of Object.entries(parsed.partitions || {})) {
+  const partitions = Object.entries(parsed.partitions || {});
+  for (const [key, value] of partitions) {
     const currencyId = Number(value?.currencyId ?? key);
     if (!Number.isInteger(currencyId) || currencyId <= 0) continue;
-    envelope.partitions[String(currencyId)] = normalizePartition(value, currencyId, now);
+    // A checkpoint replaces this entire partition. Other currencies still need migration and validation.
+    if (typeof raw === "string" && partitions.length === 1 && currencyId === options.replacingCurrencyId) continue;
+    // JSON.parse already gave us private rows. Object inputs still belong to the caller.
+    const normalize = typeof raw === "string" ? normalizeParsedResult : normalizeOrderResult;
+    const partition = normalizePartition(value, currencyId, now, normalize);
+    if (migrated) {
+      partition.items = partition.items.filter(item => !item.isFoil || !item.cards.some(card =>
+        typeof card?.name === "string" && card.marketHashName === `${item.appid}-${card.name}` && !card.name.endsWith(" (Foil)")
+      ));
+    }
+    envelope.partitions[String(currencyId)] = partition;
   }
-  return { envelope, migrated: false, corrupt: false, error: null, raw };
+  return { envelope, migrated, corrupt: false, error: null, raw };
 }
 
 export function replaceOrderCachePartition(envelope, currencyId, items, now = Date.now()) {
@@ -172,17 +182,140 @@ export function replaceOrderCachePartition(envelope, currencyId, items, now = Da
   return replaceDecodedOrderCachePartition(safeEnvelope, currencyId, items, now);
 }
 
-function readStoredOrderCache(options = {}) {
-  const raw = GM_getValue(ORDER_CACHE_KEY, "[]");
-  const decoded = decodeOrderCache(raw);
-  if (decoded.migrated && options.persistMigration !== false) {
-    GM_setValue(ORDER_CACHE_KEY, JSON.stringify(decoded.envelope));
+// The page edits a snapshot. Serialize only the read/merge/write, never a network request.
+const snapshots = new WeakMap();
+// One nonblocking marker per live writer. Only the revision is visible to other tabs.
+const lockName = ORDER_CACHE_KEY + (typeof GM_info !== "undefined" && GM_info.script?.name?.includes("(English)") ? ":en" : "");
+const marker = lockName + ":revision:";
+let releaseMarker;
+let revision = 0;
+
+function getRevision(raw) {
+  if (typeof raw === "string") {
+    const prefix = /^\{"revision":(\d+),/.exec(raw);
+    if (prefix && Number.isSafeInteger(Number(prefix[1]))) return Number(prefix[1]);
+    if (!raw.includes('"revision"')) return 0;
+    try { raw = JSON.parse(raw); } catch { return 0; }
   }
-  return decoded;
+  return Number.isSafeInteger(raw?.revision) ? raw.revision : 0;
 }
 
-function persistEnvelope(envelope) {
-  GM_setValue(ORDER_CACHE_KEY, JSON.stringify(envelope));
+function publishRevision(locks) {
+  return new Promise((resolve, reject) => {
+    locks.request(marker + revision, { mode: "shared" }, () => new Promise(release => {
+      releaseMarker?.();
+      releaseMarker = release;
+      resolve();
+    })).catch(reject);
+  });
+}
+
+globalThis.addEventListener?.("pagehide", () => releaseMarker?.());
+
+async function lockedWrite(locks, write) {
+  const stale = Symbol();
+  const deadline = performance.now() + 1500;
+  for (;;) {
+    const result = await locks.request(lockName, async () => {
+      const { held } = await locks.query();
+      const raw = GM_getValue(ORDER_CACHE_KEY, "[]");
+      revision = getRevision(raw);
+      if (held.some(lock => lock.name.startsWith(marker) && Number(lock.name.slice(marker.length)) > revision)) {
+        return stale;
+      }
+      const before = revision;
+      const value = write(raw);
+      if (revision !== before) await publishRevision(locks);
+      return value;
+    });
+    if (result !== stale) return result;
+    if (performance.now() >= deadline) throw new Error("缓存项已变更，请重新查价");
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+}
+
+function withOrderCacheLock(write) {
+  const locks = globalThis.navigator?.locks;
+  if (locks?.query) return lockedWrite(locks, write);
+  const raw = GM_getValue(ORDER_CACHE_KEY, "[]");
+  revision = getRevision(raw);
+  return write(raw);
+}
+
+function serializeNext(envelope) {
+  if (!Number.isSafeInteger(revision + 1)) throw new Error("缓存项已变更，请重新查价");
+  return JSON.stringify({ revision: revision + 1, ...envelope });
+}
+
+export function restoreWithOrderCache(backup, restore) {
+  if (!Object.hasOwn(backup.storage, ORDER_CACHE_KEY)) return restore(backup);
+  return withOrderCacheLock(() => {
+    const decoded = decodeOrderCache(backup.storage[ORDER_CACHE_KEY] ?? "[]");
+    if (decoded.corrupt) throw decoded.error;
+    const result = restore({
+      ...backup, storage: { ...backup.storage, [ORDER_CACHE_KEY]: serializeNext(decoded.envelope) },
+    });
+    revision++;
+    return result;
+  });
+}
+
+function persist(envelope) {
+  const raw = serializeNext(envelope);
+  GM_setValue(ORDER_CACHE_KEY, raw);
+  revision++;
+  return raw;
+}
+
+function remember(currencyId, items, raw) {
+  snapshots.set(items, { currencyId, items: items.slice(), raw });
+  return items;
+}
+
+function retainRows(rows) {
+  const snapshot = snapshots.get(state.orderResults);
+  if (snapshot) snapshots.set(rows, snapshot);
+  state.orderResults = rows;
+}
+
+function byKey(items) {
+  const groups = new Map();
+  for (const item of items) {
+    const key = getResultKey(item);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(item);
+  }
+  return groups;
+}
+
+// Keep remote changes unless this page edited the same, still-unchanged group.
+function mergeOrders(before, local, remote) {
+  const original = byKey(before);
+  const edited = byKey(local);
+  const latest = byKey(remote);
+  let conflicts = 0;
+  for (const key of new Set([...original.keys(), ...edited.keys()])) {
+    const was = original.get(key) || [];
+    const next = edited.get(key) || [];
+    const current = latest.get(key) || [];
+    const unchanged = was.length === next.length && was.every((row, i) => row === next[i]);
+    if (unchanged && !state.selectedOrderResults.has(key)) continue;
+    if (JSON.stringify(was) === JSON.stringify(current)) {
+      latest.set(key, next);
+    } else if (JSON.stringify(next) !== JSON.stringify(current)) {
+      if (!unchanged) conflicts++;
+      state.selectedOrderResults.delete(key);
+    }
+  }
+  return { items: [...latest.values()].flat(), conflicts };
+}
+
+function maintainCache(write) {
+  try {
+    Promise.resolve(withOrderCacheLock(write)).catch(error => console.warn("[STCH] Order cache:", error));
+  } catch (error) {
+    console.warn("[STCH] Order cache:", error);
+  }
 }
 
 export function getOrderCacheDays() {
@@ -200,76 +333,114 @@ export function isOrderCacheFresh(info) {
 }
 
 export function loadOrderCache(currencyId = getActiveOrderCurrencyId()) {
+  const id = normalizeCurrencyId(currencyId);
   try {
-    const decoded = readStoredOrderCache({ persistMigration: true });
-    if (decoded.corrupt) {
-      console.warn("[STCH] Order cache load failed; original value was preserved:", decoded.error);
-      return [];
+    const raw = GM_getValue(ORDER_CACHE_KEY, "[]");
+    const decoded = decodeOrderCache(raw);
+    if (decoded.corrupt) throw decoded.error;
+    const items = decoded.envelope.partitions[id]?.items || [];
+    const fresh = items.filter(isOrderCacheFresh);
+    remember(id, fresh, raw);
+    if (decoded.migrated || fresh.length !== items.length) {
+      const view = snapshots.get(fresh);
+      maintainCache(current => {
+        if (current !== raw && (typeof raw === "string" || JSON.stringify(raw) !== JSON.stringify(current))) return;
+        const next = fresh.length === items.length ? decoded.envelope
+          : replaceDecodedOrderCachePartition(decoded.envelope, id, fresh, Date.now(), true);
+        view.raw = persist(next);
+      });
     }
-    const normalizedCurrencyId = normalizeCurrencyId(currencyId);
-    const partition = decoded.envelope.partitions[String(normalizedCurrencyId)];
-    const items = partition?.items || [];
-    const freshItems = items.filter(isOrderCacheFresh);
-    if (freshItems.length !== items.length) {
-      persistEnvelope(replaceDecodedOrderCachePartition(
-        decoded.envelope,
-        normalizedCurrencyId,
-        freshItems,
-        Date.now(),
-        true
-      ));
-    }
-    return freshItems;
+    return fresh;
   } catch (error) {
-    console.warn("[STCH] Order cache load failed:", error);
-    return [];
+    console.warn("[STCH] Order cache load failed; original value was preserved:", error);
+    return remember(id, [], null);
   }
 }
 
-export function saveOrderCache(currencyId = getActiveOrderCurrencyId()) {
-  if (!currencyId) return;
+function pruneOrderSelection() {
+  if (!state.selectedOrderResults.size) return;
+  const retained = new Set(state.orderResults.map(getResultKey));
+  for (const key of state.selectedOrderResults) if (!retained.has(key)) state.selectedOrderResults.delete(key);
+}
+
+function writeOrders(currencyId, raw) {
+  if (currencyId !== getActiveOrderCurrencyId()) throw new Error("钱包币种已改变，请重新查价");
   const now = Date.now();
-  let decoded;
-  try {
-    decoded = readStoredOrderCache({ persistMigration: false });
-  } catch (error) {
-    decoded = { corrupt: true, raw: null, envelope: createOrderCacheEnvelope(now), error };
-  }
-  const base = decoded.corrupt ? createOrderCacheEnvelope(now) : decoded.envelope;
-  const envelope = replaceDecodedOrderCachePartition(
-    base,
-    currencyId,
-    state.orderResults,
-    now,
-    true
+  const view = snapshots.get(state.orderResults);
+  if (view && view.currencyId !== currencyId) throw new Error("钱包币种已改变，请重新查价");
+  const changed = view && (typeof raw !== "string" || raw !== view.raw);
+  const decoded = decodeOrderCache(raw, { now, replacingCurrencyId: changed ? null : currencyId });
+  if (decoded.corrupt) throw decoded.error;
+  const local = state.orderResults;
+  const { items, conflicts } = changed
+    ? mergeOrders(view.items, local, decoded.envelope.partitions[currencyId]?.items || [])
+    : { items: local, conflicts: 0 };
+  const next = replaceDecodedOrderCachePartition(
+    decoded.envelope, currencyId, items.filter(isOrderCacheFresh), now, true
   );
-  persistEnvelope(envelope);
+  const serialized = persist(next);
+  state.orderResults = remember(currencyId, next.partitions[currencyId].items, serialized);
+  pruneOrderSelection();
+  return conflicts;
 }
 
-export function clearOrderCache() {
-  state.orderResults = [];
-  state.selectedOrderResults = new Set();
-  state.pendingOrderQuantities = new Map();
-  state.highestBuyPrices = new Map();
-  persistEnvelope(createOrderCacheEnvelope());
+export async function saveOrderCache(currencyId = getActiveOrderCurrencyId()) {
+  if (!currencyId) return;
+  const view = snapshots.get(state.orderResults);
+  try {
+    return await withOrderCacheLock(raw => writeOrders(currencyId, raw));
+  } catch (error) {
+    if (view && view === snapshots.get(state.orderResults)) {
+      retainRows(view.items.filter(isOrderCacheFresh));
+      pruneOrderSelection();
+    }
+    throw error;
+  }
 }
 
-export function pruneOrderCache(persist = false) {
-  const before = state.orderResults.length;
-  state.orderResults = state.orderResults
+export function clearOrderCache(expected) {
+  const id = getActiveOrderCurrencyId();
+  if (!id) return;
+  return withOrderCacheLock(current => {
+    if (id !== getActiveOrderCurrencyId()) throw new Error("钱包币种已改变，请重新查价");
+    const decoded = decodeOrderCache(current);
+    if (decoded.corrupt) throw decoded.error;
+    if (expected && JSON.stringify(expected) !== JSON.stringify(decoded.envelope.partitions[id]?.items || [])) {
+      throw new Error("缓存项已变更，请重新查价");
+    }
+    const raw = persist(replaceDecodedOrderCachePartition(decoded.envelope, id, [], Date.now()));
+    state.orderResults = remember(id, [], raw);
+    state.selectedOrderResults = new Set();
+    state.pendingOrderQuantities = new Map();
+    state.highestBuyPrices = new Map();
+  });
+}
+
+export function pruneOrderCache(shouldPersist = false) {
+  const previous = state.orderResults;
+  const before = previous.length;
+  const fresh = previous
     .map(item => normalizedOrderResults.has(item)
       ? item
       : normalizeOrderResult(item, item?.cachedAt, getActiveOrderCurrencyId()))
     .filter(Boolean)
     .filter(isOrderCacheFresh);
-  if (persist && state.orderResults.length !== before) {
-    saveOrderCache();
-    const retainedKeys = new Set(state.orderResults.map(getResultKey));
-    state.selectedOrderResults.forEach(key => {
-      if (!retainedKeys.has(key)) {
-        state.selectedOrderResults.delete(key);
+  if (fresh.length !== before || fresh.some((item, index) => item !== previous[index])) {
+    retainRows(fresh);
+  }
+  if (shouldPersist && state.orderResults.length !== before) {
+    const id = getActiveOrderCurrencyId();
+    if (id) maintainCache(raw => {
+      const decoded = decodeOrderCache(raw);
+      if (decoded.corrupt) throw decoded.error;
+      const latest = decoded.envelope.partitions[id]?.items || [];
+      const retained = latest.filter(isOrderCacheFresh);
+      if (retained.length !== latest.length) {
+        const next = replaceDecodedOrderCachePartition(decoded.envelope, id, retained, Date.now(), true);
+        persist(next);
       }
     });
+    pruneOrderSelection();
   }
   return before - state.orderResults.length;
 }
@@ -302,22 +473,22 @@ export function upsertOrderResult(info, options = {}) {
   if (index >= 0) state.orderResults[index] = item;
   else state.orderResults.push(item);
   if (options.select) state.selectedOrderResults.add(key);
-  if (options.persist !== false) saveOrderCache(currencyId);
+  if (options.persist !== false) maintainCache(raw => writeOrders(currencyId, raw));
   return item;
 }
 
 export function removeOrderResultByKey(key, options = {}) {
   const before = state.orderResults.length;
-  state.orderResults = state.orderResults.filter(item => getResultKey(item) !== key);
+  retainRows(state.orderResults.filter(item => getResultKey(item) !== key));
   state.selectedOrderResults.delete(key);
   if (state.orderResults.length !== before && options.persist !== false) {
-    saveOrderCache();
+    return saveOrderCache();
   }
 }
 
 export function readRawOrderCache(currencyId = getActiveOrderCurrencyId()) {
   try {
-    const decoded = readStoredOrderCache({ persistMigration: true });
+    const decoded = decodeOrderCache(GM_getValue(ORDER_CACHE_KEY, "[]"));
     if (decoded.corrupt) return [];
     const normalizedCurrencyId = normalizeCurrencyId(currencyId);
     return decoded.envelope.partitions[String(normalizedCurrencyId)]?.items || [];

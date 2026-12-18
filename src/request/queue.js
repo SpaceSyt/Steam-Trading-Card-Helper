@@ -76,7 +76,7 @@ export class RequestQueue {
       : (globalThis.AbortController || null);
   }
 
-  async fetch(url, options = {}) {
+  async fetch(url, options = {}, isCancelled) {
     if (this.stopped) throw stoppedError();
     if (this._externalStopRequested()) {
       this.stop();
@@ -99,6 +99,7 @@ export class RequestQueue {
       }
       this.queue.push({
         url,
+        isCancelled,
         fetchOptions,
         policy,
         resolve,
@@ -261,7 +262,7 @@ export class RequestQueue {
     return !this._sleepShouldStop();
   }
 
-  async _sleepWithCountdown(ms, labelFactory) {
+  async _sleepWithCountdown(ms, labelFactory, isCancelled) {
     const duration = Math.max(0, Number(ms) || 0);
     if (duration === 0 || this._sleepShouldStop()) {
       this.cooling = false;
@@ -273,7 +274,7 @@ export class RequestQueue {
     this.cooling = true;
     try {
       while (this._now() < endAt) {
-        if (this._sleepShouldStop()) return false;
+        if (this._sleepShouldStop() || isCancelled?.()) return false;
         const remainingMs = Math.max(0, endAt - this._now());
         const seconds = Math.max(1, Math.ceil(remainingMs / 1000));
         if (seconds !== lastSeconds && this.onStatus && !this._sleepShouldStop()) {
@@ -382,7 +383,7 @@ export class RequestQueue {
     const prepared = this._prepareFetch(job);
 
     try {
-      if (this.stopped) throw CANCELLED;
+      if (this.stopped || job.isCancelled?.()) throw CANCELLED;
       if (job.policy.retry429 && this._retryAfter > this._now()) {
         const ready = await this._sleepWithCountdown(this._retryAfter - this._now(),
           seconds => `429 限流冷却中 (第${this._consecutive429}次, ${seconds}s)`);
@@ -400,9 +401,10 @@ export class RequestQueue {
         while (waitMs > 0) {
           const completed = await this._sleepWithCountdown(
             waitMs,
-            seconds => `主动冷却中 (${seconds}s)`
+            seconds => `主动冷却中 (${seconds}s)`,
+            job.isCancelled
           );
-          if (!completed) throw CANCELLED;
+          if (!completed || job.isCancelled?.()) throw CANCELLED;
           waitMs = reservePriceOverviewRequest(this._now());
         }
       }
@@ -419,7 +421,7 @@ export class RequestQueue {
         if (this._consecutive429 >= 3 && !this._429Warned && this.onLog) {
           this._429Warned = true;
           this.onLog(
-            "Steam 可能已临时限制此 IP 访问价格 API；建议等待至少半小时或者更换 IP 后再继续",
+            "Steam 可能已限制查价，请等 30 分钟再试。",
             "warn-ip"
           );
         }

@@ -62,6 +62,7 @@ export async function getWalletForPricing(queue, requireRules = false) {
   }
   if (requireRules && !(rules.minimumBuyerMinor > 0)) throw new Error("无法确认当前币种的 Steam 市场最低价");
   state.currencyContext = setActiveCurrencyContext(rules);
+  state.refreshCurrencyLabels?.();
   if (state.loadOrderCache) {
     state.orderResults = state.loadOrderCache(rules.currencyId);
     delete state.loadOrderCache;

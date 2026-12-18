@@ -32,6 +32,27 @@ test("reads exact order IDs, remaining quantities and bid prices in wallet minor
   assert.equal(result.orders[0].orderId, sample.order.buy_orderid);
 });
 
+test("typical prices require matching order identity, currency and agreement across the group", () => {
+  const items = structuredClone(fixture.data.rgItems.slice(0, 2));
+  for (const item of items) Object.assign(item, { recent_price: "39", recent_price_currency: 23, market_low: 21 });
+  const time = Date.now();
+  const group = (rows, dataUpdatedAt = time) => aggregateActiveBuyOrders(parseActiveBuyOrdersResponse({
+    dataUpdatedAt, data: { eResult: 1, cTotal: rows.length, rgItems: rows },
+  }, { currencyContext }).orders)[0];
+  assert.deepEqual(group(items).typical, { minor: 39, currencyId: 23, observedAt: time });
+  assert.equal(group(items).frozenMinor, 79);
+  assert.equal(group(items, time + 60000).typical, undefined);
+  for (const patch of [
+    { recent_price: null }, { recent_price: 0 }, { recent_price: 1.5 }, { recent_price: 40 },
+    { recent_price_currency: 1 }, { description: undefined },
+    { order: { ...items[1].order, market_bucket_id: "other" } },
+  ]) {
+    const changed = { ...items[1], ...patch };
+    assert.equal(group([items[0], changed]).typical, undefined);
+    assert.equal(group([changed, items[0]]).typical, undefined);
+  }
+});
+
 test("ambiguous IDs, mismatched descriptions, currency, and invalid quantities are excluded", () => {
   for (const patch of [{ buy_orderid: 1e19 }, { wallet_currency: 1 }, { hash_name: "wrong" },
     { appid: 440 }, { price: 0 }, { price: 1.25 }, { quantity_remaining: "5" }, { quantity_remaining: ["1"] }]) {

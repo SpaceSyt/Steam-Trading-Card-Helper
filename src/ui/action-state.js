@@ -4,13 +4,13 @@ import { getSelectedOrderResults } from "../services/result-info.js";
   function updateSurplusProcessingActionState() {
     const selectedCount = state.selectedSurplusResults.size + state.selectedGrindResults.size;
     const list = document.getElementById("stch-processing-list");
-    const visibleTiles = list ? [...list.querySelectorAll(".stch-inv-tile:not([aria-disabled])")] : [];
-    const selectedVisibleCount = visibleTiles.filter(tile => tile.classList.contains("selected")).length;
-    const allVisibleSelected = visibleTiles.length > 0 && selectedVisibleCount === visibleTiles.length;
+    const selectable = ".stch-inv-tile:not([aria-disabled])";
+    const hasItems = list?.querySelector(selectable);
+    const allVisibleSelected = hasItems && !list.querySelector(selectable + ":not(.selected)");
     const selectAll = document.getElementById("stch-surplus-select-all-btn");
     if (selectAll) {
       selectAll.textContent = allVisibleSelected ? "取消全选" : "全选";
-      selectAll.classList.toggle("disabled", visibleTiles.length === 0 || isSharedActionBusy());
+      selectAll.classList.toggle("disabled", !hasItems || isSharedActionBusy());
     }
 
     const disabled = selectedCount === 0 || isSharedActionBusy();

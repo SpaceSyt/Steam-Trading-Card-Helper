@@ -35,10 +35,10 @@ import {
 
 import { grindStatus } from "../status-controllers.js";
 import { enableTileDragSelection } from "../ui/checkbox-drag.js";
-import { appendInventoryTileText, createInventoryTile, renderInventoryTiles, createFrameScheduler } from "../utils/dom.js";
-import { countSelected, getInventoryResultKey as getGrindResultKey, pruneSelection, setItemsSelected } from "../utils/selection.js";
-import { getProcessingDecorationCategories } from "../services/processing-mode.js";
-import { syncProcessingView } from "../ui/processing-view.js";
+import { appendInventoryTileText, createInventoryTile, renderInventoryTiles, selectInventoryTiles, createFrameScheduler } from "../utils/dom.js";
+import { countSelected, getInventoryResultKey as getGrindResultKey } from "../utils/selection.js";
+import { getProcessingDecorationCategories, WINTER_SALE_APPID } from "../services/processing-mode.js";
+import { shouldRefreshProcessing, syncProcessingView } from "../ui/processing-view.js";
 import {
   createRequestQueuePool,
   getHtmlRequestConcurrency,
@@ -157,6 +157,7 @@ const { log: grindLog, setStatus: setGrindStatus, setProgress: setGrindProgress,
     const reserveCopies = Math.max(0, Math.floor(Number(state.cfg.grindReserveCopies) || 0));
     const preferPointsShopItems = !!state.cfg.grindIncludePointsShopItems;
     const itemCategories = getProcessingDecorationCategories(state.cfg.surplusItemMode);
+    const eventOnly = state.cfg.surplusItemMode === "event";
     let totalInventoryCount = 0;
     let totalAssetsSeen = 0;
     const skipped = {
@@ -186,6 +187,7 @@ const { log: grindLog, setStatus: setGrindStatus, setProgress: setGrindProgress,
           continue;
         }
         const appid = getCardGameAppid(description);
+        if (eventOnly && appid !== WINTER_SALE_APPID) continue;
         if (isBlacklistedAppid(appid)) {
           skipped.blacklisted += assetAmount;
           continue;
@@ -298,8 +300,9 @@ const { log: grindLog, setStatus: setGrindStatus, setProgress: setGrindProgress,
   }
 
   export function setAllVisibleGrindSelection(selected) {
-    setItemsSelected(state.selectedGrindResults, getVisibleGrindResults().filter(item => !item.processed), getGrindResultKey, selected);
-    renderGrindResults();
+    const visible = getVisibleGrindResults();
+    selectInventoryTiles(visible, state.selectedGrindResults, getGrindResultKey, selected);
+    updateGrindSummary(visible);
   }
 
   export function updateGrindSummary(visible = getVisibleGrindResults()) {
@@ -333,7 +336,7 @@ const { log: grindLog, setStatus: setGrindStatus, setProgress: setGrindProgress,
     updateSurplusActionState();
   });
 
-  export function renderGrindResults() {
+  export function renderGrindResults(changed, previous) {
     const list = document.getElementById("stch-grind-list");
     if (!list) return;
     enableTileDragSelection(list, {
@@ -346,7 +349,6 @@ const { log: grindLog, setStatus: setGrindStatus, setProgress: setGrindProgress,
     });
 
     const visible = getVisibleGrindResults();
-    pruneSelection(state.selectedGrindResults, visible.filter(item => !item.processed), getGrindResultKey);
     renderInventoryTiles(list, visible, state.selectedGrindResults, getGrindResultKey, (item, key) => {
       const marketText = item.priceCents
         ? formatMoney(item.priceCents)
@@ -388,7 +390,7 @@ const { log: grindLog, setStatus: setGrindStatus, setProgress: setGrindProgress,
       appendInventoryTileText(tile, "div", "stch-inv-name", label || "未知物品");
 
       return tile;
-    });
+    }, changed, previous);
 
     updateGrindSummary(visible);
     updateSurplusActionState();
@@ -459,7 +461,7 @@ const { log: grindLog, setStatus: setGrindStatus, setProgress: setGrindProgress,
       ].filter(Boolean).join(" · "), "ok");
 
       if (inventory.items.length === 0) {
-        grindLog("没有找到可用于分解建议的物品", "warn");
+        if (cfg.surplusItemMode !== "event") grindLog("没有可供分解估价的物品", "warn");
         return;
       }
 
@@ -469,7 +471,7 @@ const { log: grindLog, setStatus: setGrindStatus, setProgress: setGrindProgress,
       setGrindProgress(0, 1, "查询宝石袋价格");
       const gemPrice = await loadSidebarGemPrice(htmlQueue);
       state.grindGemPrice = gemPrice;
-      if (!gemPrice.priceCents) grindLog("宝石袋价格不可用；继续检测，但不会给出分解或出售建议", "warn");
+      if (!gemPrice.priceCents) grindLog("查不到宝石袋价格，本次检测无法比较出售和分解收益", "warn");
       const pricedCandidates = toPrice.filter(item => item.marketHashName && item.marketableCount > 0);
       let priced = 0;
       let failed = 0;
@@ -515,7 +517,7 @@ const { log: grindLog, setStatus: setGrindStatus, setProgress: setGrindProgress,
           applyItemRecommendation(item, gemPrice.priceCents);
           state.grindResults.push(item);
           completed++;
-          if (completed === 1 || completed % 5 === 0) renderGrindResults();
+          if (shouldRefreshProcessing(completed)) renderGrindResults();
         }
       );
 
@@ -528,7 +530,6 @@ const { log: grindLog, setStatus: setGrindStatus, setProgress: setGrindProgress,
         if (gameCompare) return gameCompare;
         return (left.itemName || "").localeCompare(right.itemName || "", "zh-CN");
       });
-      renderGrindResults();
 
       if (state.grindStopRequested) {
         grindLog("已停止扫描", "warn");
@@ -563,6 +564,6 @@ const { log: grindLog, setStatus: setGrindStatus, setProgress: setGrindProgress,
     if (!state.grindScanning) return;
     state.grindStopRequested = true;
     state.grindQueue?.stop();
-    grindLog("已请求停止扫描", "warn");
+    grindLog("正在停止扫描…", "warn");
     updateSurplusActionState();
   }

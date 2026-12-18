@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const selectors = ["trade_offer_your_sum", "trade_offer_their_sum", "your_slots_count", "their_slots_count"];
+const selectors = ["trade_offer_your_sum", "trade_offer_their_sum", "your_slots_count", "their_slots_count", "es_faq_cards"];
 const names = new Set();
 for (const plus of [false, true]) {
   for (const compatibility of plus ? [false, true] : [false]) {

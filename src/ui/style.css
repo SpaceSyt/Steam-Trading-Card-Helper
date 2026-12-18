@@ -844,11 +844,6 @@
     }
     .stch-settings-hint::before { content: "* "; }
     .stch-primary-label { color: #fff !important; font-weight: bold; }
-    .stch-auto-pricing-toggle {
-      color: #d6b45a;
-      font-weight: bold;
-    }
-    .stch-auto-pricing-toggle input { accent-color: #d6b45a; }
     .stch-primary-label.stch-auto-pricing-active,
     .stch-auto-pricing-active .stch-input,
     .stch-foil-mode-label {
@@ -1020,6 +1015,7 @@
     }
     .stch-active-order-name { color: #66c0f4; font-size: 13px; }
     .stch-active-order-game { color: #8f98a0; font-size: 11px; }
+    .stch-active-order-typical { color: #c7d5e0; font-size: 12px; overflow-wrap: anywhere; }
     .stch-active-order-metric { min-width: 0; text-align: center; }
     .stch-active-order-value { color: #fff; font-size: 13px; white-space: nowrap; }
     .stch-active-order-smart { padding: 4px; border-radius: 3px; color: #fff; font-size: 13px; text-align: center; }

@@ -1,4 +1,5 @@
-const PROCESSING_MODES = new Set(["all", "card", "decoration", "background", "emoticon"]);
+export const WINTER_SALE_APPID = "5612210";
+const PROCESSING_MODES = new Set(["all", "card", "decoration", "background", "emoticon", "event"]);
 
 export function normalizeProcessingMode(value) {
   return PROCESSING_MODES.has(value) ? value : "card";
@@ -6,12 +7,12 @@ export function normalizeProcessingMode(value) {
 
 export function processingModeIncludesCards(value) {
   const mode = normalizeProcessingMode(value);
-  return mode === "all" || mode === "card";
+  return mode === "all" || mode === "card" || mode === "event";
 }
 
 export function getProcessingDecorationCategories(value) {
   const mode = normalizeProcessingMode(value);
-  if (mode === "all" || mode === "decoration") return ["background", "emoticon"];
+  if (mode === "all" || mode === "decoration" || mode === "event") return ["background", "emoticon"];
   return mode === "background" || mode === "emoticon" ? [mode] : [];
 }
 

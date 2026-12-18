@@ -102,6 +102,7 @@ export function isItemCollected(item, category = item?.category) {
     indexedItems = state.itemCollectionItems;
     collectedKeys = new Set((indexedItems || []).map(entry => entry.key));
   }
+  if (!collectedKeys.size) return false;
   const key = getItemCollectionKey(item, category);
   return !!key && collectedKeys.has(key);
 }

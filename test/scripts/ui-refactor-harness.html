@@ -66,13 +66,43 @@
       assert(orderRow.querySelector("input").checked, "Selection lost");
       assert(document.getElementById("stch-order-page-price-adjustment").value === "0.05", "Pricing controls not synchronized");
     });
-    check("automatic pricing and its draft refresh totals without rebuilding", () => {
-      input("stch-auto-pricing", true, "change");
+    check("buy price selection and offsets stay in sync across both tabs", () => {
+      const scan = document.getElementById("stch-order-price-source");
+      const orders = document.getElementById("stch-order-page-price-source");
+      assert(!document.querySelector("#stch-auto-pricing, #stch-order-page-auto-pricing"), "Unexpected buy toggle");
+      for (const select of [scan, orders]) {
+        assert([...select.options].map(option => option.value).join() === "lowest,highest,conservative,balanced,aggressive", "Unexpected buy options");
+      }
+      for (const mode of ["conservative", "balanced", "aggressive"]) {
+        input(scan.id, mode, "change");
+        assert(orders.value === mode && state.automaticPricingDraft?.strategy === mode, "Buy strategy not synchronized");
+        assert(document.getElementById("stch-price-wall-adjustment-label").style.display !== "none", "Wall offset hidden");
+      }
       input("stch-price-adjustment", "0.03");
       assert(text("stch-summary").includes("0.76"), "Automatic estimate incorrect");
       assert(orderRow === document.querySelector("#stch-order-list [data-appid]"), "Automatic pricing replaced rows");
-      input("stch-auto-pricing", false, "change");
+      input(orders.id, "lowest", "change");
+      assert(scan.value === "lowest" && state.automaticPricingDraft === null, "Manual choice not synchronized");
+      assert(state.cfg.automaticPriceStrategy === "aggressive", "Last strategy lost for active orders");
       assert(text("stch-order-summary").includes("0.80"), "Manual adjustment not restored");
+    });
+    check("sale prices use one selector and keep manual offsets separate", () => {
+      const source = document.getElementById("stch-surplus-sell-price-source");
+      const adjustment = document.getElementById("stch-surplus-sell-price-adjustment");
+      assert(!document.getElementById("stch-surplus-sell-auto-pricing"), "Unexpected sale toggle");
+      input(adjustment.id, "0.05");
+      input(source.id, "follow", "change");
+      assert(adjustment.value === "-0.01", "Missing follow offset");
+      input(adjustment.id, "-0.02");
+      assert([...source.options].map(option => option.value).join() === "lowest,highest,follow,conservative", "Unexpected sale options");
+      input(source.id, "highest", "change");
+      assert(adjustment.parentElement.style.display === "none", "Direct sale has an offset");
+      input("stch-order-price-source", "highest", "change");
+      assert(document.getElementById("stch-price-adjustment-label").style.display !== "none", "Buy offset hidden");
+      input("stch-order-price-source", "lowest", "change");
+      input(source.id, "lowest", "change");
+      assert(adjustment.parentElement.style.display !== "none" && adjustment.value === "0.05", "Manual sale offset lost");
+      assert(!state.cfg.automaticPricingEnabled && state.cfg.priceAdjustment === 0.05, "Buy settings changed");
     });
     check("missing prices remain incomplete", () => {
       info.cards[0].lowestCents = null;
@@ -84,6 +114,24 @@
       info.cards[0].lowestCents = 30;
       info.cards[0].medianCents = 32;
       info.hasIncompletePricing = false;
+    });
+    check("order rows refresh coverage and selection until the cached result changes", () => {
+      const current = () => document.querySelector("#stch-order-list [data-appid]");
+      state.activeBuyOrderGroups = info.cards.map(({ marketHashName }) => ({
+        appid: "753", marketHashName, remainingQuantity: 5,
+      }));
+      state.selectedOrderResults.clear();
+      document.querySelector("#stch-order-list [data-sort='appid']").click();
+      assert(current() === orderRow && orderRow.classList.contains("stch-order-covered"), "Coverage not refreshed");
+      assert(!orderRow.querySelector("input").checked, "Stale checkbox");
+      state.activeBuyOrderGroups = [];
+      orderRow.querySelector("input").click();
+      renderOrderResults();
+      assert(current() === orderRow && !orderRow.classList.contains("stch-order-covered"), "Stale coverage");
+      assert(state.selectedOrderResults.has(getResultKey(info)), "Reused checkbox lost its listener");
+      state.orderResults[0] = { ...state.orderResults[0], gameName: "Updated fixture" };
+      renderOrderResults();
+      assert(current() !== orderRow && current().textContent.includes("Updated fixture"), "Stale order result");
     });
     check("expired orders are removed during a pricing refresh", () => {
       state.orderResults[0].cachedAt = 1;
@@ -121,6 +169,26 @@
       assert(row?.querySelector("input[type=checkbox]")?.checked, "New order row missing or unselected");
       assert(!document.getElementById("stch-order-appid").value, "Successful AppID remained in the input");
     });
+    let release;
+    const manualFetch = window.fetch;
+    window.fetch = async url => {
+      if (url.includes("/gamecards/")) await new Promise(resolve => { release = resolve; });
+      if (url.includes("/priceoverview/")) return Response.json({ success: true, lowest_price: "¥0.85", volume: "1" });
+      return manualFetch(url);
+    };
+    const { recalculateSelectedOrderResults } = await import("../../src/features/recalculate.js");
+    const pending = recalculateSelectedOrderResults();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    document.querySelector("#stch-order-list [data-sort='appid']").click();
+    document.querySelector(".stch-tab[data-tab='scan']").click();
+    document.querySelector(".stch-tab[data-tab='orders']").click();
+    release();
+    await pending;
+    check("sorting and switching tabs during recalculation keeps the refreshed price", () => {
+      assert(document.querySelector("#stch-order-list [data-appid] .stch-full").textContent.includes("0.85"), "Old price displayed");
+      assert(JSON.parse(store.get("stch_order_cache")).partitions[23].items[0].fullSetCostCents === 85, "Old price saved");
+    });
+    window.fetch = manualFetch;
     await addAppid("999003");
     check("failed AppID stays editable and its error remains visible", () => {
       const status = document.getElementById("stch-order-status");
@@ -129,6 +197,90 @@
       assert(!document.querySelector('#stch-order-list [data-appid="999003"]'), "Failed AppID added a row");
     });
     window.fetch = guardFetch;
+    window.g_rgAppContextData = { 440: { appid: 440, name: "Team Fortress 2", rgContexts: {} } };
+    document.querySelector(".stch-tab[data-tab='surplus']").click();
+    await Promise.resolve();
+    check("inventory app selection applies before a scan in the same event", () => {
+      input("stch-inventory-app", "440", "change");
+      assert(state.processingApp?.appid === 440, "Scan would still use the Steam inventory");
+      input("stch-inventory-app", "753", "change");
+      assert(!state.processingApp, "Scan would still use the game inventory");
+    });
+    const { renderSurplusResults, getSurplusResultKey } = await import("../../src/features/surplus.js");
+    const { invalidateInventoryTile } = await import("../../src/utils/dom.js");
+    check("inventory updates retain unrelated tiles and prune filtered or completed selections", () => {
+      const list = document.getElementById("stch-surplus-list");
+      const items = ["A", "B"].map(name => ({
+        appid: "730", category: "card", cardName: name, marketHashName: name,
+        recommendationKey: "grind", surplusCount: 2, marketableCount: 2,
+      }));
+      state.surplusResults = items;
+      state.selectedSurplusResults = new Set(items.map(getSurplusResultKey));
+      state.cfg.surplusOnlyRecommended = true;
+      renderSurplusResults();
+      const second = list.lastElementChild;
+      const [first] = items;
+      first.surplusCount--;
+      first.processedQuantity = 1;
+      renderSurplusResults(first, invalidateInventoryTile(first));
+      assert(list.lastElementChild === second && list.firstElementChild.classList.contains("selected"), "Partial selection lost");
+      first.recommendationKey = "sell";
+      renderSurplusResults(first, invalidateInventoryTile(first));
+      assert(list.children.length === 1 && state.selectedSurplusResults.size === 1, "Filtered tile retained");
+      items[1].processed = true;
+      items[1].processedQuantity = 2;
+      items[1].surplusCount = 0;
+      renderSurplusResults(items[1], invalidateInventoryTile(items[1]));
+      assert(!state.selectedSurplusResults.size && list.firstElementChild.getAttribute("aria-disabled") === "true", "Completed item selectable");
+      const selectAll = document.getElementById("stch-surplus-select-all-btn");
+      const third = { ...first, marketHashName: "C", recommendationKey: "grind" };
+      state.surplusResults.push(third);
+      renderSurplusResults();
+      const partial = list.lastElementChild;
+      selectAll.click();
+      assert(state.selectedSurplusResults.size === 1 && state.selectedSurplusResults.has(getSurplusResultKey(third)), "Hidden or disabled card selected");
+      assert(partial === list.lastElementChild && partial.classList.contains("selected"), "Partial stack not selected");
+      selectAll.click();
+      assert(!state.selectedSurplusResults.size && !partial.classList.contains("selected"), "Selection not cleared");
+      state.surplusResults = [];
+      renderSurplusResults();
+    });
+    check("history reuses unchanged rows and notices an equal-length price update", () => {
+      const item = { appid: "753", marketHashName: "Fixture", currencyId: 23, addedAt: Date.now() };
+      const write = price => store.set("stch_market_history", JSON.stringify({ schemaVersion: 1, records: [{
+        ...item, schemaVersion: 1, source: "listing-page", lowestSellMinor: price, observedAt: item.addedAt,
+      }] }));
+      store.set("stch_market_watchlist", JSON.stringify({ schemaVersion: 1, items: [item] }));
+      write(37);
+      document.querySelector("[data-tab='history']").click();
+      const range = document.querySelector("[data-history-range='24h']");
+      const canvas = () => document.querySelector("#stch-history-list canvas");
+      const first = canvas();
+      range.click();
+      assert(first === canvas() && first._stchPoints[0].value === 37, "Unchanged history chart replaced");
+      write(83);
+      range.click();
+      assert(canvas()._stchPoints[0].value === 83, "Stale price after repeated range click");
+      document.querySelector(".stch-history-remove").click();
+      assert(!canvas(), "Remove listener lost");
+    });
+    check("filtering active orders restores selection and prices received while hidden", () => {
+      const group = { key: "fixture", appid: "753", marketHashName: "Test", gameName: "Game",
+        displayName: "Test", remainingQuantity: 2, minPriceMinor: 30, maxPriceMinor: 30, frozenMinor: 60 };
+      state.activeBuyOrderGroups = [group, { ...group, key: "other", gameName: "Other" }];
+      document.querySelector("[data-tab='active-orders']").click();
+      const first = document.querySelector(".stch-active-order-row");
+      const checkbox = first.querySelector("input");
+      checkbox.click();
+      input("stch-active-orders-game", "Other", "change");
+      group.lowestSellMinor = 55;
+      input("stch-active-orders-game", "all", "change");
+      assert(first === document.querySelector(".stch-active-order-row") && checkbox.checked, "Order or selection lost");
+      assert(first.querySelector(".stch-active-order-lowest").textContent.includes("0.55"), "Stale sell price");
+      checkbox.click();
+      assert(!state.selectedActiveBuyOrderGroups.size, "Checkbox listener lost");
+      state.activeBuyOrderGroups = [];
+    });
     check("settings synchronize shared fields and scan controls", () => {
       input("stch-max-pages", "7");
       assert(document.getElementById("stch-craft-max-pages").value === "7", "Craft page limit not synchronized");
