@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | English
 
-Steam Trading Card Helper is a Tampermonkey userscript for scanning Steam trading card prices, estimating badge costs, assisting or automating purchases, managing buy orders, and processing Community items in bulk.
+Steam Trading Card Helper is a Tampermonkey userscript for scanning card prices, placing buy orders, crafting badges, processing inventory items and comparing trade offers.
 
 > [!IMPORTANT]
 > **v2.8.0** improves scan performance and pricing for both buying and selling, simplifies wording across the interface, and adds support for processing Winter Sale items.
@@ -11,173 +11,144 @@ Steam Trading Card Helper is a Tampermonkey userscript for scanning Steam tradin
 
 ## Features
 
-| Page | Features |
+| Page | What you can do |
 | --- | --- |
-| Price scan | Scan regular or foil badges, remaining drops, owned quantities, card prices, and costs for one set or the maximum badge level |
-| Order cards | Save scan results, or add games manually by AppID and recalculate |
-| Buy orders | View existing buy orders, remaining quantities, committed funds, and lowest sale prices; cancel orders in bulk |
-| Price trends | Save cards or other market items and view current prices, listing quantities, 24-hour sales, and price changes |
-| Badge crafting | Scan craftable sets and upgrade one level at a time or directly to the highest currently craftable level |
-| Blacklist | Skip games manually, permanently, or automatically by price, with expired-entry cleanup |
-| Item processing | Compare sale and gem values for Steam Community items, or select a game inventory to price and list items in bulk |
-| Item favorites | Protect selected item types from being offered for sale or conversion into gems |
-| Settings | Global options for concurrency, caching, prediction, personalization, and data import/export |
+| Price scan | Check regular or foil cards, remaining drops, owned copies and badge costs |
+| Buy cards | Load cached sets or add a game by AppID, refresh prices and place orders in bulk |
+| Buy orders | Filter by game, compare bids with suggested prices, cancel or relist orders |
+| Price history | Track prices, listing counts, 24-hour sales and price changes |
+| Craft badges | Upgrade one level at a time or craft multiple levels at once |
+| Blacklist | Add games manually or by price, pin entries and clear expired records |
+| Item processing | Sell Steam items, turn them into gems, filter Winter Sale items or list items from other games in bulk |
+| Favorites | Protect Steam item types from sales and gem conversion |
+| Settings | Adjust pricing, concurrency, caching and appearance, or import and export data |
 
-The sidebar shows the account and a reference price for a Sack of Gems. This can be disabled in settings.
-
-## Installation
+## Installation and access
 
 1. Install [Tampermonkey](https://www.tampermonkey.net/).
-2. Install [English version](./steam-trading-card-helper-en.user.js?raw=1) or [Chinese version](https://raw.githubusercontent.com/SpaceSyt/Steam-Trading-Card-Helper/master/steam-trading-card-helper.user.js).
-3. Go to your Steam badges page, such as `steamcommunity.com/id/xxx/badges/`.
-4. Click **Steam Trading Card Helper** on the page.
+2. Install the [English](https://raw.githubusercontent.com/SpaceSyt/Steam-Trading-Card-Helper/master/steam-trading-card-helper-en.user.js) or [Chinese](https://raw.githubusercontent.com/SpaceSyt/Steam-Trading-Card-Helper/master/steam-trading-card-helper.user.js) version.
+3. Sign in to Steam, open your [badges](https://steamcommunity.com/my/badges/) or [inventory](https://steamcommunity.com/my/inventory/) and click **Steam Trading Card Helper**.
 
-Open **Settings → General → Help** for buying instructions.
+For buying instructions, open **Settings → General → Help**. On a regular badge page, click **View foil badge** to open its foil counterpart.
 
-## Basic usage
+On Steam trade offer pages, the script estimates both sides at the lowest asking prices, including fees. It shows the difference once all items have prices.
 
-1. Under **Price scan**, set the price limit per set, purchase logic, and price method, then start scanning.
-2. Select scan results. The three totals at the top include only selected games.
-3. Click an individual result to open that game's card page. Use “Manual purchase” to open Steam's native multibuy interface, with the required quantities and appropriate prices filled in according to your settings.
-4. You can also select results in bulk and submit standing buy orders. Quantities, unit prices, and total committed funds are shown before submission.
-5. Items with failed price lookups or incomplete details remain in the results with `-` and can be recalculated later.
+## Scanning and buying
 
-In results, buy orders, the blacklist, crafting lists, and item grids, hold and drag the mouse to select or deselect multiple entries.
+1. In **Price scan**, choose the set price limit, maximum number of badge pages, purchase mode and buy price. Click **Start scan**. By default, the scan covers one page of regular cards. Check **Include drops** for games with drops remaining or **Foil mode** to scan foil cards.
+2. Click a row to open the badge page. If a price is missing, the amount shows as `-`. Select the row and click **Recalculate** to try again.
+3. For one game, click **Buy** in its row to review quantities and prices on Steam's multibuy page. It uses the scanned lowest ask plus your manual buy offset.
+4. For multiple games, select the sets and click **Place buy orders**. Review quantities, unit prices and the total commitment before confirming. The script deducts quantities covered by existing orders or pending orders from this session.
 
-## Price data
+Scan results appear in **Buy cards** for 3 days by default. You can also add a game by AppID. Enable **Skip cached sets** to avoid repeat lookups. Drag across rows or tiles to select multiple entries in scans, orders, the blacklist, crafting lists and item grids.
 
-Price lookups first read the Steam Market listing page to obtain the current order book and recent sales in one request. They fall back to `priceoverview` only when required fields are missing. All `priceoverview` requests share a limit of 20 requests per minute.
+### Purchase mode
 
-| Price | Method and use | Possible deviation |
-| --- | --- | --- |
-| Lowest sale price | The lowest price returned by Steam (the current lowest sell price) | Usually close to the estimate when buying one item at the listed price; may underestimate multiple purchases if cheap stock is insufficient |
-| Median sale price | The median of recent Steam sales | More stable; may lag below rising prices or above falling prices, and is less useful when trading volume is very low |
-| Highest buy order | The current highest buy order | — |
-
-Missing prices are not treated as zero. Currency mismatches, malformed responses, and failed requests remain marked as missing prices.
-
-## Cost estimates
-
-Estimates use only data already collected during the scan. Changing the price method or selecting results does not trigger additional requests.
-
-For a card with `owned` copies currently held and `sets` sets still needed to reach the target level:
-
-| Estimate | Calculation | Tendency |
-| --- | --- | --- |
-| Completion total | Buy one of each missing card at the lowest sale price | Close to the immediate cost of completing the current set |
-| Full-set total | Buy one of every card at the lowest sale price | Close to the current lowest listed cost of a complete set |
-| Max-level total | Buy `max(0, sets - owned)` of each card; use the lowest sale price for the first copy and `max(lowest sale price, median sale price)` for the rest | More conservative than pricing every copy at the lowest price, and usually closer to the cost of buying multiple copies; may be slightly high or still too low if sell-side depth is insufficient |
-
-The three totals at the top include selected entries only. If any selected game has missing prices, the total shows `-` to avoid presenting an apparently precise amount from incomplete data.
-
-In manual mode, estimates include the current “Buy price adjustment” and never fall below the market minimum for the current currency. In smart pricing mode, estimates use the selected strategy's “No-wall adjustment.” The order-wall price can only be determined when generating an actual buy-order plan, so estimates may differ from the final order amount.
-
-## Purchase quantity logic
-
-| Mode | Target quantity per card |
+| Mode | Quantity per card |
 | --- | --- |
-| Complete one set | Buy one copy if none is owned; otherwise buy none |
-| Complete to level 5 | Use the current badge level and owned cards to obtain the quantity needed for the target level |
-| Buy one set | Buy exactly one of every card without subtracting owned quantities |
-| Buy five sets | Buy the number of sets corresponding to the target level without subtracting owned quantities |
+| Complete one set | One copy of each missing card |
+| Complete to level 5 | The number of levels left to reach the target, minus copies already owned |
+| Buy one set | One copy of each card regardless of inventory |
+| Buy five sets | One copy per target level regardless of inventory |
 
-Foil badges have a maximum level of one, so foil mode uses the complete-one-set logic. When generating standing buy orders, existing buy orders and quantities awaiting submission in the current session are subtracted from the target to avoid duplicate orders.
+Regular badges target level 5 and foil badges target level 1. For regular sale badges with no level cap, the target is five levels above the current level. At level 3, for example, **Complete to level 5** calculates what you need for five more levels, while **Buy five sets** orders eight sets. Check the preview before submitting.
 
-## Manual pricing
+### Buy price
 
-Standing buy orders can use these price bases:
+Choose a price in **Price scan** or **Buy cards**. Both tabs share the same selection.
 
-- **Lowest sale price**: The lowest sell price collected during the scan; usually higher, with faster fills.
-- **Highest buy order**: The current highest buy order, fetched before submission; usually lower, requiring a wait for a fill.
+| Option | Default bid |
+| --- | --- |
+| Lowest ask | The scanned lowest ask plus your buy offset. Useful when trading is slow and you want a faster purchase |
+| Highest bid | The highest bid available when preparing the order, plus your buy offset |
+| Conservative | The bottom of the buy wall, or the effective highest bid minus 0.02 without a wall |
+| Balanced | The top of the buy wall, or the effective highest bid minus 0.01 without a wall |
+| Aggressive | The effective highest bid plus 0.01, with or without a wall |
 
-The final unit price is “price base + buy price adjustment,” with a floor at Steam's market minimum for the current currency. Orders are not placed if the currency cannot be verified.
+A buy wall is a cluster of bids at adjacent prices. Its top and bottom are the highest and lowest prices in that cluster. Conservative, Balanced and Aggressive filter out isolated high bids and stay below the lowest ask when one exists. All bids must respect the wallet's minimum price and price increment.
 
-Steam multibuy always uses the scanned lowest sale price plus the manual buy price adjustment. It does not use smart pricing strategies for standing buy orders.
+To change strategy defaults, enable **Show advanced settings** under **Settings → General**.
 
-## Smart pricing
+**Bid the Steam minimum if unpriced** is on by default. The script can bid the wallet minimum if the scan lacks the selected price or Steam reports no bids. Failed requests, parsing errors and currency mismatches do not trigger this fallback.
 
-Smart pricing applies only to standing buy orders. The full buy-order depth is read before submission:
+### Estimates and filters
 
-1. Identify isolated high bids at the top using price gaps, nearby price differences, and order proportions to avoid being misled by a few anomalous bids.
-2. Near the highest valid buy price, find the nearest continuous region where order volume rises substantially compared with preceding price levels. This is the nearest order wall.
-3. Select the wall top, wall bottom, or highest valid buy price according to the strategy, then apply the strategy's offset.
-4. Keep the final price at or above the market minimum. When a lowest sale price is available, cap it at “lowest sale price - 0.01.”
+| Estimate | Calculation |
+| --- | --- |
+| Cost to complete | One copy of each missing card |
+| Full set price | One copy of every card |
+| Max-level estimate | Copies needed to reach the target level after subtracting your inventory. The first copy uses the lowest ask. Additional copies use the higher of the lowest ask and the recent median sale price |
 
-| Strategy | With an order wall | Without an order wall | Default tendency |
-| --- | --- | --- | --- |
-| Conservative | Wall bottom | Highest valid buy price - 0.02 | Lower prices, potentially longer waits |
-| Balanced | Wall top | Highest valid buy price - 0.01 | A balance between price and fill speed |
-| Aggressive | Wall top + 0.01 | Highest valid buy price + 0.01 | Higher prices, more likely to move ahead in the queue |
+Totals include only selected games. Changing the buy price does not request new quotes. Totals use scanned prices plus the buy offset or the strategy's no-wall offset. Check the order preview for actual bids. The recent median also helps estimate missing prices but cannot be selected as a buy or sell price.
 
-The wall anchor and the offsets with and without a wall can be changed separately in advanced settings. If Steam explicitly reports no buy orders or the scan lacks the selected price, the script can fall back to the market minimum for the current currency according to your settings. Network errors, parsing failures, and currency conflicts still cause the item to be safely skipped.
+The **Max-level estimate** color reflects the least traded card in the set. Green means at least two recent sales, yellow means one and red means none. Gray indicates unknown volume, missing prices or an estimate.
 
-## Scanning and filtering
+Settings let you skip sets likely to exceed your limit and automatically blacklist games above a separate price limit. Pinned entries survive expiry cleanup.
 
-- Supports regular and foil cards, a maximum number of badge pages, and an option to include games with remaining card drops.
-- Skips sets exceeding the price limit. Early prediction reduces further requests when a small number of valid samples already clearly exceeds the limit.
-- Scan results can be cached under “Order cards,” with manual AppID entry, recalculation, and configurable cache duration in days.
-- The automatic blacklist can record full price lookups or early prediction results. Permanent blacklist entries are not removed by expiry cleanup.
-- A green max-level estimate indicates recent sales volume above 1; yellow means 1, red means 0, and gray means prices are missing or estimated.
+## Buy orders and price history
 
-## Buy orders and price trends
+- In **Buy orders**, select orders and click **Fetch prices** to see the lowest asks and suggested bids. **Select overpriced** picks bids above the suggestion. **Select underpriced** picks bids below it.
+- **Relist selected** cancels the original orders first, then bids for the remaining quantities at the prices shown in the preview. The replacement orders may fail. To cancel without reordering, use **Cancel selected**.
+- In **Price history**, add items from scan results or the buy-order cache, or enter a market item name. View the last 24 hours, 7 days, 30 days or all records.
 
-- **Buy orders** reads current Steam buy orders and groups them by game. You can look up the lowest sale price for selected entries, view price differences, and cancel orders in bulk.
-- Lowest sale prices are cached for 10 minutes. Cancellations run one at a time and retain their results.
-- **Price trends** accepts items from scan results, the order cache, or a manually entered `market_hash_name`.
-- Supports 24-hour, 7-day, 30-day, and all-time ranges, showing sparklines, current prices, listing quantities, sales volume, and changes since the previous check.
+## Craft badges
 
-## Badge crafting
-
-- Scan complete card sets, excluding blacklisted games.
-- **Upgrade one level at a time**: Submit each level separately and stop if the result is unclear.
-- **Craft to maximum**: Submit all currently available crafts for each game in one operation.
-- Set quantities individually, or set all to 1, all to maximum, or all to zero. Confirmation is required before submission.
+The scan skips blacklisted games. **One level at a time** submits each level separately and stops if the result is unclear. **Craft maximum** submits multiple levels in one request per game. Enter individual counts or set all counts to one, the maximum or zero, then click **Confirm crafting**.
 
 ## Item processing
 
-- Select another app to price and list its marketable items in bulk.
-- For Steam Community cards, the scan reserves the sets still needed for the target badge level, then lists the remaining excess copies.
-- Set default quantities to retain for backgrounds and emoticons, and choose whether to include Points Shop items.
-- Recommendations compare the after-fee proceeds from selling an item at its current market price with the after-fee value of its gems, converted using the Sack of Gems price.
-- Gem conversion is suggested when the after-fee market value is lower, no usable market price is available, or the item cannot be sold. Selling is suggested when the after-fee market value is higher.
-- Choose Lowest ask, Highest bid, Follow, or Conservative when selling. Highest bid ignores the adjustment and uses the lowest ask if there are no bids. If neither side has a price, the item is skipped.
-- After confirmation, items are submitted one at a time. When Steam accepts a listing or gem conversion, the item turns gray. Scanning again on the same page skips quantities awaiting mobile confirmation. If part of a group succeeds, the remaining quantity stays available. Gem conversion is irreversible.
+Choose an app and click **Scan items**. For Steam items, **Recommended for gems only** is on by default. To sell in bulk, uncheck it and select **Marketable only**.
 
-Adding an item to **Item favorites** excludes that item type from sale and gem-conversion candidates. Favorites use an item-type identifier rather than an individual inventory asset ID.
+- **Winter Sale items** — Choose **Steam** under **App** and **Event items** under **Item type** to scan this Winter Sale's cards, backgrounds and emoticons. Check **Include foils** to include foil cards.
+- **Reserve cards for max level** is on by default. Regular cards are reserved for the levels left to reach level 5. Foils and uncapped sale cards only reserve one of each card until the badge reaches level 1. Turn this setting off to release all card reserves.
+- **Backgrounds and emoticons** default to one reserved copy per item. The scan skips Points Shop items by default. Enable **Keep Points Shop items first** to count these copies toward your reserve and keep them first.
+- **Favorites** — Click **Favorite selected** to exclude those item types from sales and gem conversion. Remove them from **Favorites** when you want to process them again.
+- **Other apps** show only marketable items for bulk pricing and listing. Gem conversion applies only to Steam items.
 
-## Concurrency and performance
+### Sell price
 
-| Setting | Default | Purpose |
+| Option | Default listing price |
+| --- | --- |
+| Lowest ask | The lowest ask plus your sell offset |
+| Highest bid | The highest bid without an offset. If there are no bids, use the lowest ask. Skip items with neither quote |
+| Follow | The effective lowest ask minus 0.01 after filtering out unusually low listings with little volume |
+| Conservative | The bottom of the nearest sell wall, adjusted for recent volume to avoid long queues. Without a wall, use the effective lowest ask |
+
+Follow and Conservative account for recent median prices, the spread and fees. Two adjacent listing prices can yield identical proceeds. Check both the buyer's price and your net proceeds before confirming.
+
+### Selling or turning items into gems
+
+The script estimates gem value from the net proceeds of a Sack of Gems. It recommends selling when net sale proceeds are higher and gem conversion otherwise. It also recommends gems for unmarketable items and items with no market price. It flags failed lookups and missing gem counts, gem prices or fee information separately.
+
+After confirmation, the script submits items one at a time. Accepted listings and gem conversions turn gray. Scanning again on the same page skips submitted quantities, including listings awaiting mobile confirmation. If only part of a group succeeds, you can still process the rest. **Gem conversion cannot be undone.**
+
+## Concurrency and caching
+
+| Setting | Default | Used for |
 | --- | --- | --- |
-| Concurrent HTML requests | Disabled, concurrency 4 | Listing-page price lookups, price scans, crafting scans, price refreshes, item scanning, and more; enabling this provides the largest speedup |
-| Other concurrent requests | Enabled, concurrency 8 | Reading gem values for items such as backgrounds and emoticons |
+| Load pages in parallel | Off, 4 concurrent requests when enabled | Card and badge scans, order books, price refreshes and item scans |
+| Run other requests in parallel | On, 8 concurrent requests | Gem values and other item lookups |
 
-Concurrency can be set from 1–20. Higher values increase short bursts of network traffic, page parsing, CPU usage, and memory usage, and may make temporary Steam errors more likely. Midrange and higher-end devices generally experience only a minor impact. Paginated reads and write operations such as placing or canceling orders, selling, converting to gems, and crafting do not run in parallel.
+Concurrency ranges from 1 to 20. If requests fail repeatedly or return `429`, lower concurrency or pause before retrying. Orders, cancellations, sales, gem conversions and crafting run one at a time.
 
-Regardless of which feature triggers it, `priceoverview` uses the same counter of 20 requests per minute. The Sack of Gems price is fetched on demand and reused on the same page. Refresh the sidebar to look it up again.
+Price lookups start on the Steam Market listing page and fall back to `priceoverview` when needed. All `priceoverview` requests on the same page share a limit of 20 per minute. Pricing can reuse highest bids and order books less than 5 seconds old. The buy orders list can display cached lowest asks and typical prices for up to 10 minutes.
 
-## Personalization and data
+## Appearance and data
 
-- Drag the top tabs to reorder them. Changes are saved automatically.
-- Under **Settings → Personalization**, set a six-digit HEX label color for each tab. Leave it empty to restore the default.
-- Drag the log area's border to resize its height.
-- At the bottom of settings, export a JSON file or import data, including settings, caches, price history, favorites, and interface state.
-- If an import fails, the script attempts to restore the original data. Backups do not include your Steam login session.
-- You can clear caches or restore default settings.
+- Drag tabs to reorder them. Change their colors under **Settings → Appearance**. Drag the edge of the log to resize it.
+- The sidebar shows your account and a reference price for a Sack of Gems. Refresh it manually or hide it in settings.
+- Import or export JSON at the bottom of **Settings**. Backups include settings, caches, price history, favorites and interface state. They exclude your Steam login session. If an import fails, the script tries to restore your data.
+- To delete saved sets, click **Clear order cache**.
 
 ## Usage notes
 
-- Market prices, order depth, and inventories can change at any time. Estimates are not final transaction amounts.
-- If requests fail repeatedly or return `429`, reduce concurrency or pause before retrying.
-- Check the confirmation dialog before placing or canceling orders, selling, converting to gems, or crafting. Gem conversion cannot be undone, and sales may require confirmation through the Steam mobile app.
+Prices, orders and inventories can change at any time. The figures at the top use six Winter Sale market snapshots. Wait times are estimates based on queue lengths and trading volume over the preceding three hours. If an order is unconfirmed, check your Steam buy orders and market history before retrying.
 
 ## Development
 
-### Choosing and building a version
+The Chinese and English editions have the same features. Default builds include trade offer compatibility styles for Steam Economy Enhancer and Augmented Steam, plus a badge page layout fix for Augmented Steam. Standalone omits these styles and does not auto-update from the default build URLs.
 
-The Chinese and English releases include the full feature set.
-
-The default build includes trade-page compatibility styles for Steam Economy Enhancer and Augmented Steam. Standalone omits those styles. Run `npm ci` before your first build.
+Run `npm ci` before your first build.
 
 | Edition | Build command | File |
 | --- | --- | --- |
@@ -186,9 +157,7 @@ The default build includes trade-page compatibility styles for Steam Economy Enh
 | Chinese Standalone | `npm run build:plus:standalone` | `build/steam-trading-card-helper-standalone.user.js` |
 | English Standalone | `npm run build:plus:standalone:en` | `build/steam-trading-card-helper-standalone-en.user.js` |
 
-- `npm run test:plus`: Run Plus tests.
-- `npm run test:locales`: Check English translations.
-- `npm run check`: Run the tests above, then build and validate all versions.
+Run `npm run check` to test the core features, trade offers and translations, then build and verify all variants. To test trade offers or translations separately, run `npm run test:plus` or `npm run test:locales`, respectively.
 
 ## Disclaimer
 
