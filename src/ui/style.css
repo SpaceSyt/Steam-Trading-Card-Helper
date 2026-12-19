@@ -593,6 +593,8 @@
       font-size: 13px;
     }
     .stch-inv-tile {
+      content-visibility: auto;
+      contain-intrinsic-size: 86px;
       position: relative;
       aspect-ratio: 1 / 1;
       min-width: 0;
@@ -925,7 +927,7 @@
     #stch-history-picker { gap: 8px; }
     #stch-history-time { font-size: 12px; }
     #stch-history-source, #stch-history-kind { width: auto; }
-    #stch-history-app { width: 190px; text-overflow: ellipsis; }
+    #stch-history-app { field-sizing: content; width: 190px; text-overflow: ellipsis; }
     #stch-history-game { width: 104px; }
     #stch-history-manual { width: min(350px, 80%); }
     #stch-history-options:empty { display: none; }
@@ -953,7 +955,12 @@
     .stch-h-grid > :first-child { text-align: left; }
     .stch-h-head { padding: 6px 32px; flex-shrink: 0; }
     .stch-h-grid em, .stch-effective { color: #66c0f4; font-style: normal; }
-    .stch-h-row { position: relative; padding: 6px 32px; }
+    .stch-h-row {
+      position: relative;
+      padding: 6px 32px;
+      content-visibility: auto;
+      contain-intrinsic-block-size: auto 48px;
+    }
     .stch-h-foil { background: #35314d; }
     .stch-h-row.stch-h-foil:hover { background: #474162; }
     .stch-h-row.moving { opacity: .75; }

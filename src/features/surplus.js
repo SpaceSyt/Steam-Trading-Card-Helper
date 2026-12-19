@@ -45,7 +45,7 @@ import {
 import { appendInventoryTileText, createInventoryTile, renderInventoryTiles, selectInventoryTiles, createFrameScheduler } from "../utils/dom.js";
 import { countSelected, getInventoryResultKey as getSurplusResultKey } from "../utils/selection.js";
 import { processingModeIncludesCards } from "../services/processing-mode.js";
-import { shouldRefreshProcessing, syncProcessingView } from "../ui/processing-view.js";
+import { createProcessingRefresh, syncProcessingView } from "../ui/processing-view.js";
 
 const { log: surplusLog, setStatus: setSurplusStatus, setProgress: setSurplusProgress, hideProgress: hideSurplusProgress } = surplusStatus;
 
@@ -288,6 +288,7 @@ const { log: surplusLog, setStatus: setSurplusStatus, setProgress: setSurplusPro
       )
     );
     state.surplusQueue = queue;
+    const refresh = createProcessingRefresh(queue, renderSurplusResults);
     const marketRecords = [];
     const scanPrice = createScanPricer(marketRecords);
 
@@ -355,13 +356,13 @@ const { log: surplusLog, setStatus: setSurplusStatus, setProgress: setSurplusPro
           } finally {
             completed++;
             setSurplusProgress(completed, groups.length);
-            if (fullyReserved && shouldRefreshProcessing(completed)) renderSurplusResults();
+            if (fullyReserved) refresh(completed);
           }
         }
       );
 
       sortSurplusResults();
-      renderSurplusResults();
+      refresh();
 
       let priceFailed = 0;
       let zeroVolume = 0;
@@ -406,7 +407,7 @@ const { log: surplusLog, setStatus: setSurplusStatus, setProgress: setSurplusPro
             if (result.priceLookupFailed) priceFailed++;
             if (result.volume === 0) zeroVolume++;
             priceCompleted++;
-            if (shouldRefreshProcessing(priceCompleted)) renderSurplusResults();
+            refresh(priceCompleted);
           }
         );
 

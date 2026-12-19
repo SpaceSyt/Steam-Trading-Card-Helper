@@ -379,6 +379,52 @@
       state.grindResults = before;
       document.querySelector("[data-tab='scan']").click();
     });
+    const watched = [
+      { marketHashName: "999001-A", displayName: "A" },
+      { marketHashName: "999001-B", displayName: "B" },
+    ];
+    const setWatch = entries => store.set("stch_market_watchlist", JSON.stringify({ schemaVersion: 1, items: entries }));
+    let historyRequests = 0, bookRequests = 0;
+    window.fetch = async url => {
+      const { pathname, searchParams } = new URL(url);
+      if (pathname === "/market/actions" && searchParams.get("q") === "QueryPriceHistory") {
+        historyRequests++;
+        return Response.json({ data: { ecurrency: 23, prices: [
+          { time: Math.floor(Date.now() / 1000) - 7200, price_median: 0.33, purchases: 5 },
+        ] } });
+      }
+      if (pathname === "/market/orderbook") {
+        bookRequests++;
+        return Response.json({ data: { success: true, data: { eCurrency: 23, cSellOrders: 0, cBuyOrders: 0 } } });
+      }
+      return guardFetch(url);
+    };
+    const openHistory = () => document.querySelector("[data-tab='history']").click();
+    const historyList = document.getElementById("stch-history-list");
+    setWatch(watched);
+    openHistory();
+    const deadline = performance.now() + 3000;
+    while (state.historyRefreshing && performance.now() < deadline) await new Promise(resolve => setTimeout(resolve, 5));
+    check("watchlist reuses fresh rows but follows external edits and reordered period controls", () => {
+      const first = historyList.firstElementChild;
+      const second = first.nextElementSibling;
+      const period = first.querySelector("select");
+      assert(period && historyRequests === 2 && bookRequests === 2, "Watch refresh was incomplete");
+      setWatch([watched[1], watched[0]]);
+      openHistory();
+      assert(historyList.firstElementChild === second && historyList.lastElementChild === first, "Reorder rebuilt rows");
+      period.value = "8760";
+      period.dispatchEvent(new Event("change"));
+      assert(JSON.parse(store.get("stch_market_watchlist")).items[1].hours === 8760, "Period applied to the wrong row");
+      setWatch([{ ...watched[1], displayName: "Revised" }, { ...watched[0], hours: 8760 }]);
+      openHistory();
+      assert(historyList.firstElementChild.querySelector("a").textContent === "Revised", "Stale name");
+      historyList.querySelector(".stch-h-remove").click();
+      assert(historyList.childElementCount === 1 && historyList.firstElementChild === first, "Removed unrelated row");
+      assert(historyRequests === 2 && bookRequests === 2, "Warm actions triggered extra requests");
+      first.querySelector(".stch-h-remove").click();
+    });
+    window.fetch = guardFetch;
     check("filtering active orders restores selection and prices received while hidden", () => {
       const group = { key: "fixture", appid: "753", marketHashName: "Test", gameName: "Game",
         displayName: "Test", remainingQuantity: 2, minPriceMinor: 30, maxPriceMinor: 30, frozenMinor: 60 };
@@ -387,7 +433,9 @@
       const first = document.querySelector(".stch-active-order-row");
       const checkbox = first.querySelector("input");
       checkbox.click();
+      const gameOption = document.getElementById("stch-active-orders-game").options[1];
       input("stch-active-orders-game", "Other", "change");
+      assert(document.getElementById("stch-active-orders-game").options[1] === gameOption, "Filter choices replaced");
       group.lowestSellMinor = 55;
       input("stch-active-orders-game", "all", "change");
       assert(first === document.querySelector(".stch-active-order-row") && checkbox.checked, "Order or selection lost");

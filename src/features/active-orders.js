@@ -34,7 +34,7 @@ import {
   getHtmlRequestConcurrency,
   runWithConcurrency,
 } from "../utils/concurrency.js";
-import { setStatusText } from "../utils/dom.js";
+import { setStatusText, syncListChildren } from "../utils/dom.js";
 
 const ORDER_DISPLAY_TTL_MS = 10 * 60 * 1000;
 
@@ -168,6 +168,10 @@ function renderGameFilter() {
   if (state.activeOrdersGameFilter !== "all" && !games.includes(state.activeOrdersGameFilter)) {
     state.activeOrdersGameFilter = "all";
   }
+  if (select.length === games.length + 1 && games.every((game, i) => select.options[i + 1].value === game)) {
+    if (select.value !== state.activeOrdersGameFilter) select.value = state.activeOrdersGameFilter;
+    return;
+  }
   const fragment = document.createDocumentFragment();
   const all = document.createElement("option");
   all.value = "all";
@@ -254,15 +258,19 @@ function observeImage(image, list) {
   imageObserver.observe(image);
 }
 
-function getCachedCardImages() {
-  const images = new Map();
-  [state.results, state.orderResults].forEach(results => results.forEach(info => {
-    info.cards.forEach(card => {
-      if (card.marketHashName && card.imageUrl && !images.has(card.marketHashName)) {
-        images.set(card.marketHashName, card.imageUrl);
+function getCachedCardImages(visible) {
+  const images = new Map(visible.map(group => [group.marketHashName, null]));
+  let missing = images.size;
+  for (const results of [state.results, state.orderResults]) {
+    for (const info of results) {
+      for (const card of info.cards) {
+        if (card.imageUrl && images.get(card.marketHashName) === null) {
+          images.set(card.marketHashName, card.imageUrl);
+          if (!--missing) return images;
+        }
       }
-    });
-  }));
+    }
+  }
   return images;
 }
 
@@ -358,41 +366,40 @@ export function renderActiveBuyOrders() {
   imageObserver = null;
   renderGameFilter();
   const visible = getVisibleGroups();
-  list.innerHTML = "";
   if (visible.length === 0) {
+    list.replaceChildren();
     if (state.activeOrdersAccount) list.appendChild(createElement(
       "div",
       "stch-active-orders-empty",
       state.activeBuyOrderGroups.length ? "没有符合条件的订购单" : "暂无订购单"
     ));
   } else {
-    const fragment = document.createDocumentFragment();
     const header = createElement("div", "stch-active-order-header");
     ["物品", "买价", "在售最低", "剩余", "冻结金额", "建议买价"].forEach(label => {
       header.appendChild(createElement("span", "", label));
     });
-    fragment.appendChild(header);
-    const cachedCardImages = getCachedCardImages();
+    const rows = [header];
+    const cachedCardImages = getCachedCardImages(visible);
     const now = Date.now();
     let expiresAt = Infinity;
     let previousGame = null;
     visible.forEach(group => {
       const game = group.gameName || `App ${group.appid}`;
       if (game !== previousGame) {
-        fragment.appendChild(createElement("div", "stch-active-order-game-separator", game));
+        rows.push(createElement("div", "stch-active-order-game-separator", game));
         previousGame = game;
       }
       const quote = group.typical;
       const typical = quote && quote.currencyId === state.currencyContext?.currencyId
         && now >= quote.observedAt && now - quote.observedAt < ORDER_DISPLAY_TTL_MS ? quote : null;
       if (typical) expiresAt = Math.min(expiresAt, typical.observedAt + ORDER_DISPLAY_TTL_MS);
-      fragment.appendChild(renderOrderRow(
+      rows.push(renderOrderRow(
         group,
         cachedCardImages.get(group.marketHashName) || group.imageUrl,
         typical
       ));
     });
-    list.appendChild(fragment);
+    syncListChildren(list, rows);
     if (Number.isFinite(expiresAt)) {
       typicalExpiry = setTimeout(() => {
         list.querySelectorAll(".stch-active-order-typical").forEach(label => label.remove());

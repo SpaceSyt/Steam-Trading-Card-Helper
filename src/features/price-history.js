@@ -7,21 +7,27 @@ import { getMarketListingUrl } from "../parsers/market-listing.js";
 import { fetchWatchQuote, winterCard, WINTER_MARKET_END } from "../services/market-history.js";
 import { cardKey, gameItems, groupCards, readWatchlist, saveWatchlist, WATCH_LIMIT } from "../services/market-watchlist.js";
 import { createRequestQueuePool, getHtmlRequestConcurrency, runWithConcurrency } from "../utils/concurrency.js";
-import { createTextSpan, setStatusText } from "../utils/dom.js";
+import { createTextSpan, setStatusText, syncListChildren } from "../utils/dom.js";
 import { formatInt, formatMoney } from "../utils/format.js";
 import { isPriceOverviewProbeBlocked, updateAllActionStates } from "../ui/action-state.js";
 
 const el = id => document.getElementById("stch-history-" + id);
 const status = (message = "", type) => setStatusText("stch-history-status", message, type);
 const quotes = new Map();
+const rowsByItem = new WeakMap();
 const catalog = new Map();
 let items = [], queue, timer;
 const key = item => cardKey(item.marketHashName);
 const title = item => key(item) === SIDEBAR_GEM_SACK_HASH ? "宝石袋" : item.displayName || key(item).replace(/^\d+-/, "");
 const money = price => price > 0 ? formatMoney(price) : "—";
-const date = (seconds, year) => seconds ? new Date(seconds * 1000).toLocaleDateString(undefined, {
-  month: "2-digit", day: "2-digit", year: year ? "numeric" : undefined,
-}) : "";
+const dates = [];
+function date(seconds, year) {
+  if (!seconds) return "";
+  const formatter = dates[Number(year)] ??= new Intl.DateTimeFormat(undefined, {
+    month: "2-digit", day: "2-digit", year: year ? "numeric" : undefined,
+  });
+  return formatter.format(seconds * 1000);
+}
 
 function countdown() {
   clearTimeout(timer);
@@ -141,6 +147,8 @@ function rowFor(item) {
   const name = item.marketHashName;
   const foil = key(item) !== name;
   const q = quoteFor(item);
+  const cached = rowsByItem.get(item);
+  if (cached && cached.quote === q && cached.currency === state.currencyContext) return cached.row;
   const row = document.createElement("div");
   row.className = "stch-h-row" + (foil ? " stch-h-foil" : "");
   row.innerHTML = `<button class="stch-h-drag" aria-label="拖动排序">⠿</button>
@@ -212,11 +220,12 @@ function rowFor(item) {
       showSource();
     }
   };
+  rowsByItem.set(item, { row, quote: q, currency: state.currencyContext });
   return row;
 }
 
 function render() {
-  el("list").replaceChildren(...items.map(rowFor));
+  syncListChildren(el("list"), items.map(rowFor));
   const latest = Math.max(0, ...items.map(item => quoteFor(item)?.time || 0));
   el("time").textContent = latest ? new Date(latest).toLocaleTimeString() : "";
   countdown();
@@ -263,7 +272,7 @@ function bindSort(list) {
       }
     };
     list.onlostpointercapture = () => {
-      list.onpointermove = list.onpointerup = null;
+      list.onpointermove = list.onpointerup = list.onlostpointercapture = null;
       row.classList.remove("moving");
       target.classList.remove("drop");
     };
@@ -273,34 +282,46 @@ function bindSort(list) {
   };
 }
 
-function scannedApps() {
-  const select = el("app");
-  const previous = select.value;
-  const apps = new Map();
-  const add = (row, category, records) => {
-    const id = String(row.appid);
-    if (!/^\d+$/.test(id) || String(row.marketAppid || 753) !== "753") return;
-    let option = apps.get(id);
-    if (!option) {
-      option = new Option(row.gameName || id, id);
-      option.groups = new Map();
-      apps.set(id, option);
-    }
-    if (!option.groups.has(category)) option.groups.set(category, new Map());
-    const group = option.groups.get(category);
-    for (const item of records) {
-      if (item.marketHashName) group.set(item.marketHashName, item.cardName || item.itemName || item.name);
-    }
-  };
-  add({ appid: 753, gameName: "Steam" }, "card", [{ marketHashName: SIDEBAR_GEM_SACK_HASH }]);
+function visitScanned(add) {
+  add({ appid: 753, gameName: "Steam", marketHashName: SIDEBAR_GEM_SACK_HASH }, "card");
   for (const rows of [state.results, state.orderResults]) {
     for (const game of rows) if (game.cards?.length) add(game, "card", game.cards);
   }
   for (const rows of [state.surplusResults, state.grindResults]) {
-    for (const row of rows) if (row.marketHashName) add(row, row.category, [row]);
+    for (const row of rows) if (row.marketHashName) add(row, row.category);
   }
-  select.replaceChildren(new Option("选择应用", ""), ...apps.values());
-  if (apps.has(previous)) select.value = previous;
+}
+
+function scannedApps() {
+  const select = el("app");
+  const previous = select.value;
+  const seen = new Set();
+  const options = [select.firstElementChild || new Option("选择应用", "")];
+  let current = select.firstElementChild?.nextElementSibling;
+  visitScanned((row, category) => {
+    const id = String(row.appid);
+    if (seen.has(id) || !/^\d+$/.test(id) || String(row.marketAppid || 753) !== "753") return;
+    seen.add(id);
+    const label = row.gameName || id;
+    const option = current?.value === id && current.textContent === label ? current : new Option(label, id);
+    option.firstKind = category;
+    options.push(option);
+    current = current?.nextElementSibling;
+  });
+  syncListChildren(select, options);
+  select.value = seen.has(previous) ? previous : "";
+}
+
+// Only the selected app needs an item index.
+function scannedItems(id, category) {
+  const found = new Map();
+  visitScanned((row, kind, cards) => {
+    if (kind !== category || String(row.appid) !== id || String(row.marketAppid || 753) !== "753") return;
+    for (const item of cards || [row]) {
+      if (item.marketHashName) found.set(item.marketHashName, item.cardName || item.itemName || item.name);
+    }
+  });
+  return found;
 }
 
 async function lookup(id, category, current) {
@@ -357,7 +378,7 @@ function showSource(query = false) {
     return;
   }
 
-  const local = !game && el("app").selectedOptions[0].groups?.get(category);
+  const local = !game && scannedItems(id, category);
   const found = local?.size ? local : catalog.get(id + category);
   if (!found) {
     if (query) run(async current => {
@@ -418,8 +439,8 @@ function addItems() {
 function init() {
   bindSort(el("list"));
   el("source").onchange = el("app").onchange = () => {
-    const groups = el("source").value === "scan" && el("app").selectedOptions[0]?.groups;
-    el("kind").value = groups ? groups.keys().next().value : "card";
+    const selected = el("source").value === "scan" && el("app").selectedOptions[0];
+    el("kind").value = selected?.firstKind || "card";
     status();
     showSource();
   };
@@ -441,7 +462,14 @@ export function activatePriceHistoryTab() {
   if (!el("add").onclick) init();
   if (queue) return;
   try {
-    items = readWatchlist();
+    const previous = new Map(items.map(item => [item.marketHashName, item]));
+    items = readWatchlist().map(item => {
+      const old = previous.get(item.marketHashName);
+      return old && old.hours === item.hours && old.other === item.other
+        && old.category === item.category && old.displayName === item.displayName ? old : item;
+    });
+    const retained = new Set(items.flatMap(item => [item.marketHashName, item.other]));
+    for (const name of quotes.keys()) if (!retained.has(name)) quotes.delete(name);
     el("picker").hidden = false;
   } catch {
     items = [];

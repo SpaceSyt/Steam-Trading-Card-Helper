@@ -38,7 +38,7 @@ import { enableTileDragSelection } from "../ui/checkbox-drag.js";
 import { appendInventoryTileText, createInventoryTile, renderInventoryTiles, selectInventoryTiles, createFrameScheduler } from "../utils/dom.js";
 import { countSelected, getInventoryResultKey as getGrindResultKey } from "../utils/selection.js";
 import { getProcessingDecorationCategories, WINTER_SALE_APPID } from "../services/processing-mode.js";
-import { shouldRefreshProcessing, syncProcessingView } from "../ui/processing-view.js";
+import { createProcessingRefresh, syncProcessingView } from "../ui/processing-view.js";
 import {
   createRequestQueuePool,
   getHtmlRequestConcurrency,
@@ -434,6 +434,7 @@ const { log: grindLog, setStatus: setGrindStatus, setProgress: setGrindProgress,
       otherQueue.stop();
     };
     state.grindQueue = { stop: stopQueues };
+    const refresh = createProcessingRefresh(htmlQueue, renderGrindResults);
     const marketRecords = [];
     const scanPrice = createScanPricer(marketRecords);
 
@@ -513,7 +514,7 @@ const { log: grindLog, setStatus: setGrindStatus, setProgress: setGrindProgress,
           applyItemRecommendation(item, gemPrice.priceCents);
           state.grindResults.push(item);
           completed++;
-          if (shouldRefreshProcessing(completed)) renderGrindResults();
+          refresh(completed);
         }
       );
 

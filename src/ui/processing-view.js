@@ -1,8 +1,15 @@
 import { state } from "../state.js";
+import { createFrameScheduler } from "../utils/dom.js";
 
-export function shouldRefreshProcessing(count) {
-  return (count === 1 || count % 5 === 0)
-    && document.getElementById("stch-tab-surplus")?.classList.contains("active");
+// Several workers can finish in one frame, especially on cache hits.
+export function createProcessingRefresh(queue, render) {
+  const visible = () => document.getElementById("stch-tab-surplus")?.classList.contains("active");
+  const schedule = createFrameScheduler(() => {
+    if (!queue.stopped && visible()) render();
+  });
+  return (count = 1) => {
+    if ((count === 1 || count % 5 === 0) && visible()) schedule();
+  };
 }
 
 export function syncProcessingView() {

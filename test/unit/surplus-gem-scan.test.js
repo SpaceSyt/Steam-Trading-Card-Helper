@@ -240,3 +240,34 @@ test("surplus scan compares per-card gem proceeds and leaves unavailable yields 
   assert.equal(byName.get("Balkan").recommendationKey, "unknown");
   assert.equal(byName.get("Balkan").recommendationLabel, "缺宝石数");
 });
+
+test("inventory progress coalesces bursts, skips hidden tabs and cannot repaint after a stop", async t => {
+  const { createProcessingRefresh } = await import("../../src/ui/processing-view.js");
+  let visible = true;
+  const frames = [];
+  const original = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = fn => frames.push(fn);
+  t.after(() => {
+    if (original) globalThis.requestAnimationFrame = original;
+    else delete globalThis.requestAnimationFrame;
+  });
+  t.mock.method(document, "getElementById", id => id === "stch-tab-surplus"
+    ? { classList: { contains: name => name === "active" && visible } } : null);
+  const queue = { stopped: false };
+  let renders = 0;
+  const refresh = createProcessingRefresh(queue, () => renders++);
+  for (let i = 1; i <= 100; i++) refresh(i);
+  assert.equal(frames.length, 1);
+  frames.shift()();
+  assert.equal(renders, 1);
+  refresh(105);
+  visible = false;
+  frames.shift()();
+  refresh(110);
+  assert.equal(frames.length, 0);
+  visible = true;
+  refresh(115);
+  queue.stopped = true;
+  frames.shift()();
+  assert.equal(renders, 1);
+});

@@ -34,14 +34,20 @@ import { pruneSelection, setItemsSelected } from "./selection.js";
 
   export function selectInventoryTiles(items, selection, getKey, selected) {
     const eligible = items.filter(item => !item.processed);
-    if (selected) {
-      pruneSelection(selection, eligible, getKey);
-      setItemsSelected(selection, eligible, getKey, true);
-    } else selection.clear();
+    selection.clear();
+    if (selected) setItemsSelected(selection, eligible, getKey, true);
     for (const item of eligible) inventoryTiles.get(item)?.classList.toggle("selected", selected);
   }
 
   export function syncListChildren(list, nodes) {
+    if (list.childNodes.length === nodes.length) {
+      let current = list.firstChild;
+      for (const node of nodes) {
+        if (node !== current) break;
+        current = node.nextSibling;
+      }
+      if (!current) return;
+    }
     const retained = new Set(nodes);
     for (let child = list.firstElementChild; child;) {
       const next = child.nextElementSibling;
