@@ -22,6 +22,7 @@ const {
 } = await import("../../src/services/order-cache.js");
 
 const originalState = {
+  scanning: state.scanning,
   cfg: state.cfg,
   currencyContext: state.currencyContext,
   orderResults: state.orderResults,
@@ -31,6 +32,7 @@ const originalState = {
 afterEach(() => {
   globalThis.GM_getValue = defaultGMGetValue;
   globalThis.GM_setValue = defaultGMSetValue;
+  state.scanning = originalState.scanning;
   state.cfg = originalState.cfg;
   state.currencyContext = originalState.currencyContext;
   state.orderResults = originalState.orderResults;
@@ -333,6 +335,33 @@ test("a stale page respects an imported backup and a failed read preserves the s
   await assert.rejects(saveOrderCache(), /read failure/);
   assert.deepEqual(read()[23].items.map(item => item.appid), ["2"]);
   assert.deepEqual(state.orderResults.map(item => item.appid), ["2"]);
+});
+
+test("scan checkpoints skip already saved rows but still merge external edits and prune expired rows", async () => {
+  state.scanning = true;
+  state.cfg = { ...state.cfg, orderCacheDays: 3 };
+  state.currencyContext = { currencyId: 23 };
+  state.selectedOrderResults = new Set();
+  let raw = JSON.stringify(createOrderCacheEnvelope());
+  let writes = 0;
+  globalThis.GM_getValue = () => raw;
+  globalThis.GM_setValue = (_, value) => { writes++; raw = value; };
+  state.orderResults = loadOrderCache();
+  const cachedAt = Date.now() - 2 * 86400000;
+  const add = gameName => upsertOrderResult({ appid: "1", gameName }, { cachedAt, persist: false });
+  add("first");
+  await saveOrderCache();
+  await saveOrderCache();
+  assert.equal(writes, 1);
+  add("new price");
+  await saveOrderCache();
+  assert.equal(writes, 2);
+  raw = raw.replace("new price", "remote price");
+  await saveOrderCache();
+  assert.equal(state.orderResults[0].gameName, "remote price");
+  state.cfg.orderCacheDays = 1;
+  await saveOrderCache();
+  assert.deepEqual(JSON.parse(raw).partitions[23].items, []);
 });
 
 test("runtime upsert can defer persistence for a batch checkpoint", () => {

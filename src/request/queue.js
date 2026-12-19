@@ -434,7 +434,9 @@ export class RequestQueue {
       const text = await this._awaitActive(job, () => response.text());
       if (this.stopped) throw CANCELLED;
       let data = null;
-      try { data = JSON.parse(text); } catch (_) {}
+      if (!/^\s*(?:<|--)/.test(text)) {
+        try { data = JSON.parse(text); } catch (_) {}
+      }
 
       if (!response.ok) {
         this._rejectJob(job, { status: response.status, text, data });

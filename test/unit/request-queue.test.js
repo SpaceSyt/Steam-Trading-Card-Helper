@@ -111,6 +111,17 @@ function assertStoppedAndClean(queue) {
 
 afterEach(resetPriceOverviewRateState);
 
+test("text responses preserve HTML and multipart bodies while JSON values still decode", async () => {
+  for (const [text, data] of [
+    ["  <!doctype html>", null], ["--boundary\r\nContent-Range: bytes 0-3/4", null],
+    [" -23", -23], ['{"success":true}', { success: true }], ["[]", []],
+  ]) {
+    const queue = createQueue({ fetchImpl: async () => ({ ok: true, status: 200, text: async () => text }) });
+    assert.deepEqual(await queue.fetch(ORDINARY_URL), { status: 200, text, data });
+    queue.stop();
+  }
+});
+
 test("skipping a priceoverview retry keeps its remaining 429 cooldown for the next card", async () => {
   const timers = new ManualTimers();
   const state = { skipCurrent: false };

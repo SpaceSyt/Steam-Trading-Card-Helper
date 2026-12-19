@@ -1,3 +1,4 @@
+import { getHtmlRequestConcurrency } from "../utils/concurrency.js";
 import { isUnlimitedLevelBadge } from "../utils/badge.js";
 import { getSurplusReservePolicy } from "./surplus-policy.js";
 
@@ -48,11 +49,44 @@ export async function findFullyReservedGroups(groups, profileUrl, queue) {
   return reserved;
 }
 
+// Read only pages advertised by Steam and consume them in order, even when later requests finish first.
+export function createBadgePageReader(profileUrl, sort, cfg, queue) {
+  const pending = new Map();
+  const concurrency = getHtmlRequestConcurrency(cfg);
+  const maxPages = cfg.maxBadgePages;
+  const fetchPage = page => queue.fetch(`${profileUrl}/badges/?sort=${sort}&p=${page}`)
+    .catch(error => ({ error }));
+  return async page => {
+    const response = await (pending.get(page) || fetchPage(page));
+    pending.delete(page);
+    if (response?.error) throw response.error;
+    const text = response?.text || "";
+    const doc = new DOMParser().parseFromString(text, "text/html");
+    let hasNext = false;
+    let last = page;
+    if (page < maxPages && !queue.stopped) {
+      for (const link of doc.querySelectorAll("a.pagelink[href], a.pagebtn[href]")) {
+        const target = Number(link.getAttribute("href").match(/[?&]p=(\d+)(?:&|#|$)/)?.[1]);
+        if (target === page + 1 && link.classList.contains("pagebtn")) hasNext = true;
+        if (target > last) last = target;
+      }
+    }
+    if (hasNext && concurrency > 1) {
+      const end = Math.min(last, maxPages, page + concurrency);
+      for (let i = page + 1; i <= end; i++) {
+        if (!pending.has(i)) pending.set(i, fetchPage(i));
+      }
+    }
+    return { doc, text, status: response?.status, hasNext };
+  };
+}
+
   export async function scanBadgePages(profileUrl, cfg, onProgress, queue) {
     // detect current sort from URL, default to "p" (in progress)
     const curUrl = new URL(window.location.href);
     const curSort = curUrl.searchParams.get("sort") || "p";
 
+    const readPage = createBadgePageReader(profileUrl, curSort, cfg, queue);
     const candidates = [];
     const seen = new Set();
     const perPage = 150;
@@ -62,13 +96,11 @@ export async function findFullyReservedGroups(groups, profileUrl, queue) {
       const rangeStart = (page - 1) * perPage + 1;
       const rangeEnd = page * perPage;
       onProgress?.(`扫描${scanModeLabel}徽章 ${rangeStart}-${rangeEnd}（第 ${page} 页）…`);
-      const url = `${profileUrl}/badges/?sort=${curSort}&p=${page}`;
-      const res = await queue.fetch(url);
-      if (!res || !res.text) {
-        if (page === 1) throw new Error(`Failed to fetch badges: ${res?.status}`);
+      const { doc, text, status, hasNext } = await readPage(page);
+      if (!text) {
+        if (page === 1) throw new Error(`Failed to fetch badges: ${status}`);
         break;
       }
-      const doc = new DOMParser().parseFromString(res.text, "text/html");
 
       const rows = doc.querySelectorAll(".badge_row");
       const actualEnd = Math.min(rangeEnd, rangeStart + rows.length - 1);
@@ -131,8 +163,7 @@ export async function findFullyReservedGroups(groups, profileUrl, queue) {
 
       onProgress?.(`徽章 ${rangeStart}-${actualEnd}: ${pageCandidateCount} 个${scanModeLabel}候选 (共 ${rows.length} 个徽章)`);
 
-      const nextLink = doc.querySelector(`a.pagebtn[href*="p=${page + 1}"]`);
-      if (!nextLink) break;
+      if (!hasNext) break;
     }
 
     onProgress?.(`扫描完成，共 ${candidates.length} 个${scanModeLabel}候选卡组`);

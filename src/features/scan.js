@@ -214,7 +214,12 @@ const { log, setStatus, setProgress, hideProgress } = scanStatus;
       const readDetails = ({ b, controller }) => queue.fetch(
         getGameCardsUrl(profileUrl, b.appid, b, { language: "english" }),
         { signal: controller.signal }
-      ).catch(() => null);
+      ).then(({ text }) => {
+        if (!text || controller.signal.aborted || queue.stopped) return {};
+        if (!text.includes("badge_card_set_card")) return { noCards: true };
+        return { info: parseGameCardsHtml(text, b.appid, b.isFoil) };
+      }, () => null).catch(error => ({ error }));
+      const detailWindow = Math.ceil(concurrency / 2);
       const fillDetails = async (minimum = 1) => {
         while (ahead.length < concurrency && cursor < badges.length && (ahead.length < minimum || queue.hasIdleSlot)) {
           const next = await nextCandidate();
@@ -222,7 +227,7 @@ const { log, setStatus, setProgress, hideProgress } = scanStatus;
           ahead.push(next);
           if (state.skipCurrent && ahead.length === 1) break;
           next.detail = readDetails(next);
-          if (next.quote && ahead.length > Math.ceil(concurrency / next.b.totalInSet)) break;
+          if (next.quote && ahead.length >= detailWindow) break;
         }
       };
       while (true) {
@@ -259,17 +264,18 @@ const { log, setStatus, setProgress, hideProgress } = scanStatus;
             log(`[${b.appid}] ${b.gameName || ""}: 卡牌页加载失败（网络错误）`, "warn");
             continue;
           }
-          if (!res.text) {
+          if (res.error) throw res.error;
+          if (!res.info && !res.noCards) {
             log(`[${b.appid}] ${b.gameName || ""}: 未读到卡牌页内容`, "warn");
             continue;
           }
           // skip non-trading-card badges
-          if (!res.text.includes('badge_card_set_card')) {
+          if (res.noCards) {
             log(`[${b.appid}] ${b.gameName || ""}: 没有卡组，跳过`, "info");
             continue;
           }
 
-          const info = parseGameCardsHtml(res.text, b.appid, b.isFoil);
+          const { info } = res;
           info.appid = b.appid;
           info.isFoil = b.isFoil;
           info.gameName = b.gameName || info.gameName || "";
@@ -397,8 +403,9 @@ const { log, setStatus, setProgress, hideProgress } = scanStatus;
             }
           };
           const prices = scheduleBadgePrices(info.cards, concurrency, queue, isCancelled, priceOne, controller.signal, confirmed);
+          // Keep slow gamecard pages in flight alongside the shorter history reads.
           if (concurrency > 1 && (confirmed || queue.hasIdleSlot)) {
-            await fillDetails(confirmed ? Math.ceil(concurrency / info.totalInSet) : 1);
+            await fillDetails(confirmed ? detailWindow : 1);
           }
           const { complete } = await prices;
           const finishBadge = async () => {

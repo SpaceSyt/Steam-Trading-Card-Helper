@@ -370,12 +370,18 @@ function writeOrders(currencyId, raw) {
   const view = snapshots.get(state.orderResults);
   if (view && view.currencyId !== currencyId) throw new Error("钱包币种已改变，请重新查价");
   const changed = view && (typeof raw !== "string" || raw !== view.raw);
+  const local = state.orderResults;
+  // A preceding checkpoint may have already saved later arrivals while waiting for the lock.
+  if (state.scanning && view && !changed && local.length === view.items.length
+    && local.every((row, i) => row === view.items[i] && isOrderCacheFresh(row))) {
+    pruneOrderSelection();
+    return 0;
+  }
   // An unchanged, already validated single-currency snapshot will be replaced in full.
   const decoded = view?.singleCurrency && !changed
     ? { envelope: createOrderCacheEnvelope(now) }
     : decodeOrderCache(raw, { now, replacingCurrencyId: changed ? null : currencyId });
   if (decoded.corrupt) throw decoded.error;
-  const local = state.orderResults;
   const { items, conflicts } = changed
     ? mergeOrders(view.items, local, decoded.envelope.partitions[currencyId]?.items || [])
     : { items: local, conflicts: 0 };

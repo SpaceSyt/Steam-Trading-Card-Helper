@@ -7,6 +7,7 @@ import { RequestQueue } from "../request/queue.js";
 
 import { parseCraftableGameCardsHtml, parseCraftCandidatesHtml } from "../parsers/gamecards.js";
 
+import { createBadgePageReader } from "../services/badge-pages.js";
 import { getResultKey } from "../services/result-info.js";
 
 import { getGameCardsUrl } from "../utils/badge.js";
@@ -301,14 +302,12 @@ const { log: craftLog, setStatus: setCraftStatus, setProgress: setCraftProgress,
     );
 
     try {
+      const readPage = createBadgePageReader(profileUrl, "p", cfg, queue);
       for (let page = 1; page <= maxPages; page++) {
         if (state.craftStopRequested) break;
         setCraftProgress(page - 1, maxPages, `读取徽章页 ${page}/${maxPages}`);
-        const response = await queue.fetch(
-          `${profileUrl}/badges/?sort=p&p=${page}`
-        );
-        const doc = new DOMParser().parseFromString(response.text || "", "text/html");
-        const pageCandidates = parseCraftCandidatesHtml(response.text || "", doc);
+        const { doc, text, hasNext } = await readPage(page);
+        const pageCandidates = parseCraftCandidatesHtml(text, doc);
 
         for (const candidate of pageCandidates) {
           const key = getResultKey(candidate);
@@ -328,10 +327,7 @@ const { log: craftLog, setStatus: setCraftStatus, setProgress: setCraftProgress,
           `徽章页 ${page}: 找到 ${pageCandidates.length} 个可合成徽章`,
           "info"
         );
-        const nextLink = doc.querySelector(
-          `a.pagebtn[href*="p=${page + 1}"]`
-        );
-        if (!nextLink) break;
+        if (!hasNext) break;
       }
 
       if (state.craftStopRequested) {
