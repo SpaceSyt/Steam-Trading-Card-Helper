@@ -1,3 +1,4 @@
+import { selectionText } from "../utils/format.js";
 import { getProcessingMode, state } from "../state.js";
 import {
   addItemCollectionEntries,
@@ -124,16 +125,17 @@ export function renderItemCollectionSummary() {
   const total = state.itemCollectionItems?.length || 0;
   const selected = state.selectedItemCollection?.size || 0;
   const summary = document.getElementById("stch-collection-summary");
-  if (summary) summary.textContent = total ? `已收藏 ${total} 项 · 已选择 ${selected} 项` : "";
+  if (summary) {
+    summary.parentElement.hidden = !total;
+    summary.textContent = total ? `共 ${total} 件` + selectionText(selected, " · ") : "";
+  }
   const selectAll = document.getElementById("stch-collection-select-all");
   if (selectAll) {
     selectAll.textContent = total > 0 && selected === total ? "取消全选" : "全选";
-    selectAll.classList.toggle("disabled", total === 0);
+    selectAll.disabled = !total;
   }
-  document.getElementById("stch-collection-remove")?.classList.toggle(
-    "disabled",
-    selected === 0 || !isItemCollectionHealthy()
-  );
+  const remove = document.getElementById("stch-collection-remove");
+  if (remove) remove.disabled = !selected || !isItemCollectionHealthy();
 }
 
 export function activateItemCollectionTab() {

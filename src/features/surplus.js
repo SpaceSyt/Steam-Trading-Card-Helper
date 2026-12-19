@@ -20,7 +20,7 @@ import {
 } from "../parsers/price.js";
 import { persistMarketObservations } from "../services/market-observations.js";
 
-import { formatMoney } from "../utils/format.js";
+import { formatMoney, selectionText } from "../utils/format.js";
 
 import { applyItemRecommendation } from "../services/item-recommendation.js";
 import { getSurplusReservePolicy } from "../services/surplus-policy.js";
@@ -198,7 +198,7 @@ const { log: surplusLog, setStatus: setSurplusStatus, setProgress: setSurplusPro
     summary.innerHTML =
       `共 <b>${badgeCount}</b> 个${state.cfg.surplusKeepMaxLevelCards ? "徽章" : "卡牌组"} · ` +
       `<b>${visible.length}</b> 种卡牌 · ${quantityText}` +
-      (selectedCount ? ` · 已选择 <b>${selectedCount}</b> 项` : "");
+      selectionText(selectedCount, " · ");
     syncProcessingView();
   }
 
@@ -303,7 +303,6 @@ const { log: surplusLog, setStatus: setSurplusStatus, setProgress: setSurplusPro
     const queue = createRequestQueuePool(
       getHtmlRequestConcurrency(cfg),
       () => new RequestQueue(
-        cfg.requestInterval,
         state,
         setSurplusStatus,
         surplusLog,

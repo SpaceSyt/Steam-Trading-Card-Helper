@@ -68,7 +68,7 @@ export function initTradeOffer() {
           : side.pending ? `估价中（${side.pending} 件待查${side.missing ? `，${side.missing} 件缺价` : ""}）`
           : side.quantity === null ? "物品数量异常" : `—（${side.missing} 件缺价）`;
       }
-      setText(fields[1], `估算总价：${value}`);
+      setText(fields[1], `估值：${value}`);
       fields[1].title = `Steam 市场在售最低价（含手续费）${Number.isFinite(side?.observedAt) ? ` · ${new Date(side.observedAt).toLocaleString("zh-CN")}` : ""}`;
       return side;
     });

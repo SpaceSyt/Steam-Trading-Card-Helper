@@ -38,7 +38,6 @@ const { setStatus: setOrderStatus } = orderStatus;
     const queue = createRequestQueuePool(
       getHtmlRequestConcurrency(cfg),
       () => new RequestQueue(
-        cfg.requestInterval,
         state,
         statusFn,
         logFn,

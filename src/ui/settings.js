@@ -26,7 +26,8 @@ function getCurrencySourceLabel(context) {
 
 function getCurrencyDisplayStatus(context = getActiveCurrencyContext()) {
   if (!context?.currencyId) return "未识别币种";
-  return `${context.code} (${context.symbol}) · ${getCurrencySourceLabel(context)}`
+  const currency = context.verified ? `${context.code} (${context.symbol})` : context.code;
+  return `${currency} · ${getCurrencySourceLabel(context)}`
     + `${context.verified ? "" : " · 格式/费用规则未验证"}`;
 }
 
@@ -74,8 +75,9 @@ export function bindSettingsControls(modal, { applySurplusItemMode, rebuildModal
   state.refreshCurrencyLabels = () => {
     const context = getActiveCurrencyContext();
     for (const label of modal.querySelectorAll(".stch-currency-symbol")) {
-      label.textContent = context?.symbol || "¤";
+      label.textContent = context?.verified ? context.symbol : "";
     }
+    modal.classList.toggle("stch-currency-after", context?.symbolPosition === "after");
     modal.querySelector("#stch-currency-status").textContent = getCurrencyDisplayStatus(context);
   };
   state.refreshCurrencyLabels();
@@ -137,23 +139,23 @@ export function bindSettingsControls(modal, { applySurplusItemMode, rebuildModal
   const concurrency = { integer: true, min: 1, max: MAX_REQUEST_CONCURRENCY };
   const configInputs = new Map([
     ["threshold","threshold",{"min":0}],
-    ["req-interval","requestInterval",{"integer":true,"min":0}],
-    ["max-pages","maxBadgePages",{"integer":true,"min":1}],
+    ...["max-pages", "craft-max-pages"].map(id => [id, "maxBadgePages", { integer: true, min: 1, max: 20 }]),
     ["include-drops","includeDrops"],
     ["foil-scan-mode","foilScanMode"],
     ["show-scan-completion-column","showScanCompletionColumn"],
     ["show-scan-sell-set-column","showScanSellSetColumn"],
     ["show-advanced-settings","showAdvancedSettings"],
     ["sidebar-disabled","sidebarDisabled"],
-    ["parallel-order-pricing","parallelOrderPricingEnabled"],
     ["parallel-order-pricing-concurrency","parallelOrderPricingConcurrency",concurrency],
-    ["parallel-other-requests","parallelOtherRequestsEnabled"],
     ["parallel-other-requests-concurrency","parallelOtherRequestsConcurrency",concurrency],
     ["buy-mode","buyMode"],
     ["order-buy-mode","buyMode"],
     ["early-price-prediction","earlyPricePrediction"],
     ["minimum-price-fallback","minimumPriceFallback"],
-    ["settings-early-prediction-auto-blacklist","earlyPredictionAutoBlacklist"],
+    ["auto-bl-enabled","autoBlackEnabled"],
+    ["auto-bl-threshold","autoBlackThreshold",{min:0}],
+    ["blacklist-expiry-days","blacklistExpiryDays",{integer:true,min:1}],
+    ["early-prediction-auto-blacklist","earlyPredictionAutoBlacklist"],
     ["order-cache-days","orderCacheDays",{"integer":true,"min":0}],
     ["skip-cached-orders","skipCachedOrderResults"],
     ["surplus-only-marketable","surplusOnlyMarketable"],
@@ -171,6 +173,11 @@ export function bindSettingsControls(modal, { applySurplusItemMode, rebuildModal
       [`${side ? "sell-" : ""}auto-${rule.id}-no-wall-offset`, rule.noWallOffsetKey, {}],
     ])),
   ].map(([id, ...rule]) => [`stch-${id}`, rule]));
+  const renderBlacklistSettings = () => {
+    document.getElementById("stch-early-prediction-auto-blacklist").parentElement.hidden =
+      !state.cfg.autoBlackEnabled || !state.cfg.earlyPricePrediction;
+    document.getElementById("stch-bl-cleanup").title = `清理超过 ${state.cfg.blacklistExpiryDays} 天的未固定项`;
+  };
   const syncConfigFromInputs = changedId => {
     const [key, numberOptions] = configInputs.get(changedId);
     const input = document.getElementById(changedId);
@@ -178,12 +185,19 @@ export function bindSettingsControls(modal, { applySurplusItemMode, rebuildModal
     const value = input.type === "checkbox" ? input.checked
       : numberOptions ? readNumberInput(changedId, state.cfg[key] ?? DEFAULT_CONFIG[key], numberOptions)
       : input.value || state.cfg[key];
-    if (value === state.cfg[key]) return;
+    if (numberOptions === concurrency) {
+      if (!input.value) return;
+      const enabled = key.replace("Concurrency", "Enabled");
+      if (value === state.cfg[key] && state.cfg[enabled] === (value > 1)) return;
+      state.cfg[enabled] = value > 1;
+    } else if (value === state.cfg[key]) return;
     state.cfg[key] = value;
     saveConfig(state.cfg);
     if (key === "maxBadgePages") {
-      document.getElementById("stch-craft-max-pages").value = String(state.cfg.maxBadgePages);
+      const other = changedId === "stch-max-pages" ? "stch-craft-max-pages" : "stch-max-pages";
+      document.getElementById(other).value = value;
     }
+    if (["autoBlackEnabled", "blacklistExpiryDays", "earlyPricePrediction"].includes(key)) renderBlacklistSettings();
     if (key === "showScanCompletionColumn" || key === "showScanSellSetColumn" || key === "includeDrops") {
       updateResultColumns();
       updateResultColumns(true);
@@ -231,17 +245,17 @@ export function bindSettingsControls(modal, { applySurplusItemMode, rebuildModal
       state.grindGemPrice = null;
     }
     if (changedId?.startsWith("stch-grind-")) renderGrindResults();
-    if (changedId?.startsWith("stch-auto-")) {
+    if (key.startsWith("automatic")) {
       updateSummary();
       updateOrderSummary();
     }
   };
   for (const [id, [key, options]] of configInputs) {
     const input = document.getElementById(id);
-    if (input && options === concurrency) {
-      input.max = concurrency.max;
-      input.addEventListener("change", () => { input.value = state.cfg[key]; });
-    }
+    if (options === concurrency) input.max = concurrency.max;
+    if (input && options) input.addEventListener("change", () => {
+      input.value = options === concurrency && !state.cfg[key.replace("Concurrency", "Enabled")] ? 1 : state.cfg[key];
+    });
     input?.addEventListener(input.type === "number" ? "input" : "change", () => syncConfigFromInputs(id));
   }
 
@@ -258,8 +272,7 @@ export function bindSettingsControls(modal, { applySurplusItemMode, rebuildModal
   const createBackupText = () => serializeDataBackup(
     createDataBackup((key, fallback) => GM_getValue(key, fallback))
   );
-  const exportBackupFile = async event => {
-    if (event.currentTarget.classList.contains("disabled")) return;
+  const exportBackupFile = async () => {
     try {
       const text = createBackupText();
       const fileName = getDataBackupFileName();
@@ -356,8 +369,7 @@ export function bindSettingsControls(modal, { applySurplusItemMode, rebuildModal
       });
     }
   });
-  const clearCachedOrders = async event => {
-    if (event.currentTarget.classList.contains("disabled")) return;
+  const clearCachedOrders = async () => {
     const items = readRawOrderCache();
     const cachedCount = items.length;
     if (cachedCount && !confirm(`清除 ${cachedCount} 项订购缓存？`)) return;
@@ -371,12 +383,8 @@ export function bindSettingsControls(modal, { applySurplusItemMode, rebuildModal
     updateAllActionStates();
     setSettingsActionStatus(cachedCount ? `已移除 ${cachedCount} 项缓存` : "订购缓存为空");
   };
-  const restoreDefaultSettings = event => {
-    if (
-      event.currentTarget.classList.contains("disabled")
-      || isSharedActionBusy()
-      || state.sidebarPriceRefreshing
-    ) {
+  const restoreDefaultSettings = () => {
+    if (isSharedActionBusy() || state.sidebarPriceRefreshing) {
       setSettingsActionStatus("请先停止当前操作，再恢复默认设置");
       updateAllActionStates();
       return;
@@ -410,85 +418,5 @@ export function bindSettingsControls(modal, { applySurplusItemMode, rebuildModal
   document.getElementById("stch-settings-import-file")?.addEventListener("change", importBackupData);
   document.getElementById("stch-settings-clear-cache")?.addEventListener("click", clearCachedOrders);
   document.getElementById("stch-settings-reset")?.addEventListener("click", restoreDefaultSettings);
-  const syncCraftMaxPages = event => {
-    state.cfg.maxBadgePages = Math.max(
-      1,
-      parseInt(event.target.value, 10) || DEFAULT_CONFIG.maxBadgePages
-    );
-    const scanMaxPages = document.getElementById("stch-max-pages");
-    if (scanMaxPages) scanMaxPages.value = String(state.cfg.maxBadgePages);
-    saveConfig(state.cfg);
-  };
-  const craftMaxPagesInput = document.getElementById("stch-craft-max-pages");
-  craftMaxPagesInput.addEventListener("input", syncCraftMaxPages);
-  craftMaxPagesInput.addEventListener("change", syncCraftMaxPages);
-
-  // Keep the blacklist tab and settings copy on the same persisted values.
-  const autoBlacklistEnabledIds = [
-    "stch-auto-bl-enabled",
-    "stch-settings-auto-bl-enabled",
-  ];
-  const autoBlacklistThresholdIds = [
-    "stch-auto-bl-threshold",
-    "stch-settings-auto-bl-threshold",
-  ];
-  const blacklistExpiryDaysIds = [
-    "stch-blacklist-expiry-days",
-    "stch-settings-blacklist-expiry-days",
-  ];
-  const renderAutoBlacklistControls = (exceptId = "") => {
-    autoBlacklistEnabledIds.forEach(id => {
-      if (id === exceptId) return;
-      const input = document.getElementById(id);
-      if (input) input.checked = !!state.cfg.autoBlackEnabled;
-    });
-    autoBlacklistThresholdIds.forEach(id => {
-      if (id === exceptId) return;
-      const input = document.getElementById(id);
-      if (input) input.value = String(state.cfg.autoBlackThreshold ?? 0);
-    });
-    blacklistExpiryDaysIds.forEach(id => {
-      if (id === exceptId) return;
-      const input = document.getElementById(id);
-      if (input) input.value = String(state.cfg.blacklistExpiryDays);
-    });
-    const cleanupButton = document.getElementById("stch-bl-cleanup");
-    if (cleanupButton) {
-      cleanupButton.title = `清理超过 ${state.cfg.blacklistExpiryDays} 天的未固定项`;
-    }
-  };
-  autoBlacklistEnabledIds.forEach(id => {
-    document.getElementById(id)?.addEventListener("change", event => {
-      state.cfg.autoBlackEnabled = !!event.currentTarget.checked;
-      renderAutoBlacklistControls();
-      saveConfig(state.cfg);
-    });
-  });
-
-  const syncAutoBlacklistThreshold = (event, normalizeSource = false) => {
-    const parsed = parseFloat(event.currentTarget.value);
-    state.cfg.autoBlackThreshold = Number.isFinite(parsed) ? Math.max(0, parsed) : 0;
-    renderAutoBlacklistControls(normalizeSource ? "" : event.currentTarget.id);
-    saveConfig(state.cfg);
-  };
-  autoBlacklistThresholdIds.forEach(id => {
-    const input = document.getElementById(id);
-    input?.addEventListener("input", event => syncAutoBlacklistThreshold(event, false));
-    input?.addEventListener("change", event => syncAutoBlacklistThreshold(event, true));
-  });
-  const syncBlacklistExpiryDays = (event, normalizeSource = false) => {
-    const parsed = parseInt(event.currentTarget.value, 10);
-    state.cfg.blacklistExpiryDays = Number.isFinite(parsed)
-      ? Math.max(1, parsed)
-      : DEFAULT_CONFIG.blacklistExpiryDays;
-    renderAutoBlacklistControls(normalizeSource ? "" : event.currentTarget.id);
-    saveConfig(state.cfg);
-  };
-  blacklistExpiryDaysIds.forEach(id => {
-    const input = document.getElementById(id);
-    input?.addEventListener("input", event => syncBlacklistExpiryDays(event, false));
-    input?.addEventListener("change", event => syncBlacklistExpiryDays(event, true));
-  });
-  renderAutoBlacklistControls();
-
+  renderBlacklistSettings();
 }

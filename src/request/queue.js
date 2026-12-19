@@ -27,13 +27,11 @@ function firstDefined(...values) {
 
 export class RequestQueue {
   constructor(
-    interval = 330,
     state = null,
     onStatus = null,
     onLog = null,
     dependencies = {}
   ) {
-    this.interval = interval;
     this.state = state;
     this.onStatus = onStatus;
     this.onLog = onLog;
@@ -111,16 +109,6 @@ export class RequestQueue {
     });
   }
 
-  _cfgNumber(key, fallback, min = 0) {
-    const value = Number(this.state?.cfg?.[key]);
-    if (!Number.isFinite(value)) return fallback;
-    return Math.max(min, value);
-  }
-
-  _priceInterval() {
-    return this._cfgNumber("requestInterval", this.interval, 0);
-  }
-
   _urlText(url) {
     if (typeof url === "string") return url;
     if (url && typeof url.url === "string") return url.url;
@@ -192,7 +180,7 @@ export class RequestQueue {
   }
 
   _policyInterval(policy) {
-    return policy.intervalMs == null ? this._priceInterval() : policy.intervalMs;
+    return policy.intervalMs ?? 500;
   }
 
   _defaultStateStopRequested() {

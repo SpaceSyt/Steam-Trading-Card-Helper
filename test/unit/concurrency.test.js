@@ -68,7 +68,7 @@ test("parallel pricing checks the first two cards before starting the rest of an
 test("skipping one badge aborts its listing but leaves the next badge and fallback queue usable", async () => {
   const controller = new AbortController();
   const requests = [];
-  const pool = createRequestQueuePool(1, () => new RequestQueue(0, null, null, null, {
+  const pool = createRequestQueuePool(1, () => new RequestQueue(null, null, null, {
     fetch(url, { signal }) {
       requests.push(url);
       if (url === "slow") return new Promise((_, reject) => {

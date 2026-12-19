@@ -51,35 +51,10 @@
       }]));
     }
     if (fixtureParams.get("history") === "1") {
-      const now = Date.now();
-      const image = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64'%3E%3Crect width='64' height='64' fill='%2327445d'/%3E%3Ccircle cx='32' cy='32' r='20' fill='%2366c0f4'/%3E%3C/svg%3E";
       window.__gmStore.set("stch_market_watchlist", JSON.stringify({
-        schemaVersion: 1,
-        items: [
-          { appid: "753", marketHashName: "753-Sack of Gems", currencyId: 23, displayName: "Sack of Gems", imageUrl: image, addedAt: now - 5000, sellOrderCount: 28684, metadataObservedAt: now - 1000 },
-          { appid: "753", marketHashName: "329050-Agnus", currencyId: 23, displayName: "Devil May Cry 4 · Agnus", imageUrl: image, addedAt: now - 4000, sellOrderCount: 1200, metadataObservedAt: now - 2000 },
-        ],
-      }));
-      const record = (marketHashName, observedAt, lowestSellMinor, volume) => ({
-        schemaVersion: 1,
-        appid: "753",
-        marketHashName,
-        currencyId: 23,
-        currencyCode: "CNY",
-        lowestSellMinor,
-        medianMinor: lowestSellMinor + 2,
-        highestBuyMinor: null,
-        volume,
-        observedAt,
-        source: "priceoverview",
-      });
-      window.__gmStore.set("stch_market_history", JSON.stringify({
-        schemaVersion: 1,
-        records: [
-          record("753-Sack of Gems", now - 7200000, 438, 6400),
-          record("753-Sack of Gems", now - 3600000, 440, 6845),
-          record("329050-Agnus", now - 7200000, 28, 55),
-          record("329050-Agnus", now - 3600000, 26, 61),
+        schemaVersion: 1, items: [
+          { marketHashName: "753-Sack of Gems", displayName: "Sack of Gems" },
+          { marketHashName: "329050-Agnus", displayName: "Devil May Cry 4 · Agnus" },
         ],
       }));
     }
@@ -109,6 +84,29 @@
     window.__craftRequests = [];
     window.fetch = async (url, options = {}) => {
       const target = String(url);
+      if (target.includes("/market/actions?") || target.includes("/market/orderbook?")) {
+        const params = new URL(target).searchParams;
+        const [item, name] = JSON.parse(params.get("qp"));
+        const gem = name === "753-Sack of Gems";
+        const ask = gem ? 440 : 28, bid = ask - 3, currency = fixtureUsd ? 1 : 23;
+        if (params.get("q") === "Load") return Response.json({ data: { success: true, data: {
+          eCurrency: currency, amtMaxBuyOrder: bid, amtMinSellOrder: ask,
+          rgCompactBuyOrders: [bid, 4], rgCompactSellOrders: [ask, 7],
+        } } });
+        if (params.get("q") === "Search") {
+          const id = item.filters.Game[0].slice(4);
+          const kind = item.filters.item_class[0];
+          const names = kind === "item_class_4" ? [":test:"] : kind === "item_class_3" ? ["Backdrop"] : ["A", "A (Foil)", "B"];
+          const results = names.map(n => ({
+            strHash: id + "-" + n, asset_description: { appid: 753, market_hash_name: id + "-" + n, name: n },
+          }));
+          return Response.json({ data: { eResult: 1, start: 0, results, total_count: results.length } });
+        }
+        return Response.json({ data: { ecurrency: currency, prices: Array.from({ length: 12 }, (_, i) => ({
+          time: Math.floor(Date.now() / 1000) - (11 - i) * (gem ? 3600 : 86400),
+          price_median: (ask - i % 3) / 100, purchases: gem ? 100 : 1,
+        })) } });
+      }
       if (target.includes("/badges/")) {
         return new Response(badgesHtml, {
           status: 200,

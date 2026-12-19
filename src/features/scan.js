@@ -116,7 +116,6 @@ const { log, setStatus, setProgress, hideProgress } = scanStatus;
     const queue = createRequestQueuePool(
       concurrency,
       () => new RequestQueue(
-        cfg.requestInterval,
         state,
         setStatus,
         log,
@@ -125,8 +124,7 @@ const { log, setStatus, setProgress, hideProgress } = scanStatus;
     );
 
     let cancelOverview = () => false;
-    const overviewQueue = new RequestQueue(cfg.requestInterval, {
-      get cfg() { return state.cfg; },
+    const overviewQueue = new RequestQueue({
       get skipCurrent() { return cancelOverview(); },
     }, setStatus, log, { stopPredicate: () => state.stopRequested });
     const scheduleBadgePrices = createBadgePriceScheduler({

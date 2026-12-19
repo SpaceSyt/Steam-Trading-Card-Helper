@@ -1,3 +1,4 @@
+import { selectionText } from "../utils/format.js";
 import { showConfirmation } from "../ui/confirmation.js";
 
 import { state } from "../state.js";
@@ -64,8 +65,8 @@ const { log: craftLog, setStatus: setCraftStatus, setProgress: setCraftProgress,
     );
     summary.innerHTML =
       `共 <b>${state.craftResults.length}</b> 个可合成徽章 · ` +
-      `可合成 <b>${totalAvailable}</b> 次 · ` +
-      `已选择 <b>${plan.length}</b> 个 / <b>${totalLevels}</b> 次`;
+      `可合成 <b>${totalAvailable}</b> 次` +
+      (plan.length ? selectionText(plan.length, " · ") + ` / <b>${totalLevels}</b> 次` : "");
     row.style.display = "";
   }
 
@@ -183,7 +184,7 @@ const { log: craftLog, setStatus: setCraftStatus, setProgress: setCraftProgress,
       );
       const status = createTextSpan(
         `stch-craft-status ${result.statusType || ""}`.trim(),
-        result.status || "待合成"
+        result.status || ""
       );
       const checkCell = document.createElement("span");
       checkCell.className = "stch-check";
@@ -284,7 +285,6 @@ const { log: craftLog, setStatus: setCraftStatus, setProgress: setCraftProgress,
     const queue = createRequestQueuePool(
       concurrency,
       () => new RequestQueue(
-        cfg.requestInterval,
         state,
         null,
         craftLog,
@@ -293,13 +293,7 @@ const { log: craftLog, setStatus: setCraftStatus, setProgress: setCraftProgress,
     );
     state.craftQueue = queue;
 
-    const maxPages = Math.max(
-      1,
-      parseInt(
-        document.getElementById("stch-craft-max-pages")?.value,
-        10
-      ) || cfg.maxBadgePages
-    );
+    const maxPages = cfg.maxBadgePages;
     const candidates = [];
     const seen = new Set();
     const blacklist = new Set(

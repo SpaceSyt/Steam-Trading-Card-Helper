@@ -10,6 +10,14 @@ export function isScanQuoteFresh(time) {
   return age >= 0 && age < SCAN_QUOTE_TTL;
 }
 
+export async function searchMarketItems(query, queue) {
+  const params = new URLSearchParams({ q: "Search", qp: JSON.stringify([query]) });
+  const { data } = await queue.fetch("https://steamcommunity.com/market/actions?" + params, {
+    headers: { "x-valve-request-type": "queryAction" },
+  });
+  return data?.data;
+}
+
 // Search supplies asks, not recent sales. Only keep complete sets.
 async function searchSets(batch, currency, queue) {
   const query = {
@@ -23,11 +31,7 @@ async function searchSets(batch, currency, queue) {
     start: 0,
     count: PAGE_SIZE,
   };
-  const params = new URLSearchParams({ q: "Search", qp: JSON.stringify([query]) });
-  const { data } = await queue.fetch("https://steamcommunity.com/market/actions?" + params, {
-    headers: { "x-valve-request-type": "queryAction" },
-  });
-  const page = data?.data;
+  const page = await searchMarketItems(query, queue);
   const rows = page?.results;
   if (page?.eResult !== 1 || page.start !== 0 || !Array.isArray(rows)) return;
   const time = Date.now();
@@ -116,11 +120,12 @@ function readHistoryTail(text) {
   return { ecurrency: Number(currency[1]), prices };
 }
 
-export async function fetchCardHistory(name, queue) {
+export async function fetchCardHistory(name, queue, full = false) {
   const params = new URLSearchParams({ q: "QueryPriceHistory", qp: JSON.stringify([753, name]) });
   const response = await queue.fetch("https://steamcommunity.com/market/actions?" + params, {
-    headers: { "x-valve-request-type": "queryAction", Range: "bytes=0-63,-4096" },
+    headers: { "x-valve-request-type": "queryAction", ...(!full && { Range: "bytes=0-63,-4096" }) },
   });
+  if (full) return response.status === 200 ? response.data?.data : null;
   const data = response.data?.data || (response.status === 206 && readHistoryTail(response.text));
   return parseRecentPriceHistory(data);
 }

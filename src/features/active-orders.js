@@ -155,10 +155,7 @@ function updateHeaderSelectionState(visibleGroups = getVisibleGroups()) {
   const disabled = checkbox.disabled || !visibleGroups.some(group => group.suggestedMinor);
   for (const id of ["overpriced", "underpriced"]) {
     const button = document.getElementById("stch-active-orders-" + id);
-    if (button) {
-      button.disabled = disabled;
-      button.classList.toggle("disabled", disabled);
-    }
+    if (button) button.disabled = disabled;
   }
 }
 
@@ -300,7 +297,6 @@ function renderOrderRow(group, imageUrl, typical) {
   }
   const names = createElement("span", "stch-active-order-names");
   names.appendChild(createElement("span", "stch-active-order-name", group.displayName));
-  names.appendChild(createElement("span", "stch-active-order-game", group.gameName || group.marketHashName));
   const typicalLabel = typical && createElement(
     "span", "stch-active-order-typical", `通常价格 ${formatMoney(typical.minor, typical.currencyId)}`
   );
@@ -372,7 +368,7 @@ export function renderActiveBuyOrders() {
   } else {
     const fragment = document.createDocumentFragment();
     const header = createElement("div", "stch-active-order-header");
-    ["物品", "买价", "最低售价", "剩余", "冻结金额", "智能定价"].forEach(label => {
+    ["物品", "买价", "在售最低", "剩余", "冻结金额", "建议买价"].forEach(label => {
       header.appendChild(createElement("span", "", label));
     });
     fragment.appendChild(header);
@@ -442,7 +438,6 @@ export async function refreshActiveBuyOrders() {
   updateAllActionStates();
   setStatus("正在读取订购单…");
   const queue = new RequestQueue(
-    state.cfg.requestInterval,
     state,
     null,
     null,
@@ -493,7 +488,6 @@ export async function querySelectedOrderPrices() {
   const queue = createRequestQueuePool(
     getHtmlRequestConcurrency(state.cfg),
     () => new RequestQueue(
-      state.cfg.requestInterval,
       state,
       text => setStatus(text || "正在查价"),
       null,
@@ -545,7 +539,7 @@ export async function querySelectedOrderPrices() {
       setStatus(`正在查价 ${completed}/${groups.length}`);
     });
     setStatus(
-      `查价完成：智能买价 ${quotes}/${groups.length} 项，最低售价 ${found}/${groups.length} 项`,
+      `查价完成：建议买价 ${quotes}/${groups.length} 项，在售最低 ${found}/${groups.length} 项`,
       quotes < groups.length || found < groups.length ? "warn" : "ok"
     );
   } catch (error) {
@@ -625,7 +619,7 @@ export async function relistSelectedBuyOrders() {
       summaryHtml: `${groups.length} 项 · ${formatMoney(total)}`
         + (skipped ? ` · 已跳过 ${skipped} 项无可用买价` : ""),
       note: "先撤销原单，再按所示单价重挂剩余数量。撤单后可能无法重新下单。",
-      confirmLabel: "重挂选中",
+      confirmLabel: "重挂",
     }, list => {
       for (const group of groups) {
         const row = createElement("div", "stch-order-item");

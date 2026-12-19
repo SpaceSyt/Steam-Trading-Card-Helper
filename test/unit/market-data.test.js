@@ -8,7 +8,6 @@ import {
   fromLegacyPriceResult,
   normalizeListingPage,
   normalizeListingOrderbook,
-  normalizePriceHistory,
   normalizePriceOverview,
   parseMajorAmountToMinor,
   toLegacyPriceResult,
@@ -91,7 +90,6 @@ test("missing endpoint prices stay null instead of becoming zero", () => {
 test("explicit endpoint failures are not cacheable observations", () => {
   const context = { ...baseContext, currencyId: 23, currencyCode: "CNY" };
   assert.equal(normalizePriceOverview({ success: false }, context), null);
-  assert.deepEqual(normalizePriceHistory({ success: false, prices: [] }, context), []);
 });
 
 test("localized major-unit parsing handles decimal and thousands separators", () => {
@@ -148,23 +146,6 @@ test("listing page combines orderbook prices with derived transaction metrics", 
   assert.equal(record.medianMinor, 449);
   assert.equal(record.volume, 3929);
   assert.equal(record.source, MARKET_DATA_SOURCES.LISTING_PAGE);
-});
-
-test("price history creates one timestamped canonical record per valid tuple", async () => {
-  const payload = await readFixture("price-history.json");
-  const records = normalizePriceHistory(payload, {
-    ...baseContext,
-    currencyId: 1,
-    currencyCode: "USD",
-  });
-
-  assert.equal(records.length, 2);
-  assert.deepEqual(records.map(record => record.medianMinor), [31, 32]);
-  assert.deepEqual(records.map(record => record.volume), [12, 18]);
-  assert.equal(records[0].observedAt, Date.parse("Jul 10 2026 01: +0"));
-  assert.equal(records[0].lowestSellMinor, null);
-  assert.equal(records[0].highestBuyMinor, null);
-  assert.equal(records[0].source, MARKET_DATA_SOURCES.PRICE_HISTORY);
 });
 
 test("canonical records convert to the legacy effective-sell shape", async () => {

@@ -51,7 +51,7 @@ afterEach(() => {
 
 test("the session gem request uses listing data without consuming a priceoverview slot", async () => {
   let requestCount = 0;
-  const queue = new RequestQueue(0, state, null, null, {
+  const queue = new RequestQueue(state, null, null, {
     stopPredicate: () => false,
     fetch: async () => {
       requestCount++;

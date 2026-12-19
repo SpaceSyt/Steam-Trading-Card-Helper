@@ -232,6 +232,6 @@ function parseCardImageUrl(cardElement) {
       maxCraftable,
       craftCount: maxCraftable,
       selected: maxCraftable > 0,
-      status: maxCraftable > 0 ? "待合成" : "不可合成",
+      status: maxCraftable > 0 ? "" : "不可合成",
     };
   }

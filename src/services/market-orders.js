@@ -41,7 +41,7 @@ export function getCurrencyMarketKey(marketHashName, currencyId = getOrderCurren
 }
 
 function createMarketQueue() {
-  return new RequestQueue(state.cfg.requestInterval, state, null, null, { stopPredicate: () => false });
+  return new RequestQueue(state, null, null, { stopPredicate: () => false });
 }
 
 export async function fetchActiveBuyOrderSnapshot(queue = null) {

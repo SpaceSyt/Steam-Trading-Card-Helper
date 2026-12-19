@@ -12,6 +12,10 @@ export {
   parseCurrencyAmount,
 };
 
+  export function selectionText(count, prefix = "") {
+    return count ? prefix + `已选 ${count} 项` : "";
+  }
+
   export function formatInt(value) {
     const number = Number(value);
     return Number.isFinite(number) ? number.toLocaleString("zh-CN") : "—";

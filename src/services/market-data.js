@@ -7,7 +7,6 @@ export const MARKET_DATA_SOURCES = Object.freeze({
   LISTING_PAGE: "listing-page",
   SEARCH_HISTORY: "search-history",
   LISTING_ORDERBOOK: "listing-orderbook",
-  PRICE_HISTORY: "price-history",
   LEGACY_PRICE_RESULT: "legacy-price-result",
 });
 
@@ -318,44 +317,6 @@ export function normalizeListingPage(payload, context = {}) {
     highestBuyMinor: orderbookCurrencyId && normalizeMinorAmount(data.highestBuyCents),
     volume: normalizeMarketVolume(data.volume),
   });
-}
-
-function normalizeHistoryPoint(point, context) {
-  let observedAt;
-  let price;
-  let volume;
-
-  if (Array.isArray(point)) {
-    [observedAt, price, volume] = point;
-  } else if (isObject(point)) {
-    observedAt = firstDefined(point.observedAt, point.timestamp, point.date, point.time);
-    price = firstDefined(point.price, point.median_price, point.medianPrice);
-    volume = point.volume;
-  } else {
-    return null;
-  }
-
-  const normalizedObservedAt = normalizeObservedAt(observedAt);
-  if (normalizedObservedAt === null) return null;
-
-  return normalizeMarketRecord({
-    ...adapterIdentity({}, context, MARKET_DATA_SOURCES.PRICE_HISTORY, {
-      observedAt: normalizedObservedAt,
-    }),
-    lowestSellMinor: null,
-    // Steam's history tuple contains one sale-price series. It is carried in
-    // the canonical median slot; no lowest-sell/highest-buy value is inferred.
-    medianMinor: parseMajorAmountToMinor(price, getMinorDigits(context)),
-    highestBuyMinor: null,
-    volume: normalizeMarketVolume(volume),
-  });
-}
-
-export function normalizePriceHistory(payload, context = {}) {
-  const data = unwrapResponseData(payload);
-  if (isExplicitFailure(data.success)) return [];
-  const prices = Array.isArray(data.prices) ? data.prices : [];
-  return prices.map(point => normalizeHistoryPoint(point, context)).filter(Boolean);
 }
 
 /** Convert a canonical record to the result shape consumed by the v2.0 code. */

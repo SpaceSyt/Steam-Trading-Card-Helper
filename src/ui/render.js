@@ -5,7 +5,7 @@ import { createTextSpan, createCheckboxHit, createFrameScheduler, syncListChildr
 
 import { getProfileUrl, getMarketMinimumPriceCents } from "../utils/steam.js";
 
-import { formatMoney } from "../utils/format.js";
+import { formatMoney, selectionText } from "../utils/format.js";
 
 import { getBadgeTargetLevel, getBadgeUrlSuffix, isUnlimitedLevelBadge } from "../utils/badge.js";
 
@@ -362,7 +362,6 @@ import { enableCheckboxDragSelection } from "./checkbox-drag.js";
 
   function getSelectedPricingTotals(results) {
     const totals = { completion: 0, full: 0, level: 0 };
-    if (!results.length) return totals;
     const profile = getActiveOrderPricingProfile(
       state.cfg,
       state.automaticPricingDraft
@@ -387,18 +386,16 @@ import { enableCheckboxDragSelection } from "./checkbox-drag.js";
     return totals;
   }
 
-  function getPricingTotalText(totals, key) {
-    return totals ? formatMoney(totals[key]) : "-";
+  function selectedPrices(results, order) {
+    if (!results.length) return "";
+    const totals = getSelectedPricingTotals(results);
+    const amount = key => totals ? formatMoney(totals[key]) : "-";
+    return ` · ${order ? "补全总价" : "所选补全"} <b>${amount("completion")}</b>，全套总价 <b>${amount("full")}</b>，目标总价 <b>${amount("level")}</b>`;
   }
 
   export function updateSummary() {
     const summary = document.getElementById("stch-summary");
-    if (!summary) return;
-    const count = state.results.length;
-    const totals = getSelectedPricingTotals(getSelectedResults());
-    summary.innerHTML = `
-      共 <b>${count}</b> 款游戏 · 所选补全 <b>${getPricingTotalText(totals, "completion")}</b>，全套总价 <b>${getPricingTotalText(totals, "full")}</b>，目标总价 <b>${getPricingTotalText(totals, "level")}</b>
-    `;
+    if (summary) summary.innerHTML = `共 ${state.results.length} 款游戏` + selectedPrices(getSelectedResults(), false);
   }
 
   export function setOrderSummaryVisibility(visible) {
@@ -410,13 +407,9 @@ import { enableCheckboxDragSelection } from "./checkbox-drag.js";
     const summary = document.getElementById("stch-order-summary");
     if (!summary) return;
     if (options.prune !== false) pruneOrderCache(true);
-    const count = state.orderResults.length;
-    const selectedResults = getSelectedOrderResults();
-    const selectedCount = selectedResults.length;
-    const totals = getSelectedPricingTotals(selectedResults);
-    summary.innerHTML = `
-      缓存 <b>${count}</b> 个 · 已选择 <b>${selectedCount}</b> 个 · 补全总价 <b>${getPricingTotalText(totals, "completion")}</b>，全套总价 <b>${getPricingTotalText(totals, "full")}</b>，目标总价 <b>${getPricingTotalText(totals, "level")}</b>
-    `;
+    const selected = getSelectedOrderResults();
+    summary.innerHTML = `共 ${state.orderResults.length} 组`
+      + selectionText(selected.length, " · ") + selectedPrices(selected, true);
   }
 
   export function updateResultColumns(order = false) {

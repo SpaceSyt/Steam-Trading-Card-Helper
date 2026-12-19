@@ -420,7 +420,7 @@ import {
     updateAllActionStates();
     const concurrency = sell ? getHtmlRequestConcurrency(state.cfg) : getOtherRequestConcurrency(state.cfg);
     const queue = createRequestQueuePool(concurrency, () =>
-      new RequestQueue(state.cfg.requestInterval, state, ui.setStatus, ui.log, { stopPredicate: () => false })
+      new RequestQueue(state, ui.setStatus, ui.log, { stopPredicate: () => false })
     );
     let errorStatus = null;
     let submitted = 0;

@@ -1,7 +1,9 @@
 import { state } from "../state.js";
 import { AUTOMATIC_PRICE_STRATEGY_CONFIG, BUY_PRICE_SOURCES, SELL_PRICE_SOURCES, createAutomaticPricingDraft, getActiveOrderPricingProfile, saveConfig } from "../config.js";
 
-export const currencySymbolHtml = '<span class="stch-currency-symbol"></span>';
+export function moneyInput(id, value = "", limit = false) {
+  return `<span class="stch-money"><span class="stch-currency-symbol"></span><input id="${id}" class="stch-input" type="number" ${limit ? 'min="0" step="0.5"' : 'step="0.01"'} value="${value}"></span>`;
+}
 
 const priceLabels = {
   lowest: "在售最低", highest: "求购最高",
@@ -17,12 +19,10 @@ export function getOrderPriceSourceLabel(priceSource) {
 }
 
 export function priceControlsHtml(pricePrefix, prefix, sell = false) {
-  return `<label id="${pricePrefix}price-label" class="stch-primary-label">${sell ? "出售" : "购买"}价格
-    <select id="${pricePrefix}price-source" class="stch-input" style="width:118px"></select></label>
-    ${sell ? "" : `<label id="${prefix}price-wall-adjustment-label" class="stch-primary-label">有墙调整 ${currencySymbolHtml}
-      <input id="${prefix}price-wall-adjustment" class="stch-input" type="number" step="0.01" style="width:68px"></label>`}
-    <label id="${prefix}price-adjustment-label" class="stch-primary-label"><span id="${prefix}price-adjustment-text"></span> ${currencySymbolHtml}
-      <input id="${prefix}price-adjustment" class="stch-input" type="number" step="0.01" style="width:68px"></label>`;
+  return `<label>${sell ? "出售" : "购买"}价格
+    <select id="${pricePrefix}price-source" class="stch-input"></select></label>
+    ${sell ? "" : `<label id="${prefix}price-wall-adjustment-label">有墙调整 ${moneyInput(prefix + "price-wall-adjustment")}</label>`}
+    <label id="${prefix}price-adjustment-label"><span id="${prefix}price-adjustment-text"></span>${moneyInput(prefix + "price-adjustment")}</label>`;
 }
 
 export function bindPricingControls(refreshBuySummaries) {
@@ -44,13 +44,12 @@ export function bindPricingControls(refreshBuySummaries) {
       }
       for (const { source, adjustment, label, wall } of inputs) {
         source.value = priceSource;
-        adjustment.parentElement.style.display = sell && priceSource === "highest" ? "none" : "";
+        adjustment.closest("label").hidden = sell && priceSource === "highest";
         if (adjustment !== except) adjustment.value = automatic ? strategyRule.noWallOffsetMinor / 100 : offset;
         label.textContent = sell ? "售价调整" : automatic ? "无墙调整" : "买价调整";
         if (sell) continue;
         if (wall !== except) wall.value = (strategyRule?.wallOffsetMinor || 0) / 100;
-        wall.parentElement.style.display = automatic ? "" : "none";
-        for (const input of [source, adjustment, wall]) input.parentElement.classList.toggle("stch-auto-pricing-active", automatic);
+        wall.closest("label").hidden = !automatic;
       }
     };
     const choices = sell ? SELL_PRICE_SOURCES : BUY_PRICE_SOURCES;

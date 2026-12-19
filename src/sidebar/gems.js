@@ -48,7 +48,6 @@ import { getActiveCurrencyContext } from "../services/currency.js";
 
   async function loadSessionGemPrice(queue) {
     const ownedQueue = queue ? null : new RequestQueue(
-      state.cfg.requestInterval,
       state,
       null,
       null,

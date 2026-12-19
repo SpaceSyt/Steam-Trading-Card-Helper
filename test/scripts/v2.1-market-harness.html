@@ -156,9 +156,6 @@
         let currentStatus = "";
         let syntheticNow = Date.now();
         const state = {
-          cfg: {
-            requestInterval: 0,
-          },
           stopRequested: false,
         };
         const setStatus = (text, scanning = false) => {
@@ -198,7 +195,6 @@
           dependencies.clearTimeout = id => window.clearTimeout(id);
         }
         const queue = new RequestQueue(
-          0,
           state,
           setStatus,
           (message, type) => logHistory.push({ message, type }),

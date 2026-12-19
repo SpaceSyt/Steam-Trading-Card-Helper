@@ -61,7 +61,6 @@ function describeOrderError(error) {
 
     const cfg = state.cfg;
     const queue = createRequestQueuePool(getHtmlRequestConcurrency(cfg), () => new RequestQueue(
-      cfg.requestInterval,
       state,
       setOrderStatus,
       orderLog,
@@ -592,7 +591,6 @@ function describeOrderError(error) {
     }
 
     const queue = new RequestQueue(
-      state.cfg.requestInterval,
       state,
       statusFn,
       logFn,

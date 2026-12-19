@@ -82,13 +82,11 @@ async function flushUntil(predicate, description) {
 function createQueue({
   fetchImpl,
   timers,
-  interval = 0,
   state = null,
   onStatus = null,
   stopPredicate = () => false,
 }) {
   return new RequestQueue(
-    interval,
     state,
     onStatus,
     null,
@@ -372,6 +370,8 @@ test("a one-shot priceoverview request can disable 429 retries", async () => {
   const result = await capture(queue.fetch(PRICE_URL, {
     requestPolicy: { base: "priceoverview", retry429: false },
   }));
+  await flushUntil(() => timers.pendingCount, "overview interval");
+  timers.advanceBy(500);
   await flushUntil(() => !queue.running, "one-shot request to finish");
 
   assert.equal(result.status, "rejected");
@@ -379,6 +379,27 @@ test("a one-shot priceoverview request can disable 429 retries", async () => {
   assert.equal(fetchCalls, 1);
   assert.equal(queue.cooling, false);
   assert.equal(getPriceOverviewRateState(timers.now()).count, 1);
+  queue.stop();
+});
+
+test("priceoverview starts are spaced by 500 ms without pacing ordinary requests", async () => {
+  const timers = new ManualTimers();
+  const calls = [];
+  const queue = createQueue({ timers, fetchImpl: async () => {
+    calls.push(timers.now());
+    return response(200);
+  } });
+  await queue.fetch(ORDINARY_URL);
+  await queue.fetch(PRICE_URL);
+  const second = queue.fetch(PRICE_URL);
+  await flushUntil(() => timers.pendingCount, "overview pacing");
+  timers.advanceBy(499);
+  await flushUntil(() => timers.pendingCount, "remaining millisecond");
+  assert.deepEqual(calls, [0, 0]);
+  timers.advanceBy(1);
+  await second;
+  assert.deepEqual(calls, [0, 0, 500]);
+  assert.equal(getPriceOverviewRateState(timers.now()).count, 2);
   queue.stop();
 });
 
@@ -404,6 +425,8 @@ test("new queues share the same priceoverview request count", async () => {
     },
   });
   const result = await newQueue.fetch(PRICE_URL);
+  await flushUntil(() => timers.pendingCount, "overview interval");
+  timers.advanceBy(500);
   await flushUntil(() => !newQueue.running, "new queue request to finish");
 
   assert.equal(result.data.queue, "new");

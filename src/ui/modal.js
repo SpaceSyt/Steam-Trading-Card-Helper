@@ -1,5 +1,8 @@
-import { priceControlsHtml, bindPricingControls, currencySymbolHtml as currencySymbol } from "./pricing-controls.js";
+import { getHtmlRequestConcurrency, getOtherRequestConcurrency } from "../utils/concurrency.js";
+import { priceControlsHtml, bindPricingControls, moneyInput } from "./pricing-controls.js";
 import { getProcessingMode, state } from "../state.js";
+import { getWalletForPricing } from "../services/market-wallet.js";
+import { RequestQueue } from "../request/queue.js";
 import { loadInventoryApps } from "../services/inventory.js";
 import { surplusStatus } from "../status-controllers.js";
 
@@ -18,7 +21,7 @@ import { bindSettingsControls, AUTOMATIC_STRATEGY_SETTING_ROWS } from "./setting
 
 import { recalculateSelectedResults, recalculateSelectedOrderResults } from "../features/recalculate.js";
 
-import { activatePriceHistoryTab, initPriceHistoryUi, stopPriceHistoryRefresh } from "../features/price-history.js";
+import { activatePriceHistoryTab, stopPriceHistoryRefresh } from "../features/price-history.js";
 
 import {
   submitSelectedBuyOrders,
@@ -150,18 +153,29 @@ import {
       modalEl.style.display = "";
       const backdrop = document.getElementById("stch-backdrop");
       if (backdrop) backdrop.style.display = "block";
+      if (modalEl.querySelector("#stch-tab-history.active")) activatePriceHistoryTab();
       return;
     }
     if (state.currencyContext?.currencyId) state.orderResults = loadOrderCache();
     else state.loadOrderCache = loadOrderCache;
     loadItemCollection();
     buildModal();
+    if (!state.currencyContext?.currencyId) {
+      void getWalletForPricing(new RequestQueue()).then(() => renderOrderResults(), () => {});
+    }
   }
 
   export function buildModal(options = {}) {
     const initialTab = options.initialTab || "scan";
     const activeClass = tabName => initialTab === tabName ? "active" : "";
     const currencyStatus = '<span id="stch-currency-status"></span>';
+    const buyMode = id => `<label>购买方式<select id="${id}" class="stch-input">
+      <option value="complete1">补全单套</option>
+      <option value="complete5">补至目标</option>
+      <option value="buy1">购买单套</option>
+      <option value="buy5">购买五套</option>
+    </select></label>`;
+    const scanPages = id => `<label>扫描页数 <input id="stch-${id}" class="stch-input" type="number" min="1" max="20" value="${state.cfg.maxBadgePages}"></label>`;
     const progressHtml = prefix => `<div class="stch-progress" id="${prefix}progress-wrap" style="display:none"><div class="stch-progress-bar" id="${prefix}progress-bar" style="width:0"></div><div class="stch-progress-text" id="${prefix}progress-text">0/0</div></div>`;
     const automaticStrategySettingsHtml = (sell = false) => AUTOMATIC_STRATEGY_SETTING_ROWS[Number(sell)].map(rule => `
       <div class="stch-auto-strategy-row">
@@ -170,12 +184,10 @@ import {
           <select id="stch-${sell ? "sell-" : ""}auto-${rule.id}-wall-anchor" class="stch-input stch-auto-wall-anchor">
             ${(sell ? [["bottom", "出售墙底"], ["previous", "墙底低一档"]] : [["top", "订单墙顶"], ["bottom", "订单墙底"]]).map(([value, label]) => `<option value="${value}" ${state.cfg[rule.anchorKey] === value ? "selected" : ""}>${label}</option>`).join("")}
           </select></label>` : ""}
-        ${sell ? "" : `<label>${rule.anchorKey ? "偏移" : "有订单墙时"} ${currencySymbol}
-          <input id="stch-auto-${rule.id}-wall-offset" class="stch-input stch-auto-offset" type="number" step="0.01" value="${state.cfg[rule.wallOffsetKey]}">
-        </label>`}
-        <label>${sell ? "偏移" : "无订单墙时"} ${currencySymbol}
-          <input id="stch-${sell ? "sell-" : ""}auto-${rule.id}-no-wall-offset" class="stch-input stch-auto-offset" type="number" step="0.01" value="${state.cfg[rule.noWallOffsetKey]}">
-        </label>
+        ${sell ? "" : `<label>${rule.anchorKey ? "偏移" : "有订单墙时"}
+          ${moneyInput("stch-auto-" + rule.id + "-wall-offset", state.cfg[rule.wallOffsetKey])}</label>`}
+        <label>${sell ? "偏移" : "无订单墙时"}
+          ${moneyInput((sell ? "stch-sell-auto-" : "stch-auto-") + rule.id + "-no-wall-offset", state.cfg[rule.noWallOffsetKey])}</label>
       </div>
     `).join("");
     const tabColorSettingsHtml = TAB_DEFINITIONS.map(({ id, label }) => `
@@ -198,7 +210,7 @@ import {
     modal.innerHTML = `
       <div class="stch-header">
         <h2>Steam 卡牌助手</h2>
-        <span class="stch-close" title="关闭">✕</span>
+        <button type="button" class="stch-close" aria-label="关闭">✕</button>
       </div>
       <div class="stch-body">
         <div class="stch-tabs">
@@ -213,38 +225,32 @@ import {
           <span class="stch-tab stch-tab-right ${activeClass("settings")}" data-tab="settings">设置</span>
         </div>
         <div class="stch-tab-content ${activeClass("scan")}" id="stch-tab-scan">
-          <div class="stch-toolbar">
-            <label class="stch-primary-label">单套价格上限 ${currencySymbol} <input id="stch-threshold" class="stch-input" type="number" min="0" step="0.5" value="${state.cfg.threshold}"></label>
-            <label class="stch-primary-label" id="stch-buy-mode-label">购买方式 <select id="stch-buy-mode" class="stch-input" style="width:110px">
-              <option value="complete1" ${state.cfg.buyMode === "complete1" ? "selected" : ""}>补全单套</option>
-              <option value="complete5" ${state.cfg.buyMode === "complete5" ? "selected" : ""}>补至目标</option>
-              <option value="buy1" ${state.cfg.buyMode === "buy1" ? "selected" : ""}>购买单套</option>
-              <option value="buy5" ${state.cfg.buyMode === "buy5" ? "selected" : ""}>购买五套</option>
-            </select></label>
-            <label>最大徽章页数 <input id="stch-max-pages" class="stch-input" type="number" min="1" max="20" value="${state.cfg.maxBadgePages}"></label>
-            <label class="stch-foil-mode-label ${state.cfg.foilScanMode ? "active" : ""}" id="stch-foil-mode-label">
+          <div class="stch-toolbar stch-buy-fields">
+            <label>单套上限 ${moneyInput("stch-threshold", state.cfg.threshold, true)}</label>
+            ${buyMode("stch-buy-mode")}
+            ${scanPages("max-pages")}
+            <label>
               <input id="stch-foil-scan-mode" type="checkbox" ${state.cfg.foilScanMode ? "checked" : ""}>
-              闪卡模式
+              闪卡
             </label>
             <label>
               <input id="stch-include-drops" type="checkbox" ${state.cfg.includeDrops ? "checked" : ""}>
               包含掉落
             </label>
           </div>
-          <div class="stch-toolbar">${priceControlsHtml("stch-order-", "stch-")}</div>
+          <div class="stch-toolbar stch-buy-fields">${priceControlsHtml("stch-order-", "stch-")}</div>
           <div class="stch-scan-actions">
-            <div class="stch-btn" id="stch-scan-btn">开始扫描</div>
-            <div class="stch-btn alt disabled" id="stch-stop-btn">停止</div>
-            <div class="stch-btn alt disabled" id="stch-skip-btn">跳过当前</div>
-            <div class="stch-bulk-actions">
-              <div class="stch-btn alt disabled" id="stch-recalculate-btn">重新计算</div>
-              <div class="stch-btn disabled" id="stch-submit-orders-btn">提交订购单</div>
+            <button type="button" class="stch-btn" id="stch-scan-btn">开始扫描</button>
+            <button type="button" class="stch-btn alt" id="stch-skip-btn" hidden>跳过当前</button>
+            <div class="stch-bulk-actions" id="stch-bulk-actions">
+              <button type="button" class="stch-btn alt" disabled id="stch-recalculate-btn">重新计算</button>
+              <button type="button" class="stch-btn" disabled id="stch-submit-orders-btn">提交订购单</button>
             </div>
           </div>
           ${progressHtml("stch-")}
           <div class="stch-summary" id="stch-summary-row" style="display:none">
             <span class="stch-summary-text" id="stch-summary"></span>
-            <span class="stch-selected-count" id="stch-selected-count">已选择 0 项</span>
+            <span class="stch-selected-count" id="stch-selected-count"></span>
           </div>
           <div class="stch-status-text" id="stch-status"></div>
           <div class="stch-game-list" id="stch-list"></div>
@@ -252,46 +258,50 @@ import {
           <div id="stch-log"></div>
         </div>
         <div class="stch-tab-content ${activeClass("history")}" id="stch-tab-history">
-          <div class="stch-toolbar stch-history-toolbar">
-            <label class="stch-primary-label">来源
-              <select id="stch-history-source" class="stch-input stch-history-source">
-                <option value="scan">扫描结果</option>
-                <option value="order">订购缓存</option>
-                <option value="manual">手动输入</option>
-              </select>
-            </label>
-            <label id="stch-history-card-label" class="stch-primary-label">卡牌
-              <select id="stch-history-card" class="stch-input stch-history-card"></select>
-            </label>
-            <label id="stch-history-manual-label" class="stch-primary-label stch-history-hidden" title="市场链接末尾的物品名">市场物品名
-              <input id="stch-history-manual" class="stch-input stch-history-manual" type="text" placeholder="753-Sack of Gems">
-            </label>
-            <button type="button" class="stch-btn alt" id="stch-history-add">添加</button>
-            <div class="stch-history-toolbar-spacer"></div>
-            <span class="stch-history-count" id="stch-history-count"></span>
-            <button type="button" class="stch-btn alt" id="stch-history-refresh">刷新全部价格</button>
+          <div class="stch-toolbar" id="stch-history-picker">
+            <select id="stch-history-source" class="stch-input" aria-label="来源">
+              <option value="scan">扫描记录</option>
+              <option value="game">游戏 ID</option>
+              <option value="manual">市场物品</option>
+            </select>
+            <select id="stch-history-app" class="stch-input" aria-label="应用"></select>
+            <input id="stch-history-game" class="stch-input" inputmode="numeric" placeholder="游戏 ID" hidden>
+            <select id="stch-history-kind" class="stch-input" aria-label="物品类别" hidden>
+              <option value="card">卡牌</option>
+              <option value="emoticon">表情</option>
+              <option value="background">背景</option>
+            </select>
+            <button id="stch-history-search" class="stch-btn alt" type="button" hidden>查询</button>
+            <input id="stch-history-manual" class="stch-input" placeholder="市场链接或物品名" hidden>
+            <label id="stch-history-all-label" hidden><input id="stch-history-all" type="checkbox">全选</label>
+            <button id="stch-history-add" class="stch-btn" type="button" disabled>添加</button>
+            <div class="stch-bulk-actions">
+              <span id="stch-history-time"></span>
+              <button type="button" class="stch-btn alt" id="stch-history-refresh">全部刷新</button>
+            </div>
           </div>
-          <div class="stch-toolbar stch-history-range" aria-label="价格走势时间范围">
-            <button type="button" class="stch-btn alt" data-history-range="24h">24 小时</button>
-            <button type="button" class="stch-btn alt" data-history-range="7d">7 天</button>
-            <button type="button" class="stch-btn alt" data-history-range="30d">30 天</button>
-            <button type="button" class="stch-btn alt" data-history-range="all">全部</button>
-          </div>
+          <div id="stch-history-options"></div>
           <div class="stch-status-text" id="stch-history-status" style="display:none"></div>
-          <div class="stch-history-list" id="stch-history-list"></div>
+          <div class="stch-game-list stch-h-list">
+            <div class="stch-h-grid stch-h-head stch-row-header"><span>物品</span><span>求购最高 <em>／ 有效</em></span><span>在售最低 <em>／ 有效</em></span><span>销量</span></div>
+            <div id="stch-history-list"></div>
+          </div>
         </div>
         <div class="stch-tab-content" id="stch-tab-orders">
-          <div class="stch-toolbar">
-            <label class="stch-primary-label">游戏 AppID <input id="stch-order-appid" class="stch-input" type="text" style="width:100px" placeholder="4761370"></label>
-            <label class="stch-foil-mode-label" id="stch-order-manual-foil-label">
+          <div class="stch-toolbar stch-buy-fields">
+            <label>游戏 AppID <input id="stch-order-appid" class="stch-input" type="text" placeholder="1144400"></label>
+            ${buyMode("stch-order-buy-mode")}
+            <label>
               <input id="stch-order-manual-foil" type="checkbox">
-              闪卡模式
+              闪卡
             </label>
-            <div class="stch-btn alt" id="stch-order-add-btn">加入</div>
-            <div class="stch-btn alt disabled" id="stch-order-recalculate-btn">重新计算</div>
-            <div class="stch-btn disabled" id="stch-order-submit-orders-btn">提交订购单</div>
+            <button type="button" class="stch-btn alt" id="stch-order-add-btn">加入</button>
+            <div class="stch-bulk-actions" id="stch-order-bulk-actions">
+              <button type="button" class="stch-btn alt" disabled id="stch-order-recalculate-btn">重新计算</button>
+              <button type="button" class="stch-btn" disabled id="stch-order-submit-orders-btn">提交订购单</button>
+            </div>
           </div>
-          <div class="stch-toolbar">${priceControlsHtml("stch-order-page-", "stch-order-page-")}</div>
+          <div class="stch-toolbar stch-buy-fields">${priceControlsHtml("stch-order-page-", "stch-order-page-")}</div>
           <div class="stch-summary" id="stch-order-summary-row" style="display:none">
             <span class="stch-summary-text" id="stch-order-summary"></span>
           </div>
@@ -300,22 +310,24 @@ import {
         </div>
         <div class="stch-tab-content ${activeClass("active-orders")}" id="stch-tab-active-orders">
           <div class="stch-toolbar stch-active-orders-toolbar">
-            <label class="stch-primary-label">游戏
+            <label>游戏
               <select id="stch-active-orders-game" class="stch-input">
                 <option value="all">全部游戏</option>
               </select>
             </label>
             <button type="button" class="stch-btn alt" id="stch-active-orders-refresh">刷新</button>
-            <button type="button" class="stch-btn alt disabled" id="stch-active-orders-query-prices">查价</button>
-            <label><input type="checkbox" class="stch-active-order-select-all" id="stch-active-orders-select-all" aria-label="全选当前游戏的订购单">全选</label>
-            <button type="button" class="stch-btn alt" id="stch-active-orders-overpriced">选中溢价</button>
-            <button type="button" class="stch-btn alt" id="stch-active-orders-underpriced">选中低价</button>
-            <button type="button" class="stch-btn alt disabled" id="stch-active-orders-relist">重挂选中</button>
-            <button type="button" class="stch-btn alt stch-btn-danger disabled" id="stch-active-orders-cancel-selected">撤销选中</button>
+            <div id="stch-active-order-actions">
+              <button type="button" class="stch-btn alt" disabled id="stch-active-orders-query-prices">查价</button>
+              <label><input type="checkbox" class="stch-active-order-select-all" id="stch-active-orders-select-all" aria-label="全选当前游戏的订购单">全选</label>
+              <button type="button" class="stch-btn alt" id="stch-active-orders-overpriced">选中溢价</button>
+              <button type="button" class="stch-btn alt" id="stch-active-orders-underpriced">选中低价</button>
+              <button type="button" class="stch-btn alt" disabled id="stch-active-orders-relist">重挂</button>
+              <button type="button" class="stch-btn alt stch-btn-danger" disabled id="stch-active-orders-cancel-selected">撤单</button>
+            </div>
           </div>
           <div class="stch-summary stch-active-orders-summary-row">
             <span class="stch-summary-text" id="stch-active-orders-summary">尚未读取订购单</span>
-            <span class="stch-selected-count" id="stch-active-orders-selected-count">已选 0 项</span>
+            <span class="stch-selected-count" id="stch-active-orders-selected-count"></span>
           </div>
           <div class="stch-status-text" id="stch-active-orders-status" style="display:none"></div>
           <div class="stch-active-orders-list" id="stch-active-orders-list"></div>
@@ -323,22 +335,21 @@ import {
         </div>
         <div class="stch-tab-content" id="stch-tab-craft">
           <div class="stch-toolbar">
-            <label class="stch-primary-label">合成模式
+            <label>合成模式
               <select id="stch-craft-mode" class="stch-input" style="width:100px">
                 <option value="step" ${state.cfg.craftMode === "step" ? "selected" : ""}>逐级升级</option>
                 <option value="max" ${state.cfg.craftMode === "max" ? "selected" : ""}>一次升满</option>
               </select>
             </label>
-            <label>最大徽章页数 <input id="stch-craft-max-pages" class="stch-input" type="number" min="1" max="20" value="${state.cfg.maxBadgePages}"></label>
+            ${scanPages("craft-max-pages")}
           </div>
           <div class="stch-scan-actions">
-            <div class="stch-btn" id="stch-craft-scan-btn">扫描</div>
-            <div class="stch-btn alt disabled" id="stch-craft-stop-btn">停止</div>
-            <div class="stch-craft-actions">
-              <div class="stch-btn alt disabled" id="stch-craft-one-btn">各合成 1 次</div>
-              <div class="stch-btn alt disabled" id="stch-craft-max-btn">各合成至上限</div>
-              <div class="stch-btn alt disabled" id="stch-craft-clear-btn">全部清零</div>
-              <div class="stch-btn disabled" id="stch-craft-submit-btn">确认合成</div>
+            <button type="button" class="stch-btn" id="stch-craft-scan-btn">扫描</button>
+            <div id="stch-craft-actions">
+              <button type="button" class="stch-btn alt" disabled id="stch-craft-one-btn">各 1 次</button>
+              <button type="button" class="stch-btn alt" disabled id="stch-craft-max-btn">全部升满</button>
+              <button type="button" class="stch-btn alt" disabled id="stch-craft-clear-btn">清零</button>
+              <button type="button" class="stch-btn" disabled id="stch-craft-submit-btn">确认合成</button>
             </div>
           </div>
           ${progressHtml("stch-craft-")}
@@ -351,24 +362,25 @@ import {
           <div id="stch-craft-log"></div>
         </div>
         <div class="stch-tab-content" id="stch-tab-blacklist">
-          <div class="stch-bl-form">
+          <div class="stch-toolbar">
             <label>游戏 AppID <input id="stch-bl-appid" class="stch-input" type="text" style="width:100px" placeholder="1144400"></label>
-            <div class="stch-btn alt" id="stch-bl-lookup">查询游戏</div>
-            <div class="stch-btn" id="stch-bl-add" style="display:none;">加入黑名单</div>
-            <div class="stch-btn" id="stch-bl-add-fixed" style="display:none;">加入并固定</div>
-            <div class="stch-btn alt stch-btn-danger disabled" id="stch-bl-del-sel" style="display:none;">删除选中项</div>
-            <div class="stch-btn alt disabled" id="stch-bl-fix-sel" style="display:none;">固定选中</div>
-            <div class="stch-btn alt disabled" id="stch-bl-unfix-sel" style="display:none;">取消固定</div>
-            <div class="stch-btn alt disabled" id="stch-bl-cleanup">清理过期项</div>
+            <button type="button" class="stch-btn alt" id="stch-bl-lookup">查询</button>
+            <button type="button" class="stch-btn" id="stch-bl-add" hidden>加入黑名单</button>
+            <button type="button" class="stch-btn" id="stch-bl-add-fixed" hidden>加入并固定</button>
+            <button type="button" class="stch-btn alt stch-btn-danger" id="stch-bl-del-sel" hidden>删除</button>
+            <button type="button" class="stch-btn alt" id="stch-bl-fix-sel" hidden>固定</button>
+            <button type="button" class="stch-btn alt" id="stch-bl-unfix-sel" hidden>取消固定</button>
+            <button type="button" class="stch-btn alt" disabled id="stch-bl-cleanup">清理过期</button>
             <span class="stch-bl-result" id="stch-bl-result"></span>
           </div>
-          <div class="stch-bl-form">
-            <label class="stch-primary-label">价格上限 ${currencySymbol} <input id="stch-auto-bl-threshold" class="stch-input" type="number" min="0" step="0.5" value="${state.cfg.autoBlackThreshold}" style="width:70px"></label>
-            <label>有效期 <input id="stch-blacklist-expiry-days" class="stch-input" type="number" min="1" step="1" value="${state.cfg.blacklistExpiryDays}" style="width:55px"> 天</label>
+          <div class="stch-toolbar">
+            <label>价格上限 ${moneyInput("stch-auto-bl-threshold", state.cfg.autoBlackThreshold, true)}</label>
+            <label>有效期 <input id="stch-blacklist-expiry-days" class="stch-input" type="number" min="1" step="1" value="${state.cfg.blacklistExpiryDays}"> 天</label>
             <label>
               <input id="stch-auto-bl-enabled" type="checkbox" ${state.cfg.autoBlackEnabled ? "checked" : ""}>
               自动加入黑名单
             </label>
+            <label><input id="stch-early-prediction-auto-blacklist" type="checkbox" ${state.cfg.earlyPredictionAutoBlacklist ? "checked" : ""}> 预计超出上限也加入黑名单</label>
           </div>
           <div class="stch-bl-list" id="stch-bl-list"></div>
           <div class="stch-bl-list" id="stch-bl-list-fixed" style="max-height:100px;margin-top:8px;"></div>
@@ -377,11 +389,11 @@ import {
         <div class="stch-tab-content" id="stch-tab-surplus">
           <div class="stch-toolbar stch-surplus-main-toolbar">
             <label>应用 <select id="stch-inventory-app" class="stch-input"><option value="753">Steam</option></select></label>
-            <label class="stch-primary-label stch-community-only">处理类型
-              <select id="stch-surplus-item-mode" class="stch-input" style="width:172px">
-                <option value="all" ${state.cfg.surplusItemMode === "all" ? "selected" : ""}>全部（卡牌、背景和表情）</option>
+            <label class="stch-community-only">类型
+              <select id="stch-surplus-item-mode" class="stch-input">
+                <option value="all" ${state.cfg.surplusItemMode === "all" ? "selected" : ""}>全部</option>
                 <option value="card" ${state.cfg.surplusItemMode === "card" ? "selected" : ""}>卡牌</option>
-                <option value="decoration" ${state.cfg.surplusItemMode === "decoration" ? "selected" : ""}>装饰（背景和表情）</option>
+                <option value="decoration" ${state.cfg.surplusItemMode === "decoration" ? "selected" : ""}>背景和表情</option>
                 <option value="background" ${state.cfg.surplusItemMode === "background" ? "selected" : ""}>背景</option>
                 <option value="emoticon" ${state.cfg.surplusItemMode === "emoticon" ? "selected" : ""}>表情</option>
                 <option value="event" ${state.cfg.surplusItemMode === "event" ? "selected" : ""}>活动物品</option>
@@ -389,24 +401,22 @@ import {
             </label>
             <label class="stch-community-only">
               <input id="stch-surplus-only-marketable" type="checkbox" ${state.cfg.surplusOnlyMarketable ? "checked" : ""}>
-              只看可出售物品
+              只看可出售
             </label>
             <label class="stch-community-only">
               <input id="stch-surplus-only-recommended" type="checkbox" ${state.cfg.surplusOnlyRecommended ? "checked" : ""}>
-              只看建议分解的物品
+              只看建议分解
             </label>
             ${priceControlsHtml("stch-surplus-sell-", "stch-surplus-sell-", true)}
             <label class="stch-community-only"><input id="stch-surplus-include-foil" type="checkbox" ${state.cfg.surplusIncludeFoil ? "checked" : ""}> 包含闪卡</label>
           </div>
           <div class="stch-scan-actions stch-surplus-action-row">
-            <div class="stch-btn" id="stch-surplus-scan-btn">开始检测</div>
-            <div class="stch-btn alt disabled" id="stch-surplus-stop-btn">停止</div>
-            <div class="stch-surplus-action-spacer"></div>
-            <div class="stch-btn alt disabled" id="stch-surplus-select-all-btn">全选</div>
-            <div class="stch-surplus-action-buttons">
-              <div class="stch-btn alt disabled stch-community-only" id="stch-surplus-collect-btn">收藏选中</div>
-              <div class="stch-btn alt disabled" id="stch-surplus-sell-btn">出售</div>
-              <div class="stch-btn stch-btn-danger disabled stch-community-only" id="stch-surplus-gem-btn">转化宝石</div>
+            <button type="button" class="stch-btn" id="stch-surplus-scan-btn">开始检测</button>
+            <div id="stch-surplus-action-buttons">
+              <button type="button" class="stch-btn alt" disabled id="stch-surplus-select-all-btn">全选</button>
+              <button type="button" class="stch-btn alt stch-community-only" disabled id="stch-surplus-collect-btn">收藏</button>
+              <button type="button" class="stch-btn alt" disabled id="stch-surplus-sell-btn">出售</button>
+              <button type="button" class="stch-btn stch-btn-danger stch-community-only" disabled id="stch-surplus-gem-btn">转化宝石</button>
             </div>
           </div>
           <div class="stch-surplus-mode-panel" id="stch-surplus-processing-panel">
@@ -428,9 +438,8 @@ import {
         <div class="stch-tab-content" id="stch-tab-collection">
           <div class="stch-scan-actions stch-collection-actions">
             <span class="stch-summary-text" id="stch-collection-summary" title="出售和分解时跳过收藏"></span>
-            <div class="stch-surplus-action-spacer"></div>
-            <div class="stch-btn alt disabled" id="stch-collection-select-all">全选</div>
-            <div class="stch-btn alt stch-btn-danger disabled" id="stch-collection-remove">移除选中</div>
+            <button type="button" class="stch-btn alt" disabled id="stch-collection-select-all">全选</button>
+            <button type="button" class="stch-btn alt stch-btn-danger" disabled id="stch-collection-remove">移除</button>
           </div>
           <div class="stch-status-text" id="stch-collection-status" style="display:none"></div>
           <div class="stch-game-list stch-collection-list" id="stch-collection-list"></div>
@@ -453,15 +462,8 @@ import {
             <span class="stch-settings-hint">当前使用：${currencyStatus}</span>
           </div>
           <div class="stch-toolbar">
-            <label><input id="stch-parallel-order-pricing" type="checkbox" ${state.cfg.parallelOrderPricingEnabled ? "checked" : ""}> 并发读取网页</label>
-            <label>并发数 <input id="stch-parallel-order-pricing-concurrency" class="stch-input" type="number" min="1" step="1" value="${state.cfg.parallelOrderPricingConcurrency}" style="width:55px"></label>
-          </div>
-          <div class="stch-toolbar">
-            <label><input id="stch-parallel-other-requests" type="checkbox" ${state.cfg.parallelOtherRequestsEnabled ? "checked" : ""}> 并发处理其他请求</label>
-            <label>并发数 <input id="stch-parallel-other-requests-concurrency" class="stch-input" type="number" min="1" step="1" value="${state.cfg.parallelOtherRequestsConcurrency}" style="width:55px"></label>
-          </div>
-          <div class="stch-toolbar stch-advanced-setting">
-            <label>价格概览请求间隔 <input id="stch-req-interval" class="stch-input" type="number" min="100" step="10" value="${state.cfg.requestInterval}" style="width:70px"> ms</label>
+            <label>网页并发 <input id="stch-parallel-order-pricing-concurrency" class="stch-input" type="number" min="1" value="${getHtmlRequestConcurrency(state.cfg)}"></label>
+            <label>其他并发 <input id="stch-parallel-other-requests-concurrency" class="stch-input" type="number" min="1" value="${getOtherRequestConcurrency(state.cfg)}"></label>
           </div>
           <div class="stch-toolbar">
             <label>
@@ -469,21 +471,18 @@ import {
               关闭侧栏
             </label>
           </div>
-          <div class="stch-advanced-setting" style="color:#fff;font-weight:bold;font-size:16px;margin:18px 0 4px;">购买价格</div>
-          <div class="stch-advanced-setting" style="border-bottom:1px solid #45556b;margin-bottom:12px;"></div>
+          <div class="stch-settings-section-title stch-advanced-setting">购买价格</div>
           <div class="stch-auto-strategy-settings stch-advanced-setting">
             ${automaticStrategySettingsHtml()}
             <div class="stch-auto-strategy-hint">买单集中在相邻价位时，最高价是墙顶，最低价是墙底。</div>
           </div>
-          <div class="stch-advanced-setting" style="color:#fff;font-weight:bold;font-size:16px;margin:18px 0 4px;">出售价格</div>
-          <div class="stch-advanced-setting" style="border-bottom:1px solid #45556b;margin-bottom:12px;"></div>
+          <div class="stch-settings-section-title stch-advanced-setting">出售价格</div>
           <div class="stch-auto-strategy-settings stch-advanced-setting">
             ${automaticStrategySettingsHtml(true)}
           </div>
-          <div style="color:#fff;font-weight:bold;font-size:16px;margin:18px 0 4px;">卡牌价格扫描</div>
-          <div style="border-bottom:1px solid #45556b;margin-bottom:12px;"></div>
+          <div class="stch-settings-section-title">卡牌价格扫描</div>
           <div class="stch-toolbar">
-            <label>订购缓存保留 <input id="stch-order-cache-days" class="stch-input" type="number" min="0" step="1" value="${state.cfg.orderCacheDays}" style="width:55px"> 天</label>
+            <label>订购缓存保留 <input id="stch-order-cache-days" class="stch-input" type="number" min="0" step="1" value="${state.cfg.orderCacheDays}"> 天</label>
             <label><input id="stch-early-price-prediction" type="checkbox" ${state.cfg.earlyPricePrediction ? "checked" : ""}> 跳过预计超出上限的卡组</label>
             <label title="扫描缺价、没有买单或下单时查价失败，按钱包币种的最低允许价出价">
               <input id="stch-minimum-price-fallback" type="checkbox" ${state.cfg.minimumPriceFallback ? "checked" : ""}>
@@ -495,41 +494,22 @@ import {
             <label><input id="stch-show-scan-completion-column" type="checkbox" ${state.cfg.showScanCompletionColumn ? "checked" : ""}> 显示单套补全价</label>
             <label><input id="stch-show-scan-sell-set-column" type="checkbox" ${state.cfg.showScanSellSetColumn ? "checked" : ""}> 显示单套在售价</label>
           </div>
-          <div style="color:#fff;font-weight:bold;font-size:16px;margin:18px 0 4px;">游戏黑名单</div>
-          <div style="border-bottom:1px solid #45556b;margin-bottom:12px;"></div>
-          <div class="stch-toolbar">
-            <label class="stch-primary-label">价格上限 ${currencySymbol} <input id="stch-settings-auto-bl-threshold" class="stch-input" type="number" min="0" step="0.5" value="${state.cfg.autoBlackThreshold}" style="width:70px"></label>
-            <label>有效期 <input id="stch-settings-blacklist-expiry-days" class="stch-input" type="number" min="1" step="1" value="${state.cfg.blacklistExpiryDays}" style="width:55px"> 天</label>
-            <label>
-              <input id="stch-settings-auto-bl-enabled" type="checkbox" ${state.cfg.autoBlackEnabled ? "checked" : ""}>
-              自动加入黑名单
-            </label>
-            <label><input id="stch-settings-early-prediction-auto-blacklist" type="checkbox" ${state.cfg.earlyPredictionAutoBlacklist ? "checked" : ""}> 预计超出上限也加入黑名单</label>
-          </div>
-          <div class="stch-advanced-setting" style="color:#fff;font-weight:bold;font-size:16px;margin:18px 0 4px;">徽章合成</div>
-          <div class="stch-advanced-setting" style="border-bottom:1px solid #45556b;margin-bottom:12px;"></div>
+          <div class="stch-settings-section-title stch-advanced-setting">徽章合成</div>
           <div class="stch-toolbar stch-advanced-setting">
-            <label>合成间隔 <input id="stch-craft-interval" class="stch-input" type="number" min="200" step="100" value="${state.cfg.craftInterval}" style="width:70px"> ms</label>
+            <label>合成间隔 <input id="stch-craft-interval" class="stch-input" type="number" min="200" step="100" value="${state.cfg.craftInterval}"> ms</label>
           </div>
-          <div style="color:#fff;font-weight:bold;font-size:16px;margin:18px 0 4px;">物品处理</div>
-          <div style="border-bottom:1px solid #45556b;margin-bottom:12px;"></div>
+          <div class="stch-settings-section-title">物品处理</div>
           <div class="stch-toolbar">
             <label><input id="stch-surplus-keep-max-level-cards" type="checkbox" ${state.cfg.surplusKeepMaxLevelCards ? "checked" : ""}> 保留满级卡牌</label>
-            <label>默认保留 <input id="stch-grind-reserve-copies" class="stch-input" type="number" min="0" step="1" value="${state.cfg.grindReserveCopies}" style="width:55px"> 份背景/表情</label>
+            <label>默认保留 <input id="stch-grind-reserve-copies" class="stch-input" type="number" min="0" step="1" value="${state.cfg.grindReserveCopies}"> 份背景/表情</label>
             <label>
               <input id="stch-grind-include-points-shop" type="checkbox" ${state.cfg.grindIncludePointsShopItems ? "checked" : ""}>
               优先保留点数商店物品
             </label>
           </div>
-                <details class="stch-help">
-                  <summary>使用说明</summary>
-                  <p>“补全”只买缺的卡，“购买”按整套买。点结果行的“购买”可在 Steam 核对价格和数量。勾选多组可批量下单。</p>
-                  <p>智能定价参考订单深度。提交前核对单价、数量和目标等级。</p>
-                </details>
               </div>
               <div class="stch-settings-panel" data-settings-panel="personalization">
                 <div class="stch-settings-section-title">标签颜色</div>
-                <div class="stch-settings-section-rule"></div>
                 <div class="stch-tab-color-settings">${tabColorSettingsHtml}</div>
                 <div class="stch-tab-color-help">留空恢复默认</div>
                 <div class="stch-footer-status" id="stch-personalization-status"></div>
@@ -539,11 +519,11 @@ import {
           <div class="stch-settings-page-actions">
             <label class="stch-advanced-toggle"><input id="stch-show-advanced-settings" type="checkbox" ${state.cfg.showAdvancedSettings ? "checked" : ""}> 显示高级设置</label>
             <span class="stch-footer-status" id="stch-settings-action-status"></span>
-            <div class="stch-btn alt" id="stch-settings-export-data">导出数据</div>
-            <div class="stch-btn alt" id="stch-settings-import-data">导入数据</div>
+            <button type="button" class="stch-btn alt" id="stch-settings-export-data">导出数据</button>
+            <button type="button" class="stch-btn alt" id="stch-settings-import-data">导入数据</button>
             <input id="stch-settings-import-file" type="file" accept="application/json,.json" hidden>
-            <div class="stch-btn alt" id="stch-settings-clear-cache">清除订购缓存</div>
-            <div class="stch-btn stch-btn-danger" id="stch-settings-reset">恢复默认设置</div>
+            <button type="button" class="stch-btn alt" id="stch-settings-clear-cache">清除订购缓存</button>
+            <button type="button" class="stch-btn stch-btn-danger" id="stch-settings-reset">恢复默认设置</button>
           </div>
         </div>
       </div>
@@ -552,10 +532,6 @@ import {
       </div>
     `;
     document.body.appendChild(modal);
-    const orderMode = modal.querySelector("#stch-buy-mode-label").cloneNode(true);
-    orderMode.removeAttribute("id");
-    orderMode.querySelector("select").id = "stch-order-buy-mode";
-    modal.querySelector("#stch-order-page-price-label").before(orderMode);
     const tabsContainer = modal.querySelector(".stch-tabs");
     state.cfg.tabOrder = applyTabOrder(tabsContainer, state.cfg.tabOrder);
     state.cfg.tabColors = applyTabColors(tabsContainer, state.cfg.tabColors);
@@ -577,12 +553,14 @@ import {
         inventoryApps = await loadInventoryApps();
         for (const app of inventoryApps) appSelect.add(new Option(app.name, app.appid));
         appSelect.value = state.processingApp?.appid || "753";
+        appSelect.title = state.processingApp?.name || "";
       } catch (error) {
         inventoryApps = null;
         surplusStatus.log(`读取库存应用失败: ${error.message}`, "warn");
       }
     }
     const applySurplusItemMode = () => {
+      appSelect.title = state.processingApp?.name || "";
       document.getElementById("stch-tab-surplus").classList.toggle("stch-market-items", !!state.processingApp);
       renderSurplusResults();
       renderGrindResults();
@@ -641,8 +619,14 @@ import {
       });
     });
 
-    document.getElementById("stch-scan-btn").addEventListener("click", startScan);
-    document.getElementById("stch-stop-btn").addEventListener("click", requestStop);
+    const bindTask = (id, start, stop) => {
+      const button = document.getElementById(id);
+      button.addEventListener("click", () => {
+        if (button.hasAttribute("data-idle")) stop();
+        else start();
+      });
+    };
+    bindTask("stch-scan-btn", startScan, requestStop);
     document.getElementById("stch-skip-btn").addEventListener("click", skipCurrentBadge);
     document.getElementById("stch-recalculate-btn").addEventListener("click", recalculateSelectedResults);
     document.getElementById("stch-submit-orders-btn").addEventListener("click", submitSelectedBuyOrders);
@@ -659,68 +643,56 @@ import {
       renderOrderResults();
     });
     initActiveBuyOrdersUi();
-    initPriceHistoryUi();
-    document.getElementById("stch-craft-scan-btn").addEventListener("click", startCraftScan);
-    document.getElementById("stch-craft-stop-btn").addEventListener("click", requestCraftStop);
+    bindTask("stch-craft-scan-btn", startCraftScan, requestCraftStop);
     document.getElementById("stch-craft-one-btn").addEventListener("click", () => setAllCraftCounts("one"));
     document.getElementById("stch-craft-max-btn").addEventListener("click", () => setAllCraftCounts("max"));
     document.getElementById("stch-craft-clear-btn").addEventListener("click", () => setAllCraftCounts("clear"));
     document.getElementById("stch-craft-submit-btn").addEventListener("click", submitCraftPlan);
     let processingBatchStopped = false;
-    document.getElementById("stch-surplus-scan-btn").addEventListener("click", async event => {
-      if (event.currentTarget.classList.contains("disabled")) return;
+    bindTask("stch-surplus-scan-btn", async () => {
       const mode = getProcessingMode();
       if (mode === "market") return startGrindScan();
       processingBatchStopped = false;
-      if (processingModeIncludesCards(mode) && processingModeIncludesDecorations(mode)) {
+      const cards = processingModeIncludesCards(mode);
+      const decorations = processingModeIncludesDecorations(mode);
+      const inventorySnapshot = cards && decorations ? {} : undefined;
+      if (inventorySnapshot) {
         state.grindResults = [];
         state.selectedGrindResults = new Set();
         state.grindGemPrice = null;
         renderGrindResults();
       }
-      const inventorySnapshot = processingModeIncludesCards(mode) && processingModeIncludesDecorations(mode)
-        ? {} : undefined;
-      if (processingModeIncludesCards(mode)) await startSurplusScan({ inventorySnapshot });
-      if (!processingBatchStopped && processingModeIncludesDecorations(mode)) {
-        await startGrindScan({ inventorySnapshot, preserveLog: processingModeIncludesCards(mode) });
-      }
-    });
-    document.getElementById("stch-surplus-stop-btn").addEventListener("click", event => {
-      if (event.currentTarget.classList.contains("disabled")) return;
+      if (cards) await startSurplusScan({ inventorySnapshot });
+      if (!processingBatchStopped && decorations) await startGrindScan({ inventorySnapshot, preserveLog: cards });
+    }, () => {
       processingBatchStopped = true;
       if (state.surplusScanning) requestSurplusStop();
       else if (state.grindScanning) requestGrindStop();
     });
-    document.getElementById("stch-surplus-select-all-btn").addEventListener("click", event => {
-      if (event.currentTarget.classList.contains("disabled")) return;
+    document.getElementById("stch-surplus-select-all-btn").addEventListener("click", () => {
       const list = document.getElementById("stch-processing-list");
       const select = !!list?.querySelector(".stch-inv-tile:not([aria-disabled]):not(.selected)");
       setAllVisibleSurplusSelection(select);
       setAllVisibleGrindSelection(select);
       updateAllActionStates();
     });
-    document.getElementById("stch-surplus-sell-btn").addEventListener("click", event => {
-      if (event.currentTarget.classList.contains("disabled")) return;
+    document.getElementById("stch-surplus-sell-btn").addEventListener("click", () => {
       submitSelectedProcessingSell();
       updateAllActionStates();
     });
-    document.getElementById("stch-surplus-collect-btn").addEventListener("click", event => {
-      if (event.currentTarget.classList.contains("disabled")) return;
+    document.getElementById("stch-surplus-collect-btn").addEventListener("click", () => {
       collectSelectedProcessingItems();
     });
-    document.getElementById("stch-surplus-gem-btn").addEventListener("click", event => {
-      if (event.currentTarget.classList.contains("disabled")) return;
+    document.getElementById("stch-surplus-gem-btn").addEventListener("click", () => {
       submitSelectedProcessingGems();
       updateAllActionStates();
     });
-    document.getElementById("stch-collection-select-all").addEventListener("click", event => {
-      if (event.currentTarget.classList.contains("disabled")) return;
+    document.getElementById("stch-collection-select-all").addEventListener("click", () => {
       const total = state.itemCollectionItems?.length || 0;
       const selected = state.selectedItemCollection?.size || 0;
       setAllItemCollectionSelection(!(total > 0 && selected === total));
     });
-    document.getElementById("stch-collection-remove").addEventListener("click", event => {
-      if (event.currentTarget.classList.contains("disabled")) return;
+    document.getElementById("stch-collection-remove").addEventListener("click", () => {
       removeSelectedCollectionItems();
     });
     applyScanModeTheme();
@@ -753,7 +725,6 @@ import {
       document.getElementById("stch-bl-appid").value = "";
       state.blLookupAppid = "";
       state.blLookupName = "";
-      updateBlRow();
       renderBlacklist();
     });
 
@@ -765,7 +736,6 @@ import {
       document.getElementById("stch-bl-appid").value = "";
       state.blLookupAppid = "";
       state.blLookupName = "";
-      updateBlRow();
       renderBlacklist();
     });
 
@@ -778,7 +748,6 @@ import {
       if (allCbs.length === 0) return;
       const result = removeBlacklistEntries(allCbs.map(cb => cb.dataset.appid));
       if (!result.ok) return;
-      updateBlRow();
       renderBlacklist();
     });
 
@@ -791,7 +760,6 @@ import {
       if (allCbs.length === 0) return;
       const result = setBlacklistEntriesFixed(allCbs.map(cb => cb.dataset.appid), true);
       if (!result.ok) return;
-      updateBlRow();
       renderBlacklist();
     });
 
@@ -804,7 +772,6 @@ import {
       if (allCbs.length === 0) return;
       const result = setBlacklistEntriesFixed(allCbs.map(cb => cb.dataset.appid), false);
       if (!result.ok) return;
-      updateBlRow();
       renderBlacklist();
     });
 

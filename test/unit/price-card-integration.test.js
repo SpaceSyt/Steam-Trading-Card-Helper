@@ -23,11 +23,6 @@ import {
   loadMarketCache,
 } from "../../src/services/market-cache.js";
 import {
-  MARKET_HISTORY_STORAGE_KEY,
-  loadMarketHistory,
-  selectMarketHistoryRecords,
-} from "../../src/services/market-history.js";
-import {
   MARKET_DATA_SCHEMA_VERSION,
   MARKET_DATA_SOURCES,
 } from "../../src/services/market-data.js";
@@ -393,28 +388,16 @@ test("priceCard follows the active CNY/USD context and keeps their cached record
     observedAt: usdObservedAt,
   });
 
-  assert.equal(gmWrites.length, 4);
+  assert.equal(gmWrites.length, 2);
   assert.equal(gmWrites.filter(write => write.key === MARKET_CACHE_STORAGE_KEY).length, 2);
-  assert.equal(gmWrites.filter(write => write.key === MARKET_HISTORY_STORAGE_KEY).length, 2);
   assert.equal(persistenceResults.length, 2);
-  assert.ok(persistenceResults.every(result => result.history?.saved === true));
+  assert.ok(persistenceResults.every(result => result.saved === true));
   const loaded = loadMarketCache({ getValue: gmGetValue });
   assert.equal(loaded.ok, true);
   assert.equal(loaded.envelope.records.length, 2);
   assert.deepEqual(findMarketCache(loaded.envelope, cnyRecord), cnyRecord);
   assert.deepEqual(findMarketCache(loaded.envelope, usdRecord), usdRecord);
   assert.equal(findMarketCache(loaded.envelope, { ...cnyRecord, currencyId: 1 }).lowestSellMinor, 3);
-
-  const history = loadMarketHistory({ getValue: gmGetValue });
-  assert.equal(history.ok, true);
-  assert.deepEqual(
-    selectMarketHistoryRecords(history.envelope, cnyRecord, { ttlMs: Infinity }),
-    [cnyRecord]
-  );
-  assert.deepEqual(
-    selectMarketHistoryRecords(history.envelope, usdRecord, { ttlMs: Infinity }),
-    [usdRecord]
-  );
 });
 
 test("priceCard preserves a successful response with no price data", async () => {
@@ -448,7 +431,6 @@ test("priceCard preserves a successful response with no price data", async () =>
   const loaded = loadMarketCache();
   assert.equal(loaded.ok, true);
   assert.deepEqual(findMarketCache(loaded.envelope, record), record);
-  assert.equal(gmStore.has(MARKET_HISTORY_STORAGE_KEY), false);
 });
 
 test("priceCard distinguishes HTTP, network, malformed JSON, and endpoint failures", async () => {
@@ -554,9 +536,9 @@ test("structured price results keep failed cards incomplete instead of inventing
   assert.equal(displayedAggregate, null);
 });
 
-test("priceCard reports a history persistence failure without overwriting corrupt data", async () => {
-  const corruptHistory = "{not-json";
-  gmStore.set(MARKET_HISTORY_STORAGE_KEY, corruptHistory);
+test("priceCard reports a cache persistence failure without overwriting corrupt data", async () => {
+  const corruptCache = "{not-json";
+  gmStore.set(MARKET_CACHE_STORAGE_KEY, corruptCache);
   const queue = new FakeRequestQueue({
     23: {
       success: true,
@@ -580,10 +562,9 @@ test("priceCard reports a history persistence failure without overwriting corrup
   }
 
   assert.equal(result.lowestSellCents, 32);
-  assert.equal(persistence.cache.saved, true);
-  assert.equal(persistence.history.ok, false);
-  assert.equal(persistence.history.saved, false);
-  assert.equal(gmStore.get(MARKET_HISTORY_STORAGE_KEY), corruptHistory);
+  assert.equal(persistence.ok, false);
+  assert.equal(persistence.saved, false);
+  assert.equal(gmStore.get(MARKET_CACHE_STORAGE_KEY), corruptCache);
 });
 
 test("priceCard can defer persistence for a batch caller without changing its result", async () => {
@@ -605,7 +586,6 @@ test("priceCard can defer persistence for a batch caller without changing its re
   assert.equal(result.record.observedAt, observedAt);
   assert.equal(gmWrites.length, 0);
   assert.equal(gmStore.has(MARKET_CACHE_STORAGE_KEY), false);
-  assert.equal(gmStore.has(MARKET_HISTORY_STORAGE_KEY), false);
 });
 
 test("an HKD page context sends currency 29 instead of the configured CNY fallback", async () => {
@@ -683,7 +663,7 @@ test("scan pricing rejects incomplete, future, unrelated and mismatched observat
   for (const diff of [
     { currencyId: 1 }, { currencyCode: "USD" }, { appid: "570" }, { marketHashName: MARKET_HASH_NAME + " (Foil)" },
     { volume: null }, { medianMinor: null }, { lowestSellMinor: null }, { observedAt: observedAt + 1 },
-    { source: MARKET_DATA_SOURCES.PRICE_HISTORY },
+    { source: MARKET_DATA_SOURCES.LISTING_ORDERBOOK },
   ]) {
     gmStore.set(MARKET_CACHE_STORAGE_KEY, JSON.stringify({ schemaVersion: 1, records: [{ ...cached, ...diff }] }));
     const queue = badgePriceQueue({ eCurrency: 23, amtMinSellOrder: 32 });

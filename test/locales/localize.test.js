@@ -43,12 +43,13 @@ test("lost or reordered placeholders fail the build", () => {
 });
 
 test("English labels fit existing controls and inline totals retain word spacing", () => {
-  const source = 'const result = `<span>共<b>${count}</b>件</span><select id="stch-buy-mode" style="width:110px"><option>购买单套</option></select>`;';
+  const source = 'const result = `<span>共<b>${count}</b>件</span><select id="stch-craft-mode" style="width:100px"><option>购买单套</option></select>`;';
   const values = { "共": "Total", "件": "items", "购买单套": "Buy one set" };
   const translated = localizeSource(source, { translate: key => values[key] });
-  assert.equal(Function("count", translated + "return result;")(2), '<span>Total <b>2</b> items</span><select id="stch-buy-mode" style="width:180px"><option>Buy one set</option></select>');
+  assert.equal(Function("count", translated + "return result;")(2), '<span>Total <b>2</b> items</span><select id="stch-craft-mode" style="width:160px"><option>Buy one set</option></select>');
   const css = localizeStyles(readFileSync(new URL("../../src/ui/style.css", import.meta.url), "utf8"));
-  assert.match(css, /grid-template-columns: 100px auto auto auto/);
+  assert.match(css, /--wide: 168px/);
+  assert.match(css, /stch-auto-strategy-name \{ width: 100px/);
   assert.match(css, /stch-auto-wall-anchor \{ width: 152px/);
 });
 

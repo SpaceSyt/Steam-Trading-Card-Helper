@@ -51,7 +51,6 @@
     configVersion: CONFIG_SCHEMA_VERSION,
     currencyId: null,
     threshold: 5,
-    requestInterval: 330,
     showAdvancedSettings: false,
     sidebarDisabled: false,
     includeDrops: false,

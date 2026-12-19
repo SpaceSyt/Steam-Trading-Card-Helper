@@ -51,7 +51,7 @@ test("card summary describes the remaining copies and current selection", t => {
   assert.equal(text([item]), "共 1 个徽章 · 1 种卡牌 · 多余 12 张可出售");
   state.selectedSurplusResults.add(key);
   item.marketableCount = 11;
-  assert.equal(text([item, processed]), "共 1 个徽章 · 2 种卡牌 · 多余 12 张 · 1 张不可出售 · 已选择 1 项");
+  assert.equal(text([item, processed]), "共 1 个徽章 · 2 种卡牌 · 多余 12 张 · 1 张不可出售 · 已选 1 项");
   item.marketableCount = 0;
   assert.match(text([item]), /多余 12 张不可出售/);
   assert.equal(text([processed]), "共 1 个徽章 · 1 种卡牌 · 已处理 3 张");

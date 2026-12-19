@@ -6,7 +6,7 @@ import { RequestQueue } from "../request/queue.js";
 import { fetchItemTypeGemValue } from "../services/inventory.js";
 import { readInventoryPages } from "../services/inventory-pages.js";
 
-import { formatInt, formatMoney } from "../utils/format.js";
+import { formatInt, formatMoney, selectionText } from "../utils/format.js";
 
 import { getSteamId } from "../utils/steam.js";
 
@@ -326,7 +326,7 @@ const { log: grindLog, setStatus: setGrindStatus, setProgress: setGrindProgress,
       : "暂无宝石袋价格";
     summary.innerHTML =
       `显示 <b>${visible.length}</b> 种 / <b>${visibleQuantity}</b> 件` +
-      (selectedCount ? ` · 已选择 <b>${selectedCount}</b> 项` : "") +
+      selectionText(selectedCount, " · ") +
       (state.processingApp ? "" : ` · 建议分解 <b>${recommendedQuantity}</b> 件 · <b>${formatInt(recommendedGems)}</b> 宝石 · ${priceText}`);
     syncProcessingView();
   }
@@ -422,7 +422,6 @@ const { log: grindLog, setStatus: setGrindStatus, setProgress: setGrindProgress,
 
     const cfg = state.cfg;
     const createQueue = () => new RequestQueue(
-      cfg.requestInterval,
       state,
       setGrindStatus,
       grindLog,
