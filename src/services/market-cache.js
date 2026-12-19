@@ -124,8 +124,10 @@ function indexMarketRecords(records) {
   return new Map(records.map(record => [getNormalizedMarketCacheKey(record), record]));
 }
 
-function mergeMarketRecord(byKey, record, options) {
+function mergeMarketRecord(byKey, record, options, limit = Infinity) {
   const { key, normalized } = normalizeMarketCacheUpsertRecord(record);
+  // New keys can be trimmed together. A repeated key may have been evicted and must re-enter at the end.
+  if (byKey.size > limit && byKey.has(key)) trimMarketRecords(byKey, limit);
   const previous = byKey.get(key);
   if (!previous || options.preferNewest === false || previous.observedAt <= normalized.observedAt) {
     byKey.set(key, normalized);
@@ -207,7 +209,7 @@ function trimMarketRecords(byKey, limit) {
     return;
   }
   const oldest = [...byKey].sort((a, b) => a[1].observedAt - b[1].observedAt);
-  for (const [key] of oldest.slice(0, byKey.size - limit)) byKey.delete(key);
+  for (let i = 0; byKey.size > limit; i++) byKey.delete(oldest[i][0]);
 }
 
 /** Apply TTL and maximum-entry eviction while preserving retained record order. */
@@ -264,7 +266,7 @@ export function upsertManyStoredMarketCache(records, options = {}) {
       .sort((a, b) => a[1].observedAt - b[1].observedAt).values();
   }
   for (let index = 0; index < records.length; index++) {
-    const key = mergeMarketRecord(byKey, records[index], options);
+    const key = mergeMarketRecord(byKey, records[index], options, index ? limit : Infinity);
     if (index === 0) {
       // A fresh first observation can renew an expired entry in its original position.
       for (const [existingKey, entry] of byKey) {
@@ -278,8 +280,10 @@ export function upsertManyStoredMarketCache(records, options = {}) {
       if (!entry) oldest = null;
       else if (byKey.get(entry[0]) === entry[1]) byKey.delete(entry[0]);
     }
-    trimMarketRecords(byKey, limit);
+    // Bound temporary growth on scans much larger than the saved cache.
+    if (byKey.size >= limit + 1024) trimMarketRecords(byKey, limit);
   }
+  trimMarketRecords(byKey, limit);
   const updated = { ...loaded.envelope, records: [...byKey.values()] };
   const saved = saveObservationStore("cache", loaded.storageKey, resolveGMSetValue(options.setValue), updated);
   return { ...saved, saved: saved.ok };

@@ -24,14 +24,12 @@ function firstDefined(...values) {
   return values.find(value => value !== undefined && value !== null);
 }
 
-function readField(input, defaults, names) {
-  for (const name of names) {
-    if (isObject(input) && hasOwn(input, name)) return input[name];
-  }
-  for (const name of names) {
-    if (isObject(defaults) && hasOwn(defaults, name)) return defaults[name];
-  }
-  return undefined;
+function readField(input, defaults, name, ...aliases) {
+  if (hasOwn(input, name)) return input[name];
+  for (const alias of aliases) if (hasOwn(input, alias)) return input[alias];
+  if (!isObject(defaults)) return;
+  if (hasOwn(defaults, name)) return defaults[name];
+  for (const alias of aliases) if (hasOwn(defaults, alias)) return defaults[alias];
 }
 
 function normalizeRequiredString(value) {
@@ -72,11 +70,12 @@ export function normalizeObservedAt(value) {
 }
 
 function normalizeWholeNumber(value) {
+  if (value == null) return null;
   if (typeof value === "number") {
     return Number.isSafeInteger(value) && value >= 0 ? value : null;
   }
 
-  const text = String(value ?? "").trim();
+  const text = String(value).trim();
   if (!text || text.includes("-")) return null;
   const normalized = text.replace(/[\s\u00a0,.'’]/g, "");
   if (!/^\d+$/.test(normalized)) return null;
@@ -198,37 +197,25 @@ function adapterIdentity(payload, context, source, overrides = {}) {
  * Return the canonical market record shape. The function is deliberately pure:
  * callers that need a current timestamp must pass one or use an endpoint adapter.
  */
-export function normalizeMarketRecord(input, defaults = {}) {
+export function normalizeMarketRecord(input, defaults) {
   if (!isObject(input)) return null;
 
-  const appid = normalizeRequiredString(readField(input, defaults, ["appid", "app_id"]));
-  const marketHashName = normalizeRequiredString(readField(
-    input,
-    defaults,
-    ["marketHashName", "market_hash_name"]
-  ));
-  const source = normalizeRequiredString(readField(input, defaults, ["source"]));
+  const appid = normalizeRequiredString(readField(input, defaults, "appid", "app_id"));
+  const marketHashName = normalizeRequiredString(readField(input, defaults, "marketHashName", "market_hash_name"));
+  const source = normalizeRequiredString(readField(input, defaults, "source"));
   if (!appid || !marketHashName || !source) return null;
 
   return {
     schemaVersion: MARKET_DATA_SCHEMA_VERSION,
     appid,
     marketHashName,
-    currencyId: normalizeCurrencyId(readField(input, defaults, ["currencyId", "currency"])),
-    currencyCode: normalizeCurrencyCode(readField(input, defaults, ["currencyCode", "currency_code"])),
-    lowestSellMinor: normalizeMinorAmount(readField(
-      input,
-      defaults,
-      ["lowestSellMinor", "lowestSellCents"]
-    )),
-    medianMinor: normalizeMinorAmount(readField(input, defaults, ["medianMinor", "medianCents"])),
-    highestBuyMinor: normalizeMinorAmount(readField(
-      input,
-      defaults,
-      ["highestBuyMinor", "highestBuyCents"]
-    )),
-    volume: normalizeMarketVolume(readField(input, defaults, ["volume"])),
-    observedAt: normalizeObservedAt(readField(input, defaults, ["observedAt", "cachedAt", "timestamp"])),
+    currencyId: normalizeCurrencyId(readField(input, defaults, "currencyId", "currency")),
+    currencyCode: normalizeCurrencyCode(readField(input, defaults, "currencyCode", "currency_code")),
+    lowestSellMinor: normalizeMinorAmount(readField(input, defaults, "lowestSellMinor", "lowestSellCents")),
+    medianMinor: normalizeMinorAmount(readField(input, defaults, "medianMinor", "medianCents")),
+    highestBuyMinor: normalizeMinorAmount(readField(input, defaults, "highestBuyMinor", "highestBuyCents")),
+    volume: normalizeMarketVolume(readField(input, defaults, "volume")),
+    observedAt: normalizeObservedAt(readField(input, defaults, "observedAt", "cachedAt", "timestamp")),
     source,
   };
 }

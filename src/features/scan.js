@@ -9,7 +9,7 @@ import { getProfileUrl } from "../utils/steam.js";
 
 import { RequestQueue } from "../request/queue.js";
 
-import { createSetPriceLookup, isScanQuoteFresh } from "../services/badge-prices.js";
+import { createSetPriceLookup, isScanQuoteFresh, matchesSetQuote } from "../services/badge-prices.js";
 import { scanBadgePages } from "../services/badge-pages.js";
 
 import { parseGameCardsHtml } from "../parsers/gamecards.js";
@@ -291,9 +291,7 @@ const { log, setStatus, setProgress, hideProgress } = scanStatus;
           log(`[${b.appid}] ${info.gameName} ${scanModeLabel} Lv${info.level}/${info.targetLevel} 缺 ${info.need}/${info.totalInSet} 张，正在查价…`);
 
           const quote = candidate.quote;
-          const confirmed = quote && isScanQuoteFresh(quote.time) && !state.cfg.autoBlackEnabled && quote.total <= getThresholdCents()
-            && info.cards.length === quote.cards.size && info.cards.every(card => quote.cards.has(card.marketHashName))
-            && new Set(info.cards.map(card => card.marketHashName)).size === quote.cards.size;
+          const confirmed = !state.cfg.autoBlackEnabled && matchesSetQuote(quote, info) && quote.total <= getThresholdCents();
 
           let setCostCents = 0;
           let fullSetCostCents = 0;
@@ -319,7 +317,8 @@ const { log, setStatus, setProgress, hideProgress } = scanStatus;
               return;
             }
 
-            const pk = await scanPrice(card.marketHashName, cardQueue, !state.cfg.autoBlackEnabled, confirmed ? quote : undefined);
+            const reuse = !state.cfg.autoBlackEnabled;
+            const pk = await scanPrice(card.marketHashName, cardQueue, reuse, reuse && confirmed ? quote : undefined);
             if (isCancelled()) return;
             const appliedPrice = applyPriceCardResult(card, pk, info.currencyId);
             if (appliedPrice.outcome === PRICE_CARD_OUTCOMES.ERROR) {

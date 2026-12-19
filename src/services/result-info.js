@@ -11,9 +11,10 @@ import {
   PRICE_CARD_ERROR_KINDS,
   PRICE_CARD_OUTCOMES,
   applyPriceCardResult,
-  priceBadgeCard,
+  createScanPricer,
 } from "../parsers/price.js";
 
+import { matchesSetQuote } from "./badge-prices.js";
 import { persistMarketObservations } from "./market-observations.js";
 import { getHtmlRequestConcurrency, runWithConcurrency } from "../utils/concurrency.js";
 
@@ -50,13 +51,14 @@ import { getHtmlRequestConcurrency, runWithConcurrency } from "../utils/concurre
     return state.selectedOrderResults.size ? state.orderResults.filter(info => state.selectedOrderResults.has(getResultKey(info))) : [];
   }
 
-  export async function refreshResultInfo(existing, queue, observations) {
+  export async function refreshResultInfo(existing, queue, price, pendingQuote) {
     const profileUrl = getProfileUrl();
     if (!profileUrl) throw new Error("未找到个人资料地址");
 
-    const res = await queue.fetch(
-      getGameCardsUrl(profileUrl, existing.appid, existing, { language: "english" })
-    );
+    const [res, quote] = await Promise.all([
+      queue.fetch(getGameCardsUrl(profileUrl, existing.appid, existing, { language: "english" })),
+      pendingQuote,
+    ]);
     if (!res?.text?.includes("badge_card_set_card")) {
       throw new Error("未找到卡牌套组");
     }
@@ -70,7 +72,9 @@ import { getHtmlRequestConcurrency, runWithConcurrency } from "../utils/concurre
     let setCostCents = 0;
     let fullSetCostCents = 0;
     let noPriceDataCount = 0;
-    const marketRecords = observations || [];
+    const marketRecords = price ? null : [];
+    price ??= createScanPricer(marketRecords);
+    const validatedQuote = matchesSetQuote(quote, info) ? quote : undefined;
     let failedPriceCount = 0;
 
     try {
@@ -91,8 +95,7 @@ import { getHtmlRequestConcurrency, runWithConcurrency } from "../utils/concurre
           failedPriceCount++;
           return;
         }
-        const pk = await priceBadgeCard(card.marketHashName, queue);
-        if (pk?.record) marketRecords.push(pk.record);
+        const pk = await price(card.marketHashName, queue, false, validatedQuote);
         const appliedPrice = applyPriceCardResult(card, pk, info.currencyId);
         if (appliedPrice.outcome === PRICE_CARD_OUTCOMES.ERROR) {
           failedPriceCount++;
@@ -112,7 +115,7 @@ import { getHtmlRequestConcurrency, runWithConcurrency } from "../utils/concurre
         }
       );
     } finally {
-      if (!observations) persistMarketObservations(marketRecords);
+      if (marketRecords) persistMarketObservations(marketRecords);
     }
 
     info.noPriceDataCount = noPriceDataCount;

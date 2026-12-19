@@ -10,6 +10,12 @@ export function isScanQuoteFresh(time) {
   return age >= 0 && age < SCAN_QUOTE_TTL;
 }
 
+export function matchesSetQuote(quote, info) {
+  return quote && quote.currencyId === info.currencyId && isScanQuoteFresh(quote.time)
+    && info.cards.length === quote.cards.size && info.cards.every(card => quote.cards.has(card.marketHashName))
+    && new Set(info.cards.map(card => card.marketHashName)).size === quote.cards.size;
+}
+
 export async function searchMarketItems(query, queue) {
   const params = new URLSearchParams({ q: "Search", qp: JSON.stringify([query]) });
   const { data } = await queue.fetch("https://steamcommunity.com/market/actions?" + params, {
@@ -66,7 +72,7 @@ async function searchSets(batch, currency, queue) {
 }
 
 // Keep at most one window of searches ahead of the current badge.
-export function createSetPriceLookup(badges, currency, queue, concurrency, eligible) {
+export function createSetPriceLookup(badges, currency, queue, concurrency, eligible = () => true) {
   let end = 0;
   let disabled = false;
   const pending = new Map();
@@ -80,7 +86,7 @@ export function createSetPriceLookup(badges, currency, queue, concurrency, eligi
         while (end < badges.length) {
           const b = badges[end];
           if (b.totalInSet > 0 && b.totalInSet <= PAGE_SIZE && eligible(b)) {
-            if (count + b.totalInSet > PAGE_SIZE) break;
+            if (count + b.totalInSet > PAGE_SIZE || (batch.length && b.isFoil !== batch[0].isFoil)) break;
             count += b.totalInSet;
             batch.push(b);
           }

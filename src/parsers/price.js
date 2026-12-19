@@ -178,8 +178,8 @@ export function createScanPricer(observations) {
   let historyAvailable = true;
   return async (name, queue, reuse = true, quote) => {
     const currency = getActiveCurrencyContext();
-    if (reuse && currency?.verified) {
-      if (!prices) {
+    if ((reuse || quote) && currency?.verified) {
+      if (reuse && !prices) {
         prices = new Map();
         const cache = loadMarketCache();
         const cutoff = Date.now() - SCAN_QUOTE_TTL;
@@ -192,7 +192,7 @@ export function createScanPricer(observations) {
         }
       }
       const ask = quote?.currencyId === currency.currencyId && isScanQuoteFresh(quote.time) && quote.cards.get(name);
-      const record = prices.get(name);
+      const record = reuse && prices.get(name);
       if (record && record.currencyId === currency.currencyId && record.currencyCode === currency.code
         && record.lowestSellMinor > 0 && record.volume != null && (record.volume === 0 || record.medianMinor > 0)
         && (!ask || record.lowestSellMinor === ask) && isScanQuoteFresh(record.observedAt)) {

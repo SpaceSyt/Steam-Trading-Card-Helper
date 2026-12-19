@@ -6,6 +6,7 @@ import {
   MARKET_DATA_SCHEMA_VERSION,
   MARKET_DATA_SOURCES,
   fromLegacyPriceResult,
+  normalizeMarketRecord,
   normalizeListingPage,
   normalizeListingOrderbook,
   normalizePriceOverview,
@@ -23,6 +24,20 @@ const baseContext = Object.freeze({
   marketHashName: "570-Test Synthetic Card",
   observedAt: 1_720_000_000_000,
   minorDigits: 2,
+});
+
+test("market fields prefer explicit values, then local aliases, then defaults", () => {
+  const record = normalizeMarketRecord({
+    app_id: 753, market_hash_name: "Card", source: MARKET_DATA_SOURCES.SEARCH_HISTORY,
+    highestBuyMinor: null, highestBuyCents: 50, medianCents: 20, timestamp: 123, volume: 0,
+  }, {
+    appid: 440, medianMinor: 30, observedAt: 456, currency: 23, currency_code: "CNY", volume: 5,
+  });
+  assert.deepEqual(record, {
+    schemaVersion: MARKET_DATA_SCHEMA_VERSION, appid: "753", marketHashName: "Card",
+    source: MARKET_DATA_SOURCES.SEARCH_HISTORY, currencyId: 23, currencyCode: "CNY",
+    highestBuyMinor: null, lowestSellMinor: null, medianMinor: 20, volume: 0, observedAt: 123,
+  });
 });
 
 test("priceoverview produces canonical CNY, USD, and HKD records in minor units", async () => {

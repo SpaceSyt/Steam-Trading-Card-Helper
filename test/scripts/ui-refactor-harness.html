@@ -293,6 +293,41 @@
       const saved = JSON.parse(store.get("stch_order_cache")).partitions[23].items.find(eventCard);
       assert(saved.targetLevel === 2 && saved.level5CostCents === 62, "Target not cached");
     });
+    let searches = 0, histories = 0, listings = 0;
+    window.fetch = async url => {
+      const { pathname, searchParams } = new URL(url);
+      if (searchParams.get("q") === "Search") {
+        searches++;
+        const [{ filters }] = JSON.parse(searchParams.get("qp"));
+        const foil = filters.cardborder[0] === "cardborder_1";
+        const results = filters.Game.map(game => {
+          const id = game.slice(4);
+          const strHash = id + (id === "999002" ? "-Wrong" : foil ? "-A (Foil)" : "-A");
+          return { strHash, cSellOrders: 1, eCurrency: 23, strMinSellSubtotal: foil ? "¥1.00" : "¥0.30",
+            asset_description: { appid: 753, commodity: true, market_hash_name: strHash } };
+        });
+        return Response.json({ data: { start: 0, eResult: 1, total_count: results.length, results } });
+      }
+      if (searchParams.get("q") === "QueryPriceHistory") {
+        histories++;
+        return Response.json({ data: { ecurrency: 23, prices: [
+          { time: Math.floor(Date.now() / 1000), price_median: 0.35, purchases: 7 },
+        ] } });
+      }
+      if (pathname.startsWith("/market/listings/")) listings++;
+      return manualFetch(url);
+    };
+    await recalculateSelectedOrderResults();
+    await recalculateSelectedOrderResults();
+    check("bulk refresh separates foil asks, reloads sales and falls back on card name mismatch", () => {
+      assert(searches >= 4 && histories === 4 && listings === 2, "Unexpected refresh requests");
+      const saved = JSON.parse(store.get("stch_order_cache")).partitions[23].items;
+      const regular = saved.find(eventCard);
+      const foil = saved.find(item => item.appid === "5612210" && item.isFoil);
+      assert(regular.fullSetCostCents === 30 && foil.fullSetCostCents === 100, "Mixed card borders");
+      assert(regular.targetLevel === 2 && regular.minVolume === 7 && regular.cards[0].medianCents === 35, "Stale history or target");
+      assert(saved.find(item => item.appid === "999002").fullSetCostCents === 30, "Missing fallback");
+    });
     window.fetch = guardFetch;
     window.g_rgAppContextData = { 440: { appid: 440, name: "Team Fortress 2", rgContexts: {} } };
     document.querySelector(".stch-tab[data-tab='surplus']").click();
