@@ -1,6 +1,25 @@
 # Steam 卡牌市场只读接口
 
-2026-12-18 在 Steam 社区市场做的匿名请求测试。以下是网页使用的接口，字段和可用性可能变化。实测价格以美元为主，人民币格式另用模拟响应验证。复测只需要公开商品名，无需提供 Cookie、登录令牌或钱包信息。
+以下接口由 Steam 社区市场网页使用，字段和可用性可能变化。接口示例基于 2026-12-18 的匿名测试，实测价格以美元为主，人民币格式另用模拟响应验证。复测登录态时可直接使用已登录的 Steam 社区页面，无需导出 Cookie、登录令牌或钱包信息。
+
+## 请求速率建议
+
+根据 2026-12-19 的分组测试，批量读取时建议从 **每隔 200 ms 发起一次请求** 开始。下表给出客户端调度建议。Steam 的实际限额、恢复时间和不同接口是否共享额度仍未确定。
+
+| 接口 | 用途 | 登录后建议 | 未登录时的表现 |
+| --- | --- | --- | --- |
+| `/market/priceoverview/` | 市场报价 | 同一页面共用每分钟 20 次额度 | 未单独验证 |
+| `Search` | 批量查询最低卖价 | 不另设每分钟上限 | 可用，也遇到过 429 |
+| `QueryPriceHistory`（完整或 Range） | 单卡成交历史 | 不另设每分钟上限 | 两种方式均可用 |
+| `/market/orderbook` 的 `Load` | 最高买价和订单深度 | 不另设每分钟上限 | 可用 |
+| `QueryDescription` | 物品描述 | 不另设每分钟上限 | 连续查询时遇到 429 |
+| `QueryRecentSales` | 全市场最近成交 | 不另设每分钟上限 | 可用 |
+| `/market/listings/` | 商品页 | 不另设每分钟上限 | 可用 |
+| `/market/pricehistory/` | 旧版成交历史 | 不另设每分钟上限 | 可能首个请求就返回 429，优先用 `QueryPriceHistory` |
+
+未另设上限的接口在登录后的短时测试中没有触发限流。持续扫描或混合调用时仍需控制发送频率。完整和 Range 请求使用同一个 `QueryPriceHistory` 接口，调度时应一起计数。
+
+收到 HTTP 429 后，暂停该组请求。若响应中有 `Retry-After`，按指定时间等待。复测可使用[接口测速脚本](scripts/rate-limit-probe.user.js)，同时暂停其他市场扫描。
 
 ## 扫描时怎么选
 
@@ -77,7 +96,8 @@ console.log(partial.status, partial.headers.get("content-type"), await partial.t
 | /market/actions，QueryRecentSales | 空参数数组实测得到 50 条市场最近成交，无法据此计算指定卡组的 24 小时总量。 |
 | /market/actions，SearchDescriptions | 直接套用上述 Game 筛选时 HTTP 200，但 eResult 为 8，未得到可用成交记录。 |
 | /market/priceoverview/ | 参数 appid、currency、market_hash_name。可取最低价、近期中位价和成交量。重复传两个名称仍只得到一个对象。脚本对这条回退路径共用每分钟 20 次额度。 |
-| /market/pricehistory/、/market/search/render/、/market/itemordershistogram | 旧历史地址匿名实测 HTTP 400，后两者的样本请求为 HTTP 404。不能据此断定所有登录状态都不可用。 |
+| /market/pricehistory/ | 旧版成交历史登录后可用。匿名请求曾返回 HTTP 400 或 429。 |
+| /market/search/render/、/market/itemordershistogram | 旧版搜索在登录和匿名测试中均返回 HTTP 404。旧版订单图表只验证了匿名请求，返回 HTTP 404。 |
 | /market/multibuy | 匿名访问跳转登录页。未验证登录后是否提供可用的批量历史。 |
 | [Steamworks ISteamEconomy](https://partner.steamgames.com/doc/webapi/ISteamEconomy?l=english#GetMarketPrices) | GetMarketPrices 要求发行商密钥并限服务端使用。GetAssetPrices 也需要密钥，公开文档未说明可取社区逐卡成交历史。 |
 | [SteamApis App Price List](https://docs.steamapis.com/items/app-list) | 第三方文档列出 753 的批量价格文件。需要 API 密钥，近期统计窗口随套餐变化，下载涉及重定向和跨域限制。未接入或验证其数据。 |
