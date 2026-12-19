@@ -423,15 +423,17 @@ export function clearOrderCache(expected) {
 export function pruneOrderCache(shouldPersist = false) {
   const previous = state.orderResults;
   const before = previous.length;
-  const fresh = previous
-    .map(item => normalizedOrderResults.has(item)
+  let fresh;
+  for (let i = 0; i < before; i++) {
+    const item = previous[i];
+    const row = normalizedOrderResults.has(item)
       ? item
-      : normalizeOrderResult(item, item?.cachedAt, getActiveOrderCurrencyId()))
-    .filter(Boolean)
-    .filter(isOrderCacheFresh);
-  if (fresh.length !== before || fresh.some((item, index) => item !== previous[index])) {
-    retainRows(fresh);
+      : normalizeOrderResult(item, item?.cachedAt, getActiveOrderCurrencyId());
+    const keep = row && isOrderCacheFresh(row);
+    if (!fresh && (!keep || row !== item)) fresh = previous.slice(0, i);
+    if (fresh && keep) fresh.push(row);
   }
+  if (fresh) retainRows(fresh);
   if (shouldPersist && state.orderResults.length !== before) {
     const id = getActiveOrderCurrencyId();
     if (id) maintainCache(raw => {

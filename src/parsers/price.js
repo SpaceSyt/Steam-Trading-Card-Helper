@@ -14,7 +14,7 @@ import {
 } from "../services/market-data.js";
 import { persistMarketObservations } from "../services/market-observations.js";
 import { loadMarketCache } from "../services/market-cache.js";
-import { fetchCardHistory, isScanQuoteFresh } from "../services/badge-prices.js";
+import { fetchCardHistory, isScanQuoteFresh, SCAN_QUOTE_TTL } from "../services/badge-prices.js";
 import { fetchMarketListing } from "./market-listing.js";
 
 export const PRICE_CARD_OUTCOMES = Object.freeze({
@@ -182,9 +182,10 @@ export function createScanPricer(observations) {
       if (!prices) {
         prices = new Map();
         const cache = loadMarketCache();
+        const cutoff = Date.now() - SCAN_QUOTE_TTL;
         for (const record of cache.ok ? cache.envelope.records : []) {
           if (record.appid !== "753" || record.currencyId !== currency.currencyId
-            || record.currencyCode !== currency.code
+            || record.currencyCode !== currency.code || record.observedAt <= cutoff
             || !isMarketQuoteSource(record.source)) continue;
           const key = record.marketHashName;
           if ((prices.get(key)?.observedAt ?? 0) <= record.observedAt) prices.set(key, record);

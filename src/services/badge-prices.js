@@ -3,9 +3,11 @@ import { parseCurrencyAmount } from "./currency.js";
 
 const PAGE_SIZE = 100;
 
+export const SCAN_QUOTE_TTL = 5 * 60 * 1000;
+
 export function isScanQuoteFresh(time) {
   const age = Date.now() - time;
-  return age >= 0 && age < 5 * 60 * 1000;
+  return age >= 0 && age < SCAN_QUOTE_TTL;
 }
 
 // Search supplies asks, not recent sales. Only keep complete sets.

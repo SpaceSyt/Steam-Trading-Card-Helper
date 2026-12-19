@@ -56,6 +56,17 @@
     const scanRow = document.querySelector("#stch-list [data-appid]");
     const orderRow = document.querySelector("#stch-order-list [data-appid]");
     const rowText = scanRow.textContent;
+    check("sorting keeps scan rows wired to the displayed game", () => {
+      const list = document.getElementById("stch-list");
+      const checkbox = scanRow.querySelector(".stch-result-cb");
+      list.querySelector("[data-sort='name']").click();
+      assert(scanRow === list.querySelector("[data-appid]") && checkbox.checked, "Scan row was rebuilt");
+      checkbox.click();
+      assert(!state.selectedResults.has(getResultKey(info)), "Sorted checkbox still selected");
+      checkbox.click();
+      assert(state.selectedResults.has(getResultKey(info)), "Sorted checkbox lost its handler");
+      state.sortKey = null;
+    });
     check("manual pricing updates totals without replacing rows or selections", () => {
       input("stch-price-adjustment", "0.05");
       assert(text("stch-summary").includes("0.80"), "Scan total did not update");
@@ -314,6 +325,23 @@
       assert(canvas()._stchPoints[0].value === 83, "Stale price after repeated range click");
       document.querySelector(".stch-history-remove").click();
       assert(!canvas(), "Remove listener lost");
+    });
+    check("history keeps unchanged options and picks up renamed cards with the same hash", () => {
+      const select = document.getElementById("stch-history-card");
+      const reopen = () => {
+        document.querySelector("[data-tab='scan']").click();
+        document.querySelector("[data-tab='history']").click();
+      };
+      const chosen = select.lastElementChild;
+      input(select.id, chosen.value, "change");
+      reopen();
+      assert(select.lastElementChild === chosen && select.value === chosen.value, "History option reset");
+      const card = state.results.flatMap(item => item.cards).find(item => item.marketHashName === chosen.value);
+      const name = card.name;
+      card.name = "Revised card";
+      reopen();
+      assert(select.value === chosen.value && select.selectedOptions[0].label.includes(card.name), "Old card label retained");
+      card.name = name;
     });
     check("filtering active orders restores selection and prices received while hidden", () => {
       const group = { key: "fixture", appid: "753", marketHashName: "Test", gameName: "Game",

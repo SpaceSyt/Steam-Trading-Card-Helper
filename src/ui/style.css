@@ -446,6 +446,13 @@
     .stch-active-order-row:hover,
     .stch-bl-row:hover { background: rgba(103,193,245,0.08); }
     .stch-game-row[data-appid] { cursor: pointer; }
+    .stch-game-row[data-appid],
+    .stch-bl-row:not(.stch-row-header),
+    .stch-craft-row:not(.stch-row-header),
+    .stch-active-order-row {
+      content-visibility: auto;
+      contain-intrinsic-block-size: auto 19.6px;
+    }
     .stch-buy-link { text-decoration: underline; color: #66c0f4; cursor: pointer; }
     .stch-buy-link[aria-disabled="true"] { color: #8f98a0; cursor: wait; }
     .stch-sort-help { cursor: help; color: #8f98a0; font-size: 11px; }
@@ -571,6 +578,7 @@
       width: 100%;
       box-sizing: border-box;
     }
+    .stch-craft-row:not(.stch-row-header) { contain-intrinsic-block-size: auto 26px; }
     .stch-craft-row .stch-craft-available {
       width: 64px;
       flex-shrink: 0;
@@ -977,6 +985,7 @@
       font-size: 11px;
     }
     .stch-active-order-row {
+      contain-intrinsic-block-size: auto 39px;
       min-height: 52px;
       padding: 6px 8px;
       border-bottom: 1px solid rgba(69,85,107,0.4);
@@ -1045,6 +1054,16 @@
       }
     }
 
+    #stch-tab-history:not(.active) {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      content-visibility: hidden;
+      visibility: hidden;
+      pointer-events: none;
+    }
+    .stch-history-card { field-sizing: content; }
     .stch-history-toolbar { flex-wrap: wrap; }
     .stch-history-source { width: 132px; }
     .stch-history-card,

@@ -429,6 +429,10 @@ test("multi-item overview grouping isolates one currency in a single index", () 
     [BASE_AT + HOUR_MS, BASE_AT + HOUR_MS * 2]
   );
   assert.equal(groups.get(otherName).length, 1);
+  const watched = groupMarketHistoryRecordsByItem(history, {
+    currencyId: 23, names: new Set([otherName]),
+  }, { normalized: true, ttlMs: Infinity, now: BASE_AT + HOUR_MS * 5 });
+  assert.deepEqual([...watched], [[otherName, groups.get(otherName)]]);
 });
 
 test("the overview includes combined search and history observations", () => {
@@ -437,4 +441,24 @@ test("the overview includes combined search and history observations", () => {
   assert.equal(metrics.currentMinor, 55);
   assert.equal(metrics.volume24h, 7);
   assert.equal(getMarketSparklinePoints([sample]).length, 1);
+});
+
+test("stored merges preserve existing samples, coalesce duplicates and respect the time bucket", () => {
+  const initial = makeRecord({ observedAt: HOUR_START_AT, lowestSellMinor: 12 });
+  const recent = makeRecord({ observedAt: HOUR_START_AT + 300, lowestSellMinor: 21 });
+  const other = makeRecord({ marketHashName: "other", observedAt: HOUR_START_AT });
+  const updates = [makeRecord({ observedAt: HOUR_START_AT + 50 }), makeRecord({ observedAt: HOUR_START_AT + 700 })];
+  const raw = JSON.stringify({ schemaVersion: 1, records: [initial, recent, other] });
+  const previous = loadMarketHistory({ getValue: () => raw });
+  let saved;
+  const result = upsertManyStoredMarketHistory(updates, {
+    getValue: () => raw, setValue: (_, value) => { saved = value; }, previous,
+    now: HOUR_START_AT + 1000, sampleIntervalMs: 500,
+  });
+  assert.equal(result.saved, true);
+  assert.deepEqual(JSON.parse(saved).records.map(r => [r.marketHashName, r.observedAt]), [
+    [recent.marketHashName, recent.observedAt], [other.marketHashName, other.observedAt],
+    [updates[1].marketHashName, updates[1].observedAt],
+  ]);
+  assert.equal(previous.envelope.records.length, 2);
 });

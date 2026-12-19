@@ -37,7 +37,7 @@ const RANGE_MS = Object.freeze({
 
 let previousHistory;
 let resizeObserver = null;
-let renderFrame = 0;
+let chartObserver;
 let refreshGeneration = 0;
 let currentRefreshQueue = null;
 
@@ -81,35 +81,28 @@ export function stopPriceHistoryRefresh(options = {}) {
   return stopped;
 }
 
-function collectCards(results) {
+function collectCards(results, selected) {
   const byHashName = new Map();
   for (const info of Array.isArray(results) ? results : []) {
     for (const card of Array.isArray(info?.cards) ? info.cards : []) {
       const marketHashName = String(card?.marketHashName || "").trim();
-      if (!marketHashName) continue;
+      if (!marketHashName || (selected && marketHashName !== selected)) continue;
+      const previous = byHashName.get(marketHashName);
+      const imageUrl = String(card.imageUrl || "").trim();
+      if (previous && (previous.imageUrl || !imageUrl)) continue;
       const gameName = String(info.gameName || info.appid || "未知游戏").trim();
       const cardName = String(card.name || marketHashName).trim();
-      const candidate = {
+      byHashName.set(marketHashName, {
         appid: MARKET_APPID,
         marketHashName,
         currencyId: getCurrencyId(),
         displayName: cardName,
-        imageUrl: String(card.imageUrl || "").trim(),
+        imageUrl,
         label: `${gameName}${info.isFoil ? "（闪卡）" : ""} · ${cardName}`,
-      };
-      const previous = byHashName.get(marketHashName);
-      if (!previous || (!previous.imageUrl && candidate.imageUrl)) {
-        byHashName.set(marketHashName, candidate);
-      }
+      });
     }
   }
   return byHashName;
-}
-
-function getSourceCards(source = state.historySource) {
-  if (source === "scan") return collectCards(state.results);
-  if (source === "order") return collectCards(state.orderResults);
-  return new Map();
 }
 
 function chooseAvailableSource(scanCards, orderCards) {
@@ -128,8 +121,8 @@ function renderSourceControls() {
   const manualLabel = document.getElementById("stch-history-manual-label");
   if (!sourceSelect || !cardSelect) return;
 
-  const scanCards = getSourceCards("scan");
-  const orderCards = getSourceCards("order");
+  const scanCards = collectCards(state.results);
+  const orderCards = collectCards(state.orderResults);
   sourceSelect.querySelectorAll("option").forEach(option => {
     if (option.value === "scan") {
       option.textContent = `扫描结果 (${scanCards.size})`;
@@ -145,21 +138,34 @@ function renderSourceControls() {
   const manual = state.historySource === "manual";
   cardLabel?.classList.toggle("stch-history-hidden", manual);
   manualLabel?.classList.toggle("stch-history-hidden", !manual);
-  if (manual) return;
+  if (manual) {
+    if (!scanCards.size && !orderCards.size) cardSelect.replaceChildren();
+    return;
+  }
 
   const source = state.historySource === "scan" ? scanCards : orderCards;
-  const cards = [...source.values()].sort((left, right) => left.label.localeCompare(right.label, "zh-CN"));
-  cardSelect.replaceChildren();
-  cards.forEach(card => {
-    const option = document.createElement("option");
-    option.value = card.marketHashName;
-    option.textContent = card.label;
-    cardSelect.appendChild(option);
-  });
-  if (!source.has(state.historyMarketHashName)) {
-    state.historyMarketHashName = cards[0]?.marketHashName || "";
+  let unchanged = cardSelect.length === source.size;
+  if (unchanged) {
+    for (let option = cardSelect.firstElementChild; option; option = option.nextElementSibling) {
+      if (source.get(option.value)?.label !== option.label) {
+        unchanged = false;
+        break;
+      }
+    }
   }
-  cardSelect.value = state.historyMarketHashName;
+  if (!unchanged) {
+    const cards = [...source.values()].sort((left, right) => left.label.localeCompare(right.label, "zh-CN"));
+    const fragment = document.createDocumentFragment();
+    for (const card of cards) {
+      const option = document.createElement("option");
+      option.value = card.marketHashName;
+      option.label = card.label;
+      fragment.appendChild(option);
+    }
+    cardSelect.replaceChildren(fragment);
+  }
+  if (!source.has(state.historyMarketHashName)) state.historyMarketHashName = cardSelect.firstElementChild?.value || "";
+  if (cardSelect.value !== state.historyMarketHashName) cardSelect.value = state.historyMarketHashName;
 }
 
 function updateRangeControls() {
@@ -170,8 +176,7 @@ function updateRangeControls() {
   });
 }
 
-function getCanvasSize(canvas) {
-  const rect = canvas.getBoundingClientRect();
+function getCanvasSize(canvas, rect) {
   const width = Math.max(1, Math.floor(rect.width));
   const height = Math.max(1, Math.floor(rect.height));
   const ratio = Math.max(1, Math.min(3, Number(window.devicePixelRatio) || 1));
@@ -184,15 +189,14 @@ function getCanvasSize(canvas) {
   return { width, height, ratio };
 }
 
-function drawSparkline(canvas) {
-  if (!canvas?.isConnected) return;
-  const points = Array.isArray(canvas._stchPoints) ? canvas._stchPoints : [];
-  const { width, height, ratio } = getCanvasSize(canvas);
+function drawSparkline(canvas, rect) {
+  const points = canvas._stchPoints;
+  if (!canvas.isConnected || !points.length) return;
+  const { width, height, ratio } = getCanvasSize(canvas, rect);
   const context = canvas.getContext("2d");
   if (!context) return;
   context.setTransform(ratio, 0, 0, ratio, 0, 0);
   context.clearRect(0, 0, width, height);
-  if (points.length === 0) return;
 
   const padding = 5;
   const chartWidth = Math.max(1, width - padding * 2);
@@ -239,12 +243,22 @@ function drawSparkline(canvas) {
 }
 
 function scheduleSparklines() {
-  if (renderFrame) cancelAnimationFrame(renderFrame);
-  renderFrame = requestAnimationFrame(() => {
-    renderFrame = 0;
-    document.querySelectorAll("#stch-history-list canvas.stch-history-spark")
-      .forEach(drawSparkline);
-  });
+  chartObserver?.disconnect();
+  const list = document.getElementById("stch-history-list");
+  if (!list) return;
+  const charts = list.querySelectorAll("canvas.stch-history-spark");
+  if (!window.IntersectionObserver) {
+    for (const canvas of charts) drawSparkline(canvas, canvas.getBoundingClientRect());
+    return;
+  }
+  chartObserver = new IntersectionObserver((entries, observer) => {
+    if (observer !== chartObserver) return;
+    for (const { target, boundingClientRect, isIntersecting } of entries) {
+      if (isIntersecting) drawSparkline(target, boundingClientRect);
+      else if (target.width) target.width = 0;
+    }
+  }, { root: list, rootMargin: "180px 0px" });
+  for (const canvas of charts) if (canvas._stchPoints.length) chartObserver.observe(canvas);
 }
 
 function formatCount(value) {
@@ -330,6 +344,7 @@ function createItemRow(item, records, previous) {
   chart.className = "stch-history-spark-wrap";
   const canvas = document.createElement("canvas");
   canvas.className = "stch-history-spark";
+  canvas.width = 0;
   canvas._stchPoints = points;
   canvas.setAttribute("aria-label", `${item.displayName || item.marketHashName} 价格折线图`);
   chart.appendChild(canvas);
@@ -392,6 +407,7 @@ function renderOverview() {
   const list = document.getElementById("stch-history-list");
   const count = document.getElementById("stch-history-count");
   if (!list) return;
+  chartObserver?.disconnect();
   const previous = previousHistory;
   previousHistory = null;
 
@@ -423,6 +439,7 @@ function renderOverview() {
     ? groupMarketHistoryRecordsByItem(history.envelope, {
       appid: MARKET_APPID,
       currencyId,
+      names: new Set(items.map(item => item.marketHashName)),
     }, { normalized: true })
     : new Map();
   const rows = items.map((item, index) => createItemRow(
@@ -446,10 +463,10 @@ function getSelectedCandidate() {
       currencyId: getCurrencyId(),
     } : null;
   }
-  const cards = getSourceCards(state.historySource);
+  const results = state.historySource === "scan" ? state.results : state.orderResults;
   const selected = document.getElementById("stch-history-card")?.value
     || state.historyMarketHashName;
-  return cards.get(selected) || null;
+  return selected ? collectCards(results, selected).get(selected) : null;
 }
 
 function addSelectedItem() {
@@ -669,6 +686,6 @@ export function resetPriceHistoryRuntime() {
   state.historyMarketHashName = "";
   state.historyRange = "7d";
   state.historyRefreshing = false;
-  if (renderFrame) cancelAnimationFrame(renderFrame);
-  renderFrame = 0;
+  chartObserver?.disconnect();
+  chartObserver = null;
 }

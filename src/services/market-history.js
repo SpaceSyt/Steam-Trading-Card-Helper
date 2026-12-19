@@ -58,9 +58,8 @@ function normalizeHistoryRecord(record) {
   return normalized;
 }
 
-function normalizeHistoryRecords(records, options = {}) {
+function normalizeHistoryRecords(records, options = {}, byKey = new Map()) {
   const sampleIntervalMs = getSampleIntervalMs(options);
-  const byKey = new Map();
   let invalidCount = 0;
   let duplicateCount = 0;
   let migratedSchemaCount = 0;
@@ -116,8 +115,8 @@ export function normalizeMarketHistory(value, options = {}) {
 }
 
 /** Decode persisted history without rewriting damaged or legacy storage. */
-export function decodeMarketHistory(raw, options = {}) {
-  return decodeObservationStore(raw, "history", MARKET_HISTORY_SCHEMA_VERSION, records => normalizeHistoryRecords(records, options));
+export function decodeMarketHistory(raw, options = {}, byKey) {
+  return decodeObservationStore(raw, "history", MARKET_HISTORY_SCHEMA_VERSION, records => normalizeHistoryRecords(records, options, byKey));
 }
 
 function historyTimeBounds({ now = Date.now(), ttlMs = DEFAULT_MARKET_HISTORY_TTL_MS,
@@ -142,27 +141,25 @@ function pruneNormalizedMarketHistory(envelope, options) {
       records.forEach((record, index) => {
         const key = JSON.stringify([record.appid, record.marketHashName, record.currencyId]);
         if (!groups.has(key)) groups.set(key, []);
-        groups.get(key).push({ index, observedAt: record.observedAt });
+        groups.get(key).push(index);
       });
-      const rankedGroups = [...groups.values()]
-        .map(group => group.sort((left, right) => (
-          right.observedAt - left.observedAt || right.index - left.index
-        )))
-        .sort((left, right) => (
-          right[0].observedAt - left[0].observedAt || right[0].index - left[0].index
-        ));
-      const retained = new Set();
-      for (let depth = 0; retained.size < limit; depth++) {
+      const newest = (a, b) => records[b].observedAt - records[a].observedAt || b - a;
+      const rankedGroups = [...groups.values()];
+      for (const group of rankedGroups) if (group.length > 1) group.sort(newest);
+      rankedGroups.sort((a, b) => newest(a[0], b[0]));
+      const retained = new Uint8Array(records.length);
+      let count = 0;
+      for (let depth = 0; count < limit; depth++) {
         // Keep only groups with another sample, in their original priority order.
         let remaining = 0;
         for (const group of rankedGroups) {
-          retained.add(group[depth].index);
-          if (retained.size === limit) break;
+          retained[group[depth]] = 1;
+          if (++count === limit) break;
           if (depth + 1 < group.length) rankedGroups[remaining++] = group;
         }
         rankedGroups.length = remaining;
       }
-      records = records.filter((_, index) => retained.has(index));
+      records = records.filter((_, index) => retained[index]);
     }
   }
   return { ...envelope, records };
@@ -172,10 +169,8 @@ export function pruneMarketHistory(history, options = {}) {
   return pruneNormalizedMarketHistory(normalizeMarketHistory(history, options), options);
 }
 
-function mergeMarketHistoryRecords(envelope, records, options) {
+function mergeMarketHistoryRecords(byKey, records, options) {
   const sampleIntervalMs = getSampleIntervalMs(options);
-  const byKey = new Map();
-  for (const record of envelope.records) byKey.set(getNormalizedSampleKey(record, sampleIntervalMs), record);
 
   records.forEach(record => {
     const normalized = normalizeHistoryRecord(record);
@@ -189,35 +184,38 @@ function mergeMarketHistoryRecords(envelope, records, options) {
     if (!previous || previous.observedAt <= normalized.observedAt) byKey.set(key, normalized);
   });
 
-  return pruneNormalizedMarketHistory({ ...envelope, records: [...byKey.values()] }, options);
+  return pruneNormalizedMarketHistory({ schemaVersion: MARKET_HISTORY_SCHEMA_VERSION, records: [...byKey.values()] }, options);
 }
 
 export function upsertManyMarketHistory(history, records, options = {}) {
   if (!Array.isArray(records)) throw new TypeError("Market history records must be an array.");
-  return mergeMarketHistoryRecords(normalizeMarketHistory(history, options), records, options);
+  const byKey = new Map();
+  normalizeHistoryRecords(getInputRecords(history), options, byKey);
+  return mergeMarketHistoryRecords(byKey, records, options);
 }
 
 export function upsertMarketHistory(history, record, options = {}) {
   return upsertManyMarketHistory(history, [record], options);
 }
 
-export function loadMarketHistory(options = {}) {
+export function loadMarketHistory(options = {}, byKey) {
   const key = options.storageKey || options.key || MARKET_HISTORY_STORAGE_KEY;
   return loadObservationStore("history", key, options, raw => (
-    typeof raw === "string" && options.previous?.ok && options.previous.raw === raw
+    !byKey && typeof raw === "string" && options.previous?.ok && options.previous.raw === raw
       ? options.previous
-      : decodeMarketHistory(raw, options)
+      : decodeMarketHistory(raw, options, byKey)
   ));
 }
 
 /** Read, sample, prune, and persist observations in one GM storage transaction. */
 export function upsertManyStoredMarketHistory(records, options = {}) {
   if (!Array.isArray(records)) throw new TypeError("Market history records must be an array.");
-  const loaded = loadMarketHistory(options);
+  const byKey = new Map();
+  const loaded = loadMarketHistory(options, byKey);
   if (!loaded.ok || !loaded.envelope || records.length === 0) {
     return { ...loaded, saved: false };
   }
-  const updated = mergeMarketHistoryRecords(loaded.envelope, records, options);
+  const updated = mergeMarketHistoryRecords(byKey, records, options);
   const saved = saveObservationStore("history", loaded.storageKey, resolveGMSetValue(options.setValue), updated);
   return { ...saved, saved: saved.ok };
 }
@@ -265,6 +263,7 @@ export function groupMarketHistoryRecordsByItem(history, scope, options = {}) {
     if (
       record.appid !== appid
       || record.currencyId !== currencyId
+      || (scope.names && !scope.names.has(record.marketHashName))
       || record.observedAt < from
       || record.observedAt > to
     ) return;
