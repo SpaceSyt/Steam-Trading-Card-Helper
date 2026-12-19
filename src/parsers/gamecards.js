@@ -17,8 +17,7 @@ function parseCardImageUrl(cardElement) {
     return parseGameCardsDocument(new DOMParser().parseFromString(html, "text/html"), appid, isFoil);
   }
 
-  function parseGameCardsDocument(doc, appid, isFoil) {
-
+  export function parseBadgeInfo(doc, appid, isFoil) {
     // game name from title
     let gameName = "";
     const titleEl = doc.querySelector(".badge_title");
@@ -40,14 +39,12 @@ function parseCardImageUrl(cardElement) {
       level,
       metaDescription: metaDesc,
     });
-    const targetLevel = getBadgeTargetLevel({
-      isFoil,
-      level,
-      gameName,
-      appid,
-      metaDescription: metaDesc,
-      isUnlimitedLevelBadge: isUnlimitedLevelBadgeValue,
-    });
+    return { gameName, level, isUnlimitedLevelBadge: isUnlimitedLevelBadgeValue };
+  }
+
+  function parseGameCardsDocument(doc, appid, isFoil) {
+    const badge = parseBadgeInfo(doc, appid, isFoil);
+    const targetLevel = getBadgeTargetLevel({ ...badge, appid, isFoil });
 
     // drops remaining
     let dropsRemaining = 0;
@@ -133,29 +130,14 @@ function parseCardImageUrl(cardElement) {
       }
     });
     const totalInSet = cardList.length;
-    if (totalInSet === 0) {
-      return {
-        gameName,
-        level,
-        isUnlimitedLevelBadge: isUnlimitedLevelBadgeValue,
-        totalInSet: 0,
-        dropsRemaining,
-        cards: cardList,
-        need: 0,
-        setsToLevel5: 0,
-        targetLevel,
-      };
-    }
 
     // single set calculation
     const cappedOwned = cardList.reduce((sum, c) => sum + Math.min(c.owned, 1), 0);
     const need = Math.max(0, totalInSet - cappedOwned);
-    const setsToLevel5 = Math.max(0, targetLevel - level);
+    const setsToLevel5 = totalInSet ? Math.max(0, targetLevel - badge.level) : 0;
 
     return {
-      gameName,
-      level,
-      isUnlimitedLevelBadge: isUnlimitedLevelBadgeValue,
+      ...badge,
       totalInSet,
       dropsRemaining,
       cards: cardList,

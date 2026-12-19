@@ -3,7 +3,7 @@ import { summarizeProcessingItem } from "../services/processed-assets.js";
 
 import { RequestQueue } from "../request/queue.js";
 
-import { parseGameCardsHtml } from "../parsers/gamecards.js";
+import { parseBadgeInfo } from "../parsers/gamecards.js";
 
 import { getGameCardsUrl } from "../utils/badge.js";
 
@@ -27,7 +27,7 @@ import { getSurplusReservePolicy } from "../services/surplus-policy.js";
 import { findFullyReservedGroups } from "../services/badge-pages.js";
 import { isItemCollected } from "../services/item-collection.js";
 
-import { findInventoryCardForBadgeCard, selectSurplusAssets } from "../parsers/inventory.js";
+import { selectSurplusAssets } from "../parsers/inventory.js";
 
 import {
   isPriceOverviewProbeBlocked,
@@ -78,8 +78,8 @@ const { log: surplusLog, setStatus: setSurplusStatus, setProgress: setSurplusPro
       targetLevel: options.targetLevel || 0,
       isUnlimitedLevelBadge: !!options.isUnlimitedLevelBadge,
       keepMaxLevelCards: !!options.keepMaxLevelCards,
-      cardName: options.cardName || inventoryCard.name,
-      marketHashName: options.marketHashName || inventoryCard.marketHashName,
+      cardName: inventoryCard.name,
+      marketHashName: inventoryCard.marketHashName,
       publisherFeeRate: inventoryCard.publisherFeeRate,
       imageUrl: inventoryCard.imageUrl || "",
       nameColor: inventoryCard.nameColor || "",
@@ -93,9 +93,9 @@ const { log: surplusLog, setStatus: setSurplusStatus, setProgress: setSurplusPro
     });
   }
 
-  function getAllInventoryCardResults(group) {
+  function getAllInventoryCardResults(group, options) {
     return [...group.cardsByHash.values()]
-      .map(card => createCardResult(group, card))
+      .map(card => createCardResult(group, card, options))
       .filter(Boolean);
   }
 
@@ -103,36 +103,14 @@ const { log: surplusLog, setStatus: setSurplusStatus, setProgress: setSurplusPro
     const response = await queue.fetch(
       getGameCardsUrl(profileUrl, group.appid, group, { language: "english" })
     );
-    if (!response?.text?.includes("badge_card_set_card")) {
-      throw new Error("未找到卡牌套组");
-    }
-
-    const info = parseGameCardsHtml(response.text, group.appid, group.isFoil);
-    info.appid = group.appid;
-    info.isFoil = group.isFoil;
-    info.gameName = info.gameName || group.gameName || "";
-
-    const { targetLevel, level, reservePerCard } = getSurplusReservePolicy(info);
-    const results = [];
-
-    for (const badgeCard of info.cards) {
-      const inventoryCard = findInventoryCardForBadgeCard(group, badgeCard);
-      if (!inventoryCard) continue;
-
-      const result = createCardResult(group, inventoryCard, {
-        gameName: info.gameName,
-        level,
-        targetLevel,
-        isUnlimitedLevelBadge: !!info.isUnlimitedLevelBadge,
-        keepMaxLevelCards: true,
-        reservePerCard,
-        cardName: badgeCard.name,
-        marketHashName: badgeCard.marketHashName,
-      });
-      if (result) results.push(result);
-    }
-
-    return results;
+    const doc = new DOMParser().parseFromString(response?.text || "", "text/html");
+    if (!doc.querySelector(".badge_card_set_card .badge_card_set_title")) throw new Error("未找到卡牌套组");
+    const badge = parseBadgeInfo(doc, group.appid, group.isFoil);
+    return getAllInventoryCardResults(group, {
+      ...badge,
+      ...getSurplusReservePolicy({ ...badge, appid: group.appid, isFoil: group.isFoil }),
+      keepMaxLevelCards: true,
+    });
   }
 
   export function getVisibleSurplusResults() {

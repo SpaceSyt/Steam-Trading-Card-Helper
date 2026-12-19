@@ -217,7 +217,7 @@ const { log: grindLog, setStatus: setGrindStatus, setProgress: setGrindProgress,
       }
       const gemValue = pointsShop || asset.pendingQuantity === assetAmount ? 0 : parseGemValueFromDescription(description)
         || await fetchItemTypeGemValue(parseGooValueParams(description), queue, gemValues);
-      if (!gemValue && !pointsShop && !asset.pendingQuantity) skipped.noGemValue += assetAmount;
+      if (!gemValue && !pointsShop && !asset.pendingQuantity && Number(description.marketable) !== 1) skipped.noGemValue += assetAmount;
       else if (!isBlacklistedAppid(candidate.appid)) addGrindItem(groupMap, candidate, gemValue);
     });
 
@@ -367,7 +367,7 @@ const { log: grindLog, setStatus: setGrindStatus, setProgress: setGrindProgress,
       const title = item.processed ? label : saleOnly ? `${item.itemName}\n可出售 ${item.quantity}` : [
         `${item.gameName || "未知游戏"} · ${item.itemName || item.marketHashName || "未知物品"}`,
         `类型 ${item.type || "物品"}；库存 ${item.inventoryCount}，保留 ${item.reservedCount}，多余 ${item.quantity}`,
-        `${item.gemValue} 宝石/件，共 ${formatInt(item.totalGems)} 宝石`,
+        item.gemValue && `${item.gemValue} 宝石/件，共 ${formatInt(item.totalGems)} 宝石`,
         `市场 ${marketText}${marketTitle ? `；${marketTitle}` : ""}`,
         `分解临界 ${breakEvenText}`,
         item.recommendationReason ? `建议：${item.recommendationLabel || "—"}，${item.recommendationReason}` : "",
@@ -385,7 +385,7 @@ const { log: grindLog, setStatus: setGrindStatus, setProgress: setGrindProgress,
       appendInventoryTileText(tile, "span", "stch-inv-badge", item.priceCents ? formatMoney(item.priceCents) : `x${item.quantity || item.processedQuantity}`, marketTitle || "数量");
       if (!saleOnly && !item.processed) {
         appendInventoryTileText(tile, "span", `stch-inv-badge stch-inv-badge-left ${item.recommendationClass || ""}`.trim(), item.recommendationLabel || "—", item.recommendationReason || "");
-        appendInventoryTileText(tile, "span", "stch-inv-gems", `${formatInt(item.totalGems)} 宝石`, `${item.gemValue} 宝石/件`);
+        if (item.gemValue) appendInventoryTileText(tile, "span", "stch-inv-gems", `${formatInt(item.totalGems)} 宝石`, `${item.gemValue} 宝石/件`);
       }
       appendInventoryTileText(tile, "div", "stch-inv-name", label || "未知物品");
 

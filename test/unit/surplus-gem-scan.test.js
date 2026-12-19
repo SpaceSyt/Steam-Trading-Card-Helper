@@ -59,6 +59,23 @@ test("card summary describes the remaining copies and current selection", t => {
   assert.match(text([item]), /个卡牌组 · 1 种卡牌 · 12 张不可出售/);
 });
 
+test("zero instance IDs match across inventory pages without merging other variants", async () => {
+  const queue = { async fetch(rawUrl) {
+    const second = new URL(rawUrl).searchParams.has("start_assetid");
+    return { data: {
+      success: 1, more_items: !second, last_assetid: "1",
+      descriptions: [card(1, "Balkan"), { ...card(1, "FBI"), instanceid: "3" }],
+      assets: second ? [
+        { classid: "1", assetid: "2", amount: "1" },
+        { classid: "1", instanceid: 3, assetid: "3", amount: "1" },
+      ] : [{ classid: "1", instanceid: 0, assetid: "1", amount: "1" }],
+    } };
+  } };
+  const { groups } = await loadCommunityInventoryCards("123", queue);
+  assert.deepEqual([...groups[0].cardsByHash.values()].map(item => [item.name, item.totalCount]),
+    [["Balkan", 2], ["FBI", 1]]);
+});
+
 test("event processing shares inventory and filters before card and decoration lookups", async t => {
   const previous = state.cfg;
   state.cfg = { ...previous, surplusItemMode: "event", grindReserveCopies: 1 };
@@ -115,6 +132,64 @@ test("decoration scanning queries only types with surplus across all inventory p
   assert.deepEqual(items.map(item => [item.marketHashName, item.quantity, item.totalGems]),
     [["730-Background 2", 1, 40]]);
   assert.equal(skipped.reserved, 2);
+});
+
+test("badge levels reserve inventory copies without guessing market hashes from badge titles", async t => {
+  const previous = state.cfg;
+  state.cfg = { ...previous, surplusItemMode: "card", surplusKeepMaxLevelCards: true };
+  window.g_strProfileURL = "https://steamcommunity.com/id/fixture";
+  t.after(() => { state.cfg = previous; delete window.g_strProfileURL; delete globalThis.DOMParser; });
+  const cards = [
+    { ...card(10, "先锋"), market_hash_name: "730-Vanguard (Trading Card)" },
+    card(11, "Balkan"),
+    card(12, "FBI"),
+  ];
+  globalThis.DOMParser = class {
+    parseFromString() {
+      return {
+        querySelector: key => key === 'meta[name="Description"]' ? { content: "Game Badge (Level 3)" }
+          : key === ".badge_card_set_card .badge_card_set_title" ? { textContent: "Vanguard" } : null,
+        querySelectorAll: key => key === ".badge_card_set_card"
+          ? ["Vanguard", "Balkan", "FBI"].map(textContent => ({
+            querySelector: selector => selector === ".badge_card_set_title" ? { textContent } : null,
+          })) : [],
+      };
+    }
+  };
+  t.mock.method(RequestQueue.prototype, "fetch", async rawUrl => {
+    const url = new URL(rawUrl);
+    if (url.pathname.startsWith("/inventory/")) return { data: {
+      success: 1, descriptions: cards, assets: cards.map(({ classid, instanceid }, index) => ({
+        classid, instanceid, assetid: classid, amount: String(4 - index),
+      })),
+    } };
+    if (url.pathname.includes("/gamecards/730/")) return { text: "badge_card_set_card" };
+    return { data: { success: 1, goo_value: 20, lowest_price: "¥0.29" }, text: "" };
+  });
+  await startSurplusScan();
+  assert.deepEqual(state.surplusResults.map(item => [
+    item.marketHashName, item.inventoryCount, item.reservedCount, item.surplusCount,
+  ]).sort(), [["730-Balkan", 3, 2, 1], ["730-Vanguard (Trading Card)", 4, 2, 2]]);
+});
+
+test("a failed gem lookup does not hide marketable backgrounds or reduce the reserve", async t => {
+  const previous = state.cfg;
+  state.cfg = { ...previous, surplusItemMode: "background", grindReserveCopies: 1 };
+  t.after(() => { state.cfg = previous; });
+  const queue = { async fetch(url) {
+    if (!url.includes("/inventory/")) throw new Error("unavailable");
+    return { data: { success: 1,
+      assets: ["1", "2"].map(assetid => ({ assetid, classid: "20", amount: "1" })),
+      descriptions: [{
+        classid: "20", market_fee_app: 730, marketable: 1, market_hash_name: "730-Blue",
+        tags: [{ category: "item_class", internal_name: "item_class_3" }],
+        owner_actions: [{ link: "GetGooValue(1, 2, 730, 20, 0)" }],
+      }],
+    } };
+  } };
+  const { items } = await loadGrindInventoryItems("123", queue);
+  assert.deepEqual(items.map(item => [item.inventoryCount, item.reservedCount, item.marketableCount, item.gemValue]),
+    [[2, 1, 1, 0]]);
 });
 
 test("surplus scan compares per-card gem proceeds and leaves unavailable yields unknown", async t => {

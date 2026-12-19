@@ -23,7 +23,7 @@ import { SIDEBAR_GEM_SACK_HASH } from "../constants.js";
   }
 
   export function getDescriptionKey(item) {
-    return `${item?.classid || ""}_${item?.instanceid || ""}`;
+    return `${item?.classid || ""}_${item?.instanceid ?? "0"}`;
   }
 
   export function parseCommunityInventoryPage(data) {
@@ -108,10 +108,6 @@ import { SIDEBAR_GEM_SACK_HASH } from "../constants.js";
     return !!findDescriptionTag(description, "cardborder", "cardborder_1");
   }
 
-  export function normalizeCardName(name) {
-    return String(name || "").replace(/\s+/g, " ").trim().toLowerCase();
-  }
-
   export function getAssetAmount(asset, field = "amount") {
     const amount = Number(asset?.[field]);
     return Number.isSafeInteger(amount) && amount > 0 ? amount : 0;
@@ -132,7 +128,6 @@ import { SIDEBAR_GEM_SACK_HASH } from "../constants.js";
         isFoil,
         gameName: getCardGameName(description),
         cardsByHash: new Map(),
-        cardsByName: new Map(),
       };
       groupMap.set(badgeKey, group);
     }
@@ -153,10 +148,6 @@ import { SIDEBAR_GEM_SACK_HASH } from "../constants.js";
         assets: [],
       };
       group.cardsByHash.set(marketHashName, card);
-      const nameKey = normalizeCardName(card.name);
-      if (nameKey && !group.cardsByName.has(nameKey)) {
-        group.cardsByName.set(nameKey, card);
-      }
     } else if (!card.gemValue && gemValue) {
       card.gemValue = gemValue;
     }
@@ -175,14 +166,6 @@ import { SIDEBAR_GEM_SACK_HASH } from "../constants.js";
       tradable: Number(description.tradable) === 1,
     });
     return amount;
-  }
-
-  export function findInventoryCardForBadgeCard(group, badgeCard) {
-    if (badgeCard.marketHashName && group.cardsByHash.has(badgeCard.marketHashName)) {
-      return group.cardsByHash.get(badgeCard.marketHashName);
-    }
-    const nameKey = normalizeCardName(badgeCard.name);
-    return nameKey ? group.cardsByName.get(nameKey) || null : null;
   }
 
   export function selectSurplusAssets(assets, surplusCount) {
