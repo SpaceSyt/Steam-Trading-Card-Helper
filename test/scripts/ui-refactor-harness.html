@@ -370,9 +370,8 @@
       input("stch-inventory-app", "753", "change");
       assert(!state.processingApp, "Scan would still use the game inventory");
     });
-    const { renderSurplusResults, getSurplusResultKey } = await import("../../src/features/surplus.js");
-    const { invalidateInventoryTile } = await import("../../src/utils/dom.js");
-    check("inventory updates retain unrelated tiles and prune filtered or completed selections", () => {
+    const { renderSurplusResults, getSurplusResultKey, getSelectedSurplusResults } = await import("../../src/features/surplus.js");
+    check("inventory updates retain card tiles and prune filtered or completed selections", () => {
       const list = document.getElementById("stch-surplus-list");
       const actions = document.getElementById("stch-surplus-action-buttons");
       assert(actions.hidden, "Inventory actions visible before detection");
@@ -384,19 +383,24 @@
       state.selectedSurplusResults = new Set(items.map(getSurplusResultKey));
       state.cfg.surplusOnlyRecommended = true;
       renderSurplusResults();
+      const original = list.firstElementChild;
+      const thumbnail = original.firstElementChild;
       const second = list.lastElementChild;
       const [first] = items;
       first.surplusCount--;
       first.processedQuantity = 1;
-      renderSurplusResults(first, invalidateInventoryTile(first));
+      renderSurplusResults(first);
+      assert(list.firstElementChild === original && original.firstElementChild === thumbnail, "Card image replaced");
+      assert(original.querySelector(".stch-inv-badge").textContent === "x1" && original.title.includes("已处理 1"), "Stale quantity");
       assert(list.lastElementChild === second && list.firstElementChild.classList.contains("selected"), "Partial selection lost");
       first.recommendationKey = "sell";
-      renderSurplusResults(first, invalidateInventoryTile(first));
+      renderSurplusResults(first);
       assert(list.children.length === 1 && state.selectedSurplusResults.size === 1, "Filtered tile retained");
       items[1].processed = true;
       items[1].processedQuantity = 2;
       items[1].surplusCount = 0;
-      renderSurplusResults(items[1], invalidateInventoryTile(items[1]));
+      renderSurplusResults(items[1]);
+      assert(list.firstElementChild === second && !second.querySelector(".stch-inv-badge-left"), "Completed tile rebuilt or advice retained");
       assert(!state.selectedSurplusResults.size && list.firstElementChild.getAttribute("aria-disabled") === "true", "Completed item selectable");
       assert(actions.hidden, "Inventory actions still shown when no items can be selected");
       const selectAll = document.getElementById("stch-surplus-select-all-btn");
@@ -413,6 +417,60 @@
       state.surplusResults = [];
       renderSurplusResults();
     });
+    const { renderGrindResults } = await import("../../src/features/grind.js");
+    const oldMode = state.cfg.surplusItemMode;
+    state.cfg.surplusItemMode = "all";
+    state.grindResults = Array.from({ length: 500 }, (_, i) => ({
+      appid: "730", category: i % 2 ? "background" : "emoticon", itemName: "Item " + i,
+      marketHashName: "730-" + i, quantity: 1, marketableCount: 1, recommendationKey: "grind",
+      gemValue: 20, totalGems: 20,
+    }));
+    renderGrindResults();
+    const decor = document.getElementById("stch-grind-list");
+    const lastItem = state.grindResults.at(-1);
+    check("foil visibility preserves cards and decorations and excludes hidden selections", () => {
+      const list = document.getElementById("stch-surplus-list");
+      const toggle = document.getElementById("stch-surplus-include-foil");
+      const selectAll = document.getElementById("stch-surplus-select-all-btn");
+      const cards = state.surplusResults = [false, true].map(isFoil => ({
+        appid: "730", category: "card", isFoil, marketHashName: isFoil ? "730-A (Foil)" : "730-A",
+        recommendationKey: "grind", surplusCount: 1, marketableCount: 1,
+      }));
+      renderSurplusResults();
+      const regular = list.firstElementChild;
+      const decoration = decor.firstElementChild;
+      assert(!toggle.checked && list.children.length === 1, "Foil visible by default");
+      toggle.click();
+      assert(list.children.length === 2 && list.firstElementChild === regular, "Scan results lost on show");
+      selectAll.click();
+      assert(getSelectedSurplusResults().length === 2, "Visible foil not selectable");
+      toggle.click();
+      const selected = getSelectedSurplusResults();
+      assert(selected.length === 1 && selected[0] === cards[0], "Hidden foil still selected");
+      assert(list.firstElementChild === regular && state.surplusResults === cards, "Cards cleared on hide");
+      assert(decor.firstElementChild === decoration && state.selectedGrindResults.size === 500, "Decorations changed");
+      selectAll.click();
+      state.surplusResults = [];
+      renderSurplusResults();
+    });
+    check("select all includes offscreen backgrounds and emoticons", () => {
+      document.getElementById("stch-surplus-select-all-btn").click();
+      assert(state.selectedGrindResults.size === 500 && decor.lastElementChild.classList.contains("selected"), "Partial selection");
+      assert(!decor.lastElementChild.querySelector(".stch-inv-gems"), "Offscreen decorations fully rendered");
+    });
+    Object.assign(lastItem, { processed: true, processedQuantity: 1, quantity: 0, marketableCount: 0 });
+    renderGrindResults(lastItem);
+    decor.lastElementChild.scrollIntoView({ block: "center" });
+    for (let i = 0; i < 30 && !decor.lastElementChild.title; i++) await new Promise(requestAnimationFrame);
+    check("deferred decorations render the latest quantity and selection", () => {
+      const last = decor.lastElementChild;
+      assert(last.title.includes("已处理 1") && last.getAttribute("aria-disabled") === "true", "Stale offscreen quantity");
+      assert(!last.classList.contains("selected") && last.previousElementSibling.classList.contains("selected")
+        && state.selectedGrindResults.size === 499, "Selection changed on scroll");
+    });
+    state.cfg.surplusItemMode = oldMode;
+    state.grindResults = [];
+    renderGrindResults();
     check("history selects all items within one app and resets selection on category change", () => {
       const before = state.grindResults;
       const appid = state.results[0].appid;
@@ -477,11 +535,17 @@
       const second = first.nextElementSibling;
       const period = first.querySelector("select");
       assert(period && historyRequests === 2 && bookRequests === 2, "Watch refresh was incomplete");
-      setWatch([watched[1], watched[0]]);
+      const details = first.querySelector(".stch-h-info");
+      assert(period.value === "720" && details.textContent.includes("上次低价"), "Sparse item did not start in long term");
+      period.value = "24";
+      period.dispatchEvent(new Event("change"));
+      assert(details.textContent.includes("建议买价") && !details.textContent.includes("区间"), "Short-term quotes missing");
+      setWatch([watched[1], { ...watched[0], hours: 24 }]);
       openHistory();
       assert(historyList.firstElementChild === second && historyList.lastElementChild === first, "Reorder rebuilt rows");
       period.value = "8760";
       period.dispatchEvent(new Event("change"));
+      assert(details.textContent.includes("区间") && !details.textContent.includes("建议买价"), "Long-term history missing");
       assert(JSON.parse(store.get("stch_market_watchlist")).items[1].hours === 8760, "Period applied to the wrong row");
       setWatch([{ ...watched[1], displayName: "Revised" }, { ...watched[0], hours: 8760 }]);
       openHistory();

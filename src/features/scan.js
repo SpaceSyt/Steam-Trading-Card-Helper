@@ -7,7 +7,7 @@ import { EARLY_PREDICTION_MARGIN } from "../constants.js";
 
 import { getProfileUrl } from "../utils/steam.js";
 
-import { RequestQueue } from "../request/queue.js";
+import { scanQueueFactory } from "../request/queue.js";
 
 import { createSetPriceLookup, isScanQuoteFresh, matchesSetQuote } from "../services/badge-prices.js";
 import { scanBadgePages } from "../services/badge-pages.js";
@@ -113,26 +113,10 @@ const { log, setStatus, setProgress, hideProgress } = scanStatus;
 
     const cfg = { ...state.cfg };
     const concurrency = getHtmlRequestConcurrency(cfg);
-    const queue = createRequestQueuePool(
-      concurrency,
-      () => new RequestQueue(
-        state,
-        setStatus,
-        log,
-        { stopPredicate: currentState => Boolean(currentState?.stopRequested) }
-      )
-    );
-
-    let cancelOverview = () => false;
-    const overviewQueue = new RequestQueue({
-      get skipCurrent() { return cancelOverview(); },
-    }, setStatus, log, { stopPredicate: () => state.stopRequested });
-    const scheduleBadgePrices = createBadgePriceScheduler({
-      fetch(url, options, isCancelled) {
-        cancelOverview = isCancelled;
-        return overviewQueue.fetch(url, options);
-      },
-    });
+    const createQueue = scanQueueFactory(setStatus, () => state.stopRequested);
+    const queue = createRequestQueuePool(concurrency, createQueue);
+    const overviewQueue = createQueue();
+    const scheduleBadgePrices = createBadgePriceScheduler(overviewQueue);
     const stopQueues = () => { queue.stop(); overviewQueue.stop(); };
     const pendingBadges = new Map();
     state.queue = { stop: stopQueues };
@@ -169,10 +153,11 @@ const { log, setStatus, setProgress, hideProgress } = scanStatus;
       const needsSearch = b => {
         if (blacklistedAppids.has(b.appid) || (!b.isFoil && !state.cfg.includeDrops && b.dropsRemaining)) return false;
         const cached = getCachedOrderResult(b);
-        return !cached || (!cfg.skipCachedOrderResults && !isScanQuoteFresh(cached.cachedAt));
+        return !cached || cached.failedPriceCount > 0 || (!cfg.skipCachedOrderResults && !isScanQuoteFresh(cached.cachedAt));
       };
       const ahead = [];
       let cursor = 0;
+      let failedPages = 0;
       const nextCandidate = async () => {
         while (cursor < badges.length && !state.stopRequested && !queue.stopped) {
           const index = cursor++;
@@ -188,7 +173,7 @@ const { log, setStatus, setProgress, hideProgress } = scanStatus;
             lookupSetPrice = createSetPriceLookup(badges, wallet, queue, concurrency, needsSearch);
           }
           const cached = cfg.skipCachedOrderResults && getCachedOrderResult(b);
-          if (cached) {
+          if (cached && !cached.failedPriceCount) {
             log(
               `[${b.appid}] ${b.gameName || cached.gameName || ""}: 已缓存 ` +
               `(${getOrderCacheAgeDays(cached.cachedAt)} 天)，跳过`,
@@ -218,7 +203,7 @@ const { log, setStatus, setProgress, hideProgress } = scanStatus;
         if (!text || controller.signal.aborted || queue.stopped) return {};
         if (!text.includes("badge_card_set_card")) return { noCards: true };
         return { info: parseGameCardsHtml(text, b.appid, b.isFoil) };
-      }, () => null).catch(error => ({ error }));
+      }, error => ({ failed: true, status: error?.status })).catch(error => ({ error }));
       const detailWindow = Math.ceil(concurrency / 2);
       const fillDetails = async (minimum = 1) => {
         while (ahead.length < concurrency && cursor < badges.length && (ahead.length < minimum || queue.hasIdleSlot)) {
@@ -260,12 +245,15 @@ const { log, setStatus, setProgress, hideProgress } = scanStatus;
             log(`[${b.appid}] ${b.gameName || ""}: 已跳过当前徽章`, "warn");
             continue;
           }
-          if (!res) {
-            log(`[${b.appid}] ${b.gameName || ""}: 卡牌页加载失败（网络错误）`, "warn");
+          if (res.failed) {
+            failedPages++;
+            const reason = res.status ? `HTTP ${res.status}` : "网络请求失败";
+            log(`[${b.appid}] ${b.gameName || ""}: 卡牌页加载失败（${reason}）`, "warn");
             continue;
           }
           if (res.error) throw res.error;
           if (!res.info && !res.noCards) {
+            failedPages++;
             log(`[${b.appid}] ${b.gameName || ""}: 未读到卡牌页内容`, "warn");
             continue;
           }
@@ -477,7 +465,8 @@ const { log, setStatus, setProgress, hideProgress } = scanStatus;
       if (!state.stopRequested && !queue.stopped) {
         updateSummary();
         setSummaryVisibility(resultCount > 0);
-        if (!resultCount) log("没有符合条件的卡组");
+        if (failedPages) log(`${failedPages} 个卡组读取失败`, "warn");
+        else if (!resultCount) log("没有符合条件的卡组");
       }
 
     } catch (e) {

@@ -2,7 +2,7 @@ import { marketFetch } from "../request/http.js";
 import { state } from "../state.js";
 import { buyOrderItemLink, createLongTermBuyOrder, getBuyOrderBilling, verifyBuyOrderItem, getBuyOrderSession } from "./orders.js";
 import { showConfirmation } from "../ui/confirmation.js";
-import { RequestQueue } from "../request/queue.js";
+import { scanQueueFactory } from "../request/queue.js";
 import {
   aggregateActiveBuyOrders,
   isCancelBuyOrderResponseSuccessful,
@@ -444,12 +444,7 @@ export async function refreshActiveBuyOrders() {
   state.activeOrdersLoading = true;
   updateAllActionStates();
   setStatus("正在读取订购单…");
-  const queue = new RequestQueue(
-    state,
-    null,
-    null,
-    { stopPredicate: () => false }
-  );
+  const queue = createRequestQueuePool(1, scanQueueFactory());
   try {
     const snapshot = await readActiveBuyOrders(queue);
     applyActiveBuyOrderSnapshot(snapshot);
@@ -494,12 +489,7 @@ export async function querySelectedOrderPrices() {
   updateAllActionStates();
   const queue = createRequestQueuePool(
     getHtmlRequestConcurrency(state.cfg),
-    () => new RequestQueue(
-      state,
-      text => setStatus(text || "正在查价"),
-      null,
-      { stopPredicate: () => false }
-    )
+    scanQueueFactory(text => setStatus(text || "正在查价"))
   );
   let found = 0;
   let quotes = 0;

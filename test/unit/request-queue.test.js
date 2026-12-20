@@ -290,6 +290,80 @@ test("stop aborts an active fetch and settles even if the transport is pending",
   assertStoppedAndClean(queue);
 });
 
+test("scan workers share one pause, then retry only failed reads", async () => {
+  const timer = new ManualTimers();
+  const calls = [];
+  const options = {
+    timer, scanCooldown: { until: 0 },
+    fetch(url) {
+      calls.push([url, timer.now()]);
+      if (!timer.now()) {
+        if (url === PRICE_URL) return response(403);
+        throw new TypeError("Failed to fetch");
+      }
+      return response(200);
+    },
+  };
+  const queues = Array.from({ length: 3 }, () => new RequestQueue(null, null, null, options));
+  const first = queues[0].fetch(ORDINARY_URL);
+  const second = queues[1].fetch(PRICE_URL);
+  await flushUntil(() => timer.pendingCount === 2, "concurrent retry waits");
+  const third = queues[2].fetch("next");
+  await flushUntil(() => timer.pendingCount === 3, "new work paused");
+  timer.advanceBy(1499);
+  await flushUntil(() => timer.pendingCount === 3, "last millisecond");
+  assert.equal(calls.length, 2);
+  timer.advanceBy(1);
+  await Promise.all([first, second, third]);
+  assert.deepEqual(calls.slice(2).sort(), [[ORDINARY_URL, 1500], [PRICE_URL, 1500], ["next", 1500]].sort());
+  assert.equal(getPriceOverviewRateState(timer.now()).count, 2);
+  queues.forEach(queue => queue.stop());
+});
+
+test("scan retries respect Retry-After and stop after one retry", async () => {
+  const timer = new ManualTimers();
+  let attempts = 0;
+  const queue = new RequestQueue(null, null, null, {
+    timer, scanCooldown: { until: 0 },
+    fetch() {
+      attempts++;
+      return new Response("limited", { status: 429, headers: { "Retry-After": "3" } });
+    },
+  });
+  const result = capture(queue.fetch(PRICE_URL));
+  await flushUntil(() => timer.pendingCount, "rate limit pause");
+  timer.advanceBy(2999);
+  await flushUntil(() => timer.pendingCount, "server requested pause");
+  assert.equal(attempts, 1);
+  timer.advanceBy(1);
+  await flushUntil(() => attempts === 2, "retry");
+  assert.equal((await result).reason.status, 429);
+  queue.stop();
+});
+
+test("scan retry excludes writes, permanent errors, and cancelled reads", async () => {
+  const timer = new ManualTimers();
+  let calls = 0;
+  const queue = new RequestQueue(null, null, null, {
+    timer, scanCooldown: { until: 0 },
+    fetch(url) { calls++; return response(url === "missing" ? 404 : 503); },
+  });
+  assert.equal((await capture(queue.fetch("write", { method: "POST" }))).reason.status, 503);
+  assert.equal((await capture(queue.fetch("missing"))).reason.status, 404);
+  const controller = new AbortController();
+  const skipped = capture(queue.fetch("skip", { signal: controller.signal }));
+  await flushUntil(() => timer.pendingCount, "retry pause");
+  controller.abort();
+  timer.advanceBy(1500);
+  assert.equal((await skipped).reason.status, 0);
+  const stopped = capture(queue.fetch("stop"));
+  await flushUntil(() => timer.pendingCount, "next pause");
+  queue.stop();
+  assert.equal((await stopped).reason.status, 0);
+  assert.equal(calls, 4);
+  assert.equal(timer.pendingCount, 0);
+});
+
 test("ordinary requests do not count, cool down, or retry 429 responses", async () => {
   const timers = new ManualTimers();
   const statuses = [];

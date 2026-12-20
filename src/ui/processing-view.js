@@ -1,15 +1,22 @@
 import { state } from "../state.js";
 import { createFrameScheduler } from "../utils/dom.js";
 
-// Several workers can finish in one frame, especially on cache hits.
+export function limitProcessingUpdates(update) {
+  let next = 0;
+  return (...args) => {
+    const now = performance.now();
+    if (now < next) return;
+    next = now + 120;
+    update(...args);
+  };
+}
+
 export function createProcessingRefresh(queue, render) {
   const visible = () => document.getElementById("stch-tab-surplus")?.classList.contains("active");
-  const schedule = createFrameScheduler(() => {
+  const schedule = limitProcessingUpdates(createFrameScheduler(() => {
     if (!queue.stopped && visible()) render();
-  });
-  return (count = 1) => {
-    if ((count === 1 || count % 5 === 0) && visible()) schedule();
-  };
+  }));
+  return () => { if (visible()) schedule(); };
 }
 
 export function syncProcessingView() {

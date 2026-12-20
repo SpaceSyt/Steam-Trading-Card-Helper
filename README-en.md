@@ -5,7 +5,7 @@
 Steam Trading Card Helper is a Tampermonkey userscript for scanning card prices, placing buy orders, crafting badges, processing inventory items and comparing trade offers.
 
 > [!IMPORTANT]
-> **v2.8.0** improves scan performance and pricing for both buying and selling, simplifies wording across the interface, and adds support for processing Winter Sale items.
+> **v2.8.1** speeds up price scans and inventory display and simplifies the interface and sidebar. Price history now lets you switch between short-term trading suggestions and long-term sales history. Item processing scans regular and foil cards together. Check **Foils** to show foil cards without rescanning.
 >
 > For high-volume cards, selling with **Follow** cuts estimated average wait time by 74% and increases net proceeds by 3% compared with listing at the lowest ask. Buying with **Aggressive** costs 25% less than buying at the lowest ask and cuts estimated average wait time by 72% compared with placing an order at the highest bid.
 
@@ -92,7 +92,7 @@ Settings let you skip sets likely to exceed your limit and automatically blackli
 - In **Buy orders**, select orders and click **Fetch prices** to see the lowest asks and suggested bids. **Select overpriced** picks bids above the suggestion. **Select underpriced** picks bids below it.
 - **Relist** cancels the original orders first, then bids for the remaining quantities at the prices shown in the preview. The replacement orders may fail. To cancel without reordering, use **Cancel orders**.
 - In **Price history**, select an app from scan results or enter a game ID, then choose cards, emoticons or backgrounds. You can also paste a market link. Switch between regular and foil cards in the same row. Drag the handle to reorder items or click the row to open the market listing.
-- A blue price next to a quote excludes isolated orders. Active items show suggested bids, asks and net proceeds. Less active items show the last sale, the most recent date of the period low and the price range. Historical prices use Steam’s median for each time bucket.
+- A blue price next to a quote excludes isolated orders. Short periods show suggested bids, asks and net proceeds. Long periods show the last sale, the most recent date of the period low and the price range. Historical prices use Steam’s median for each time bucket. Trading activity sets the default period. Your choice is saved per item.
 
 ## Craft badges
 
@@ -102,7 +102,7 @@ The scan skips blacklisted games. **One level at a time** submits each level sep
 
 Choose an app and click **Scan items**. For Steam items, **Better as gems** is on by default. To sell in bulk, uncheck it and select **Marketable**.
 
-- **Winter Sale items** — Choose **Steam** under **App** and **Event items** under **Type** to scan this Winter Sale's cards, backgrounds and emoticons. Check **Foils** to include foil cards.
+- **Winter Sale items** — Choose **Steam** under **App** and **Event items** under **Type** to scan this Winter Sale's cards, backgrounds and emoticons. Unchecking **Foils** hides and deselects foil cards.
 - **Reserve cards for max level** is on by default. Regular cards are reserved for the levels left to reach level 5. Foils and uncapped sale cards only reserve one of each card until the badge reaches level 1. Turn this setting off to release all card reserves.
 - **Backgrounds and emoticons** default to one reserved copy per item. The scan skips Points Shop items by default. Enable **Keep Points Shop items first** to count these copies toward your reserve and keep them first.
 - **Favorites** — Click **Favorite** to exclude those item types from sales and gem conversion. Remove them from **Favorites** when you want to process them again.

@@ -592,9 +592,12 @@
       color: #8f98a0;
       font-size: 13px;
     }
-    .stch-inv-tile {
+    .stch-processing-results .stch-inv-tile { contain: strict; }
+    .stch-collection-tile {
       content-visibility: auto;
       contain-intrinsic-size: 86px;
+    }
+    .stch-inv-tile {
       position: relative;
       aspect-ratio: 1 / 1;
       min-width: 0;
@@ -622,7 +625,7 @@
       box-shadow: inset 0 0 22px rgba(102, 192, 244, 0.72), 0 0 0 2px #66c0f4, 0 0 12px rgba(102, 192, 244, 0.9);
       background: #23384a;
     }
-    .stch-inv-tile.selected::before {
+    .stch-inv-tile.selected:not(.stch-inv-pending)::before {
       content: "✓";
       position: absolute;
       inset: 0;
@@ -973,7 +976,7 @@
     .stch-h-info { padding-right: 95px; gap: 4px 16px; margin-top: 3px; min-height: 24px; }
     .stch-h-sale { color: #75b022; }
     .stch-h-kind { color: #8f98a0; }
-    .stch-expiry { color: #ffc902; }
+    .stch-expiry, .stch-h-last { color: #ffc902; }
     .stch-h-row button { padding: 0; cursor: pointer; color: #bdd5e5; background: transparent; border: none; }
     .stch-h-row button:hover { color: white; }
     .stch-h-row .stch-h-type { position: relative; padding: 2px 6px; background: #0e1621; border-radius: 3px; font: inherit; }
@@ -1058,6 +1061,11 @@
       white-space: pre-wrap;
       word-break: break-all;
     }
+    #stch-surplus-log, #stch-processing-list, #stch-surplus-progress-wrap {
+      contain: strict;
+      overflow-anchor: none;
+    }
+    #stch-surplus-progress-bar { transition: none; }
     #stch-craft-log,
     #stch-surplus-log {
       flex: 0 0 19vh;
@@ -1171,6 +1179,10 @@
       text-align: right;
       font-variant-numeric: tabular-nums;
       white-space: nowrap;
+    }
+    .stch-processing-dialog-item {
+      content-visibility: auto;
+      contain-intrinsic-block-size: auto 16px;
     }
     .stch-processing-dialog-item.sell {
       grid-template-columns: minmax(0, 1fr) 58px 95px 95px;

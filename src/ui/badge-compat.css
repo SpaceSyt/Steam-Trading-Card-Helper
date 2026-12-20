@@ -1,4 +1,13 @@
 @media (min-width: 911px) {
+  .profile_xp_block:has(> #stch-entry-btn):has(> .parent[class*="svelte-"]) {
+    display: flow-root;
+    & > .parent {
+      float: right;
+      margin: 4px 0 0;
+      padding: 0;
+      text-align: right;
+    }
+  }
   .profile_xp_block:has(> #stch-entry-btn):has(.es_faq_cards) {
     display: grid;
     grid-template-columns: auto 1fr auto;

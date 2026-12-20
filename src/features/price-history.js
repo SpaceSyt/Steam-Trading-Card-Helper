@@ -1,6 +1,6 @@
 import { SIDEBAR_GEM_SACK_HASH } from "../constants.js";
 import { state } from "../state.js";
-import { RequestQueue } from "../request/queue.js";
+import { scanQueueFactory } from "../request/queue.js";
 import { getWalletForPricing } from "../services/market-wallet.js";
 import { isScanQuoteFresh } from "../services/badge-prices.js";
 import { getMarketListingUrl } from "../parsers/market-listing.js";
@@ -73,8 +73,7 @@ export function resetPriceHistoryRuntime() {
 async function run(action) {
   if (isPriceOverviewProbeBlocked()) return status("请先停止当前操作", "warn");
   const limit = getHtmlRequestConcurrency(state.cfg);
-  const current = queue = createRequestQueuePool(limit, () =>
-    new RequestQueue(state, status, null, { stopPredicate: () => false }));
+  const current = queue = createRequestQueuePool(limit, scanQueueFactory(status));
   setBusy(true);
   status();
   try {
@@ -181,25 +180,34 @@ function rowFor(item) {
     select.className = "stch-input stch-h-period";
     select.setAttribute("aria-label", "价格走势时间范围");
     const history = q.history;
-    for (const range of history.ranges) select.add(new Option(period(range.hours), range.hours));
+    const short = document.createElement("optgroup");
+    const long = document.createElement("optgroup");
+    short.label = "短期";
+    long.label = "长期";
+    for (const r of history.ranges) (r.short ? short : long).append(new Option(period(r.hours), r.hours));
+    select.append(short, long);
     const draw = () => {
-      const r = history.ranges.find(r => r.hours === item.hours) || history.ranges[history.liquid ? 1 : 0];
+      const r = history.ranges.find(r => r.hours === item.hours) || history.ranges.find(r => r.hours === history.defaultHours);
       select.value = r.hours;
       volume.textContent = formatInt(r.volume);
       info.replaceChildren();
-      const metric = (text, value, cls = "") => {
+      const metric = (text, value, cls, time) => {
         const span = createTextSpan("", text + " ");
-        span.append(createTextSpan(cls, value));
+        const price = money(value);
+        span.append(cls && value > 0 ? createTextSpan(cls, price) : price);
+        if (time) span.append(" " + date(time, !r.hours || r.hours >= 8760));
         info.append(span);
+        return span;
       };
-      if (history.liquid) {
-        metric("建议买价", money(q.buy), "stch-effective");
-        metric("建议卖价", money(q.sale), "stch-h-sale");
-        metric("到手", money(q.net));
+      if (r.short) {
+        metric("建议买价", q.buy, "stch-effective");
+        metric("建议卖价", q.sale, "stch-h-sale");
+        metric("到手", q.net);
       } else {
-        metric("上次成交", money(history.last) + " " + date(history.lastAt, !r.hours || r.hours >= 8760));
-        metric("上次低价", money(r.low) + " " + date(r.lowAt, !r.hours || r.hours >= 8760));
-        metric("区间", r.volume ? money(r.low) + " – " + money(r.high) : "—");
+        metric("上次成交", history.last, "stch-h-last", history.lastAt);
+        metric("上次低价", r.low, "stch-effective", r.lowAt);
+        const range = metric("区间", r.low, "stch-effective");
+        if (r.volume) range.append(" – ", createTextSpan("stch-h-sale", money(r.high)));
       }
     };
     select.onchange = () => {

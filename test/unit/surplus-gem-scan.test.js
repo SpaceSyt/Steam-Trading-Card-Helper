@@ -17,7 +17,7 @@ globalThis.GM_getValue = (_key, fallback) => fallback;
 globalThis.GM_setValue = () => {};
 
 const { state } = await import("../../src/state.js");
-const { getSurplusResultKey, startSurplusScan, updateSurplusSummary } = await import("../../src/features/surplus.js");
+const { getSurplusResultKey, getVisibleSurplusResults, startSurplusScan, updateSurplusSummary } = await import("../../src/features/surplus.js");
 const { loadGrindInventoryItems } = await import("../../src/features/grind.js");
 const { loadCommunityInventoryCards } = await import("../../src/services/inventory.js");
 
@@ -194,6 +194,7 @@ test("a failed gem lookup does not hide marketable backgrounds or reduce the res
 
 test("surplus scan compares per-card gem proceeds and leaves unavailable yields unknown", async t => {
   const cards = [card(2, "Anarchist"), card(3, "Balkan"), card(4, "FBI", "可分解为 40 宝石")];
+  cards[2].tags[1].internal_name = "cardborder_1";
   const lookups = [];
   const unexpected = [];
   t.mock.method(RequestQueue.prototype, "fetch", async rawUrl => {
@@ -217,7 +218,9 @@ test("surplus scan compares per-card gem proceeds and leaves unavailable yields 
     unexpected.push(rawUrl);
     throw new Error("Unexpected request");
   });
-  state.cfg.surplusKeepMaxLevelCards = false;
+  const previous = state.cfg;
+  state.cfg = { ...previous, surplusKeepMaxLevelCards: false, surplusIncludeFoil: false, surplusOnlyRecommended: false };
+  t.after(() => { state.cfg = previous; });
   setActiveCurrencyContext({ wallet_currency: 23, wallet_market_minimum: 7, wallet_fee_minimum: 7 });
 
   await startSurplusScan();
@@ -228,6 +231,10 @@ test("surplus scan compares per-card gem proceeds and leaves unavailable yields 
     { appid: "730", item_type: "3", border_color: "0" },
   ]);
   const byName = new Map(state.surplusResults.map(row => [row.cardName, row]));
+  assert.equal(byName.get("FBI").isFoil, true);
+  assert.equal(getVisibleSurplusResults().length, 2);
+  state.cfg.surplusIncludeFoil = true;
+  assert.equal(getVisibleSurplusResults().length, 3);
   for (const name of ["Anarchist", "FBI"]) {
     const row = byName.get(name);
     assert.equal(row.marketNetCents, 15);
@@ -254,19 +261,26 @@ test("inventory progress coalesces bursts, skips hidden tabs and cannot repaint 
   t.mock.method(document, "getElementById", id => id === "stch-tab-surplus"
     ? { classList: { contains: name => name === "active" && visible } } : null);
   const queue = { stopped: false };
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
   let renders = 0;
   const refresh = createProcessingRefresh(queue, () => renders++);
-  for (let i = 1; i <= 100; i++) refresh(i);
+  for (let i = 1; i <= 100; i++) refresh();
   assert.equal(frames.length, 1);
   frames.shift()();
   assert.equal(renders, 1);
-  refresh(105);
+  now = 50;
+  refresh();
+  assert.equal(frames.length, 0);
+  now = 150;
+  refresh();
   visible = false;
   frames.shift()();
-  refresh(110);
+  now = 300;
+  refresh();
   assert.equal(frames.length, 0);
   visible = true;
-  refresh(115);
+  refresh();
   queue.stopped = true;
   frames.shift()();
   assert.equal(renders, 1);

@@ -1,7 +1,7 @@
 import { state } from "../state.js";
 import { summarizeProcessingItem } from "../services/processed-assets.js";
 
-import { RequestQueue } from "../request/queue.js";
+import { scanQueueFactory } from "../request/queue.js";
 
 import { fetchItemTypeGemValue } from "../services/inventory.js";
 import { readInventoryPages } from "../services/inventory-pages.js";
@@ -35,10 +35,10 @@ import {
 
 import { grindStatus } from "../status-controllers.js";
 import { enableTileDragSelection } from "../ui/checkbox-drag.js";
-import { appendInventoryTileText, createInventoryTile, renderInventoryTiles, selectInventoryTiles, createFrameScheduler } from "../utils/dom.js";
-import { countSelected, getInventoryResultKey as getGrindResultKey } from "../utils/selection.js";
+import { appendInventoryTileText, createInventoryTile, inventoryTileTitle, renderInventoryTiles, selectInventoryTiles, createFrameScheduler } from "../utils/dom.js";
+import { getInventoryResultKey as getGrindResultKey } from "../utils/selection.js";
 import { getProcessingDecorationCategories, WINTER_SALE_APPID } from "../services/processing-mode.js";
-import { createProcessingRefresh, syncProcessingView } from "../ui/processing-view.js";
+import { createProcessingRefresh, limitProcessingUpdates, syncProcessingView } from "../ui/processing-view.js";
 import {
   createRequestQueuePool,
   getHtmlRequestConcurrency,
@@ -315,18 +315,21 @@ const { log: grindLog, setStatus: setGrindStatus, setProgress: setGrindProgress,
       return;
     }
 
-    const recommended = visible.filter(item => !item.processed && item.recommendationKey === "grind");
-    const visibleQuantity = visible.reduce((sum, item) => sum + item.quantity, 0);
-    const recommendedQuantity = recommended.reduce((sum, item) => sum + item.quantity, 0);
-    const recommendedGems = recommended.reduce((sum, item) => sum + item.totalGems, 0);
-    const selectedCount = countSelected(state.selectedGrindResults, visible, getGrindResultKey);
+    let visibleQuantity = 0, recommendedQuantity = 0, recommendedGems = 0;
+    for (const item of visible) {
+      visibleQuantity += item.quantity;
+      if (!item.processed && item.recommendationKey === "grind") {
+        recommendedQuantity += item.quantity;
+        recommendedGems += item.totalGems;
+      }
+    }
     const gemPrice = state.grindGemPrice || {};
     const priceText = gemPrice.priceCents
       ? `宝石袋 ${formatMoney(gemPrice.priceCents)} / 税后 ${formatMoney(getGemSackSellerNetCents(gemPrice.priceCents))}`
       : "暂无宝石袋价格";
     summary.innerHTML =
       `显示 <b>${visible.length}</b> 种 / <b>${visibleQuantity}</b> 件` +
-      selectionText(selectedCount, " · ") +
+      selectionText(state.selectedGrindResults.size, " · ") +
       (state.processingApp ? "" : ` · 建议分解 <b>${recommendedQuantity}</b> 件 · <b>${formatInt(recommendedGems)}</b> 宝石 · ${priceText}`);
     syncProcessingView();
   }
@@ -336,7 +339,7 @@ const { log: grindLog, setStatus: setGrindStatus, setProgress: setGrindProgress,
     updateSurplusActionState();
   });
 
-  export function renderGrindResults(changed, previous) {
+  export function renderGrindResults(changed) {
     const list = document.getElementById("stch-grind-list");
     if (!list) return;
     enableTileDragSelection(list, {
@@ -375,7 +378,7 @@ const { log: grindLog, setStatus: setGrindStatus, setProgress: setGrindProgress,
       const tile = createInventoryTile({
         key,
         selected: state.selectedGrindResults?.has(key),
-        title,
+        title: inventoryTileTitle(item, title),
         imageUrl: item.imageUrl,
         label,
         volumeZero: item.volume === 0,
@@ -390,10 +393,10 @@ const { log: grindLog, setStatus: setGrindStatus, setProgress: setGrindProgress,
       appendInventoryTileText(tile, "div", "stch-inv-name", label || "未知物品");
 
       return tile;
-    }, changed, previous);
+    }, changed);
 
     updateGrindSummary(visible);
-    updateSurplusActionState();
+    if (!state.surplusActionRunning) updateSurplusActionState();
   }
 
   export async function startGrindScan(options = {}) {
@@ -421,12 +424,7 @@ const { log: grindLog, setStatus: setGrindStatus, setProgress: setGrindProgress,
     updateAllActionStates();
 
     const cfg = state.cfg;
-    const createQueue = () => new RequestQueue(
-      state,
-      setGrindStatus,
-      grindLog,
-      { stopPredicate: currentState => Boolean(currentState?.grindStopRequested) }
-    );
+    const createQueue = scanQueueFactory(setGrindStatus, () => state.grindStopRequested);
     const htmlQueue = createRequestQueuePool(getHtmlRequestConcurrency(cfg), createQueue);
     const otherQueue = createRequestQueuePool(getOtherRequestConcurrency(cfg), createQueue);
     const stopQueues = () => {
@@ -478,12 +476,13 @@ const { log: grindLog, setStatus: setGrindStatus, setProgress: setGrindProgress,
       let failed = 0;
 
       let completed = 0;
+      const priceProgress = limitProcessingUpdates(setGrindProgress);
       await runWithConcurrency(
         toPrice,
         getHtmlRequestConcurrency(cfg),
         async item => {
           if (state.grindStopRequested) return;
-          setGrindProgress(
+          priceProgress(
             completed,
             toPrice.length,
             `查价 ${completed + 1}/${toPrice.length} · ${item.itemName || item.marketHashName}`
@@ -514,7 +513,7 @@ const { log: grindLog, setStatus: setGrindStatus, setProgress: setGrindProgress,
           applyItemRecommendation(item, gemPrice.priceCents);
           state.grindResults.push(item);
           completed++;
-          refresh(completed);
+          refresh();
         }
       );
 

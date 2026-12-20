@@ -25,6 +25,11 @@ function firstDefined(...values) {
   return values.find(value => value !== undefined);
 }
 
+export function scanQueueFactory(onStatus, stopPredicate) {
+  const options = { scanCooldown: { until: 0 }, stopPredicate };
+  return () => new RequestQueue(null, onStatus, null, options);
+}
+
 export class RequestQueue {
   constructor(
     state = null,
@@ -68,6 +73,7 @@ export class RequestQueue {
       return Number(typeof nowValue === "function" ? nowValue.call(nowContext) : nowValue);
     };
     this._fetchImpl = runtime.fetch || runtime.fetchImpl || null;
+    this._scanCooldown = runtime.scanCooldown;
     this._stopPredicate = runtime.stopPredicate || runtime.shouldStop || null;
     this._AbortController = Object.prototype.hasOwnProperty.call(runtime, "AbortController")
       ? runtime.AbortController
@@ -359,8 +365,24 @@ export class RequestQueue {
     return result.value;
   }
 
+  _retryScan(job, response) {
+    const cooldown = this._scanCooldown;
+    if (!cooldown || job.fetchOptions.signal?.aborted || job.isCancelled?.()
+      || (job.fetchOptions.method || job.url?.method || "GET").toUpperCase() !== "GET") return false;
+    const now = this._now();
+    const after = response?.headers?.get("Retry-After");
+    if (!job.retried && cooldown.until <= now) cooldown.until = now + 1500;
+    if (after) {
+      const until = /^\d+$/.test(after) ? now + Number(after) * 1000 : Date.parse(after);
+      if (Number.isFinite(until) && until > cooldown.until) cooldown.until = until;
+    }
+    if (job.retried) return false;
+    job.retried = true;
+    return true;
+  }
+
   async _attempt(job) {
-    const requestStartedAt = this._now();
+    let requestStartedAt = this._now();
     let attempted = false;
     let cancelActive;
     job.cancelPromise = new Promise(resolve => {
@@ -371,7 +393,12 @@ export class RequestQueue {
     const prepared = this._prepareFetch(job);
 
     try {
-      if (this.stopped || job.isCancelled?.()) throw CANCELLED;
+      if (this.stopped || job.isCancelled?.() || prepared.options.signal?.aborted) throw CANCELLED;
+      while (this._scanCooldown?.until > requestStartedAt) {
+        if (!await this._wait(Math.min(250, this._scanCooldown.until - requestStartedAt))
+          || job.isCancelled?.() || prepared.options.signal?.aborted) throw CANCELLED;
+        requestStartedAt = this._now();
+      }
       if (job.policy.retry429 && this._retryAfter > this._now()) {
         const ready = await this._sleepWithCountdown(this._retryAfter - this._now(),
           seconds => `429 限流冷却中 (第${this._consecutive429}次, ${seconds}s)`);
@@ -403,7 +430,7 @@ export class RequestQueue {
       );
       if (this.stopped) throw CANCELLED;
 
-      if (response.status === 429 && job.policy.retry429) {
+      if (response.status === 429 && job.policy.retry429 && !this._scanCooldown) {
         this._consecutive429++;
         this._retryAfter = this._now() + PRICE_OVERVIEW_WINDOW_MS;
         if (this._consecutive429 >= 3 && !this._429Warned && this.onLog) {
@@ -425,7 +452,7 @@ export class RequestQueue {
         this.onStatus("扫描卡牌价格中", true);
       }
 
-      if (response.status >= 500 && job.policy.applyInterval) {
+      if (response.status >= 500 && job.policy.applyInterval && !this._scanCooldown) {
         await this._sleep(this._policyInterval(job.policy) * 3);
         if (this._externalStopRequested() && !this.stopped) this.stop();
         if (this.stopped) throw CANCELLED;
@@ -433,6 +460,10 @@ export class RequestQueue {
 
       const text = await this._awaitActive(job, () => response.text());
       if (this.stopped) throw CANCELLED;
+      if (this._scanCooldown && (response.status === 403 || response.status === 408
+        || (response.status === 429 && (job.policy.name !== "priceoverview" || job.policy.retry429))
+        || response.status >= 500 || (response.ok && !text))
+        && this._retryScan(job, response)) return { retry: true };
       let data = null;
       if (!/^\s*(?:<|--)/.test(text)) {
         try { data = JSON.parse(text); } catch (_) {}
@@ -445,10 +476,11 @@ export class RequestQueue {
       }
       return { attempted, retry: false, requestStartedAt };
     } catch (error) {
-      if (error === CANCELLED || this.stopped) {
+      if (error === CANCELLED || this.stopped || prepared.options.signal?.aborted || job.isCancelled?.()) {
         this._rejectJob(job, stoppedError());
         return { attempted: false, retry: false, requestStartedAt };
       }
+      if (attempted && error?.name !== "AbortError" && this._retryScan(job)) return { retry: true };
       this._rejectJob(job, { error: error?.message || String(error) });
       return { attempted, retry: false, requestStartedAt };
     } finally {

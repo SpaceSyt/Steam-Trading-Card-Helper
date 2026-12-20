@@ -15,24 +15,13 @@ export function summarizeHistory(points, event, now = Date.now() / 1000) {
   if (!Array.isArray(points)) return;
   const last = points.at(-1);
   const end = Math.max(now - 7200, last?.time || 0);
-  let day = 0, recent = 0, active = 0, activeRecent = 0;
-  for (let i = points.length - 1; i >= 0; i--) {
-    if (!points[i]) return;
-    const { time, purchases } = points[i];
-    if (time <= end - 86400) break;
-    day += purchases;
-    active++;
-    if (time > end - 10800) {
-      recent += purchases;
-      activeRecent++;
-    }
-  }
-  const liquid = (day >= 48 && active >= 8) || (recent >= 60 && activeRecent >= 3);
-  const periods = liquid ? event ? [3, 6, 12, 24, 0] : [6, 24, 168, 720, 0] : [720, 2160, 4320, 8760, 0];
+  const periods = event ? [3, 6, 12, 24, 168, 720, 0] : [6, 24, 168, 720, 2160, 4320, 8760, 0];
   const ranges = [];
+  let day = 0, recent = 0, active = 0, activeRecent = 0;
   let i = points.length, volume = 0, low, high, lowAt, next = Infinity;
   for (const hours of periods) {
-    const cutoff = hours ? (liquid ? end : now) - hours * 3600 : 0;
+    const short = hours > 0 && hours <= 24;
+    const cutoff = hours ? (short ? end : now) - hours * 3600 : 0;
     while (i && points[i - 1]?.time > cutoff) {
       const { time, price_median, purchases } = points[--i];
       if (!Number.isSafeInteger(time) || time >= next || time > now + 300
@@ -40,15 +29,24 @@ export function summarizeHistory(points, event, now = Date.now() / 1000) {
         || !Number.isFinite(price_median) || price_median <= 0) return;
       next = time;
       volume += purchases;
-      if (!liquid) {
-        const price = Math.round(price_median * 100);
-        if (low == null || price < low) { low = price; lowAt = time; }
-        if (high == null || price > high) high = price;
+      if (time > end - 10800) {
+        recent += purchases;
+        activeRecent++;
       }
+      const price = Math.round(price_median * 100);
+      if (low == null || price < low) { low = price; lowAt = time; }
+      if (high == null || price > high) high = price;
     }
-    ranges.push({ hours, volume, low, high, lowAt });
+    if (hours === 24) {
+      day = volume;
+      active = points.length - i;
+    }
+    ranges.push({ hours, short, volume, low, high, lowAt });
   }
-  if (!i) return { liquid, day, ranges, last: last && Math.round(last.price_median * 100), lastAt: last?.time };
+  if (i) return;
+  const liquid = (day >= 48 && active >= 8) || (recent >= 60 && activeRecent >= 3);
+  const defaultHours = liquid ? (event ? 6 : 24) : 720;
+  return { defaultHours, day, ranges, last: last && Math.round(last.price_median * 100), lastAt: last?.time };
 }
 
 async function readHistory(name, queue, currencyId) {
@@ -75,7 +73,7 @@ export async function fetchWatchQuote(name, queue, currency, cached) {
   const buy = bids && calculateAutomaticBuyPrice(bids, { strategy: "aggressive", minimumPriceMinor, incrementMinor });
   const sell = asks && calculateAutomaticSellPrice({ ...asks, volume: history.day },
     { strategy: "follow", minimumPriceMinor, incrementMinor });
-  const net = history.liquid && sell && getSellerReceiveForBuyerPrice(sell.finalPriceMinor, currency);
+  const net = sell && getSellerReceiveForBuyerPrice(sell.finalPriceMinor, currency);
   const sale = net && Math.max(getBuyerPriceForSellerReceive(net, currency), (bid || 0) + incrementMinor);
   return { history, bid, ask, effectiveBid: buy?.effectiveHighestBuyMinor,
     effectiveAsk: sell?.effectiveLowestSellMinor, buy: buy?.finalPriceMinor, sale, net,

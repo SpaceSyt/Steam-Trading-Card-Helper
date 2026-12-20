@@ -6,7 +6,7 @@ import { showConfirmation } from "../ui/confirmation.js";
 
 import { state } from "../state.js";
 
-import { RequestQueue } from "../request/queue.js";
+import { RequestQueue, scanQueueFactory } from "../request/queue.js";
 
 import { formatMoney } from "../utils/format.js";
 
@@ -60,12 +60,7 @@ function describeOrderError(error) {
     updateAllActionStates();
 
     const cfg = state.cfg;
-    const queue = createRequestQueuePool(getHtmlRequestConcurrency(cfg), () => new RequestQueue(
-      state,
-      setOrderStatus,
-      orderLog,
-      { stopPredicate: () => false }
-    ));
+    const queue = createRequestQueuePool(getHtmlRequestConcurrency(cfg), scanQueueFactory(setOrderStatus));
 
     try {
       setOrderStatus(`读取 ${appid}${isFoil ? " 闪卡" : ""}`);

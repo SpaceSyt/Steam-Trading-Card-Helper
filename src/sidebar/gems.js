@@ -86,9 +86,12 @@ import { getActiveCurrencyContext } from "../services/currency.js";
       sessionGemCurrencyId = currencyId;
       const pending = loadSessionGemPrice(queue);
       sessionGemPricePromise = pending;
-      pending.then(value => {
-        if (sessionGemPricePromise === pending) sessionGemCurrencyId = value.currencyId;
-      }, () => {});
+      const settle = value => {
+        if (sessionGemPricePromise !== pending) return;
+        if (value?.priceCents) sessionGemCurrencyId = value.currencyId;
+        else sessionGemPricePromise = null;
+      };
+      pending.then(settle, () => settle(null));
     }
     return sessionGemPricePromise;
   }

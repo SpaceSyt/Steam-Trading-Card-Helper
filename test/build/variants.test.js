@@ -7,7 +7,7 @@ import { runInNewContext } from "node:vm";
 import { parse } from "acorn";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const selectors = ["trade_offer_your_sum", "trade_offer_their_sum", "your_slots_count", "their_slots_count", "es_faq_cards"];
+const selectors = ["trade_offer_your_sum", "trade_offer_their_sum", "your_slots_count", "their_slots_count", "es_faq_cards", "svelte-"];
 const names = new Set();
 
 function bundleContent(source) {

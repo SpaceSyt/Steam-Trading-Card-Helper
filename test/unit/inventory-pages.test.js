@@ -97,13 +97,37 @@ test("submitted stack quantities follow only the same owner's asset until Steam 
   assert.equal((await inventory(10))[0].pendingQuantity, undefined);
 });
 
+test("failed pagination cannot clear a submitted quantity on an earlier page", async () => {
+  const owner = "partial";
+  recordProcessedAsset(owner, { quantity: 1, inventoryCount: 2 },
+    { assetid: "7", originalAmount: 2, amount: 1 }, 1);
+  let page = 0;
+  await assert.rejects(collect(readInventoryPages(owner, { async fetch() {
+    if (page++) throw new Error("offline");
+    return { data: { success: 1, assets: [{ assetid: "7", amount: "1" }], more_items: 1, last_assetid: "7" } };
+  } })), /offline/);
+  const data = { success: 1, assets: [{ assetid: "7", amount: "2" }] };
+  const [retry] = await collect(readInventoryPages(owner, { fetch: async () => ({ data }) }));
+  assert.equal(retry.assets[0].pendingQuantity, 1);
+});
+
+test("overlapping pages do not offer the same asset twice", async () => {
+  const snapshot = {};
+  let page = 0;
+  const queue = { async fetch() {
+    return { data: { success: 1, assets: [{ assetid: "7", amount: "1" }], more_items: !page++, last_assetid: "7" } };
+  } };
+  await assert.rejects(collect(readInventoryPages("overlap", queue, { snapshot })), /库存分页/);
+  assert.equal(snapshot.complete, false);
+});
+
 test("missing or repeating cursors stop without reusing partial inventories", async () => {
   for (const cursor of ["", "9"]) {
     const snapshot = {};
     let calls = 0;
     const queue = { async fetch() {
       assert.ok(++calls <= 2);
-      return { data: { success: 1, more_items: 1, last_assetid: cursor } };
+      return { data: { success: 1, assets: [{ assetid: String(calls) }], more_items: 1, last_assetid: cursor } };
     } };
     await assert.rejects(collect(readInventoryPages("123", queue, { snapshot })), /库存分页/);
     assert.equal(snapshot.complete, false);

@@ -5,7 +5,7 @@ import { persistMarketObservations } from "../services/market-observations.js";
 
 import { state } from "../state.js";
 
-import { RequestQueue } from "../request/queue.js";
+import { scanQueueFactory } from "../request/queue.js";
 
 import { refreshResultInfo, getResultKey, getSelectedResults, getSelectedOrderResults } from "../services/result-info.js";
 
@@ -39,15 +39,7 @@ const { setStatus: setOrderStatus } = orderStatus;
     updateAllActionStates();
     const cfg = state.cfg;
     const concurrency = getHtmlRequestConcurrency(cfg);
-    const queue = createRequestQueuePool(
-      concurrency,
-      () => new RequestQueue(
-        state,
-        statusFn,
-        logFn,
-        { stopPredicate: () => false }
-      )
-    );
+    const queue = createRequestQueuePool(concurrency, scanQueueFactory(statusFn));
 
     const marketRecords = [];
     let refreshed = 0;

@@ -3,7 +3,7 @@ import { showConfirmation } from "../ui/confirmation.js";
 
 import { state } from "../state.js";
 
-import { RequestQueue } from "../request/queue.js";
+import { scanQueueFactory } from "../request/queue.js";
 
 import { parseCraftableGameCardsHtml, parseCraftCandidatesHtml } from "../parsers/gamecards.js";
 
@@ -285,12 +285,7 @@ const { log: craftLog, setStatus: setCraftStatus, setProgress: setCraftProgress,
     const concurrency = getHtmlRequestConcurrency(cfg);
     const queue = createRequestQueuePool(
       concurrency,
-      () => new RequestQueue(
-        state,
-        null,
-        craftLog,
-        { stopPredicate: currentState => Boolean(currentState?.craftStopRequested) }
-      )
+      scanQueueFactory(null, () => state.craftStopRequested)
     );
     state.craftQueue = queue;
 

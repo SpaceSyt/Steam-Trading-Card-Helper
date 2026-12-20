@@ -233,12 +233,12 @@ export function bindSettingsControls(modal, { applySurplusItemMode, rebuildModal
       }
       applySurplusItemMode();
     }
-    if (["stch-surplus-include-foil", "stch-surplus-keep-max-level-cards"].includes(changedId)) {
+    if (key === "surplusKeepMaxLevelCards") {
       state.surplusResults = [];
       state.selectedSurplusResults = new Set();
       state.surplusGemPrice = null;
-      renderSurplusResults();
     }
+    if (key === "surplusIncludeFoil" || key === "surplusKeepMaxLevelCards") renderSurplusResults();
     if (["stch-grind-reserve-copies", "stch-grind-include-points-shop"].includes(changedId)) {
       state.grindResults = [];
       state.selectedGrindResults = new Set();

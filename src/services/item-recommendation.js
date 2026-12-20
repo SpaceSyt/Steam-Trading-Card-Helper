@@ -1,6 +1,5 @@
 import { getActiveCurrencyContext } from "./currency.js";
 import { formatMoney } from "../utils/format.js";
-import { invalidateInventoryTile } from "../utils/dom.js";
 import {
   getBreakEvenBuyerPriceForNet,
   getGemSackSellerNetCents,
@@ -17,7 +16,6 @@ function recommend(item, key, label, reason) {
 }
 
 export function applyItemRecommendation(item, gemSackPriceCents) {
-  invalidateInventoryTile(item);
   item.gemSackPriceCents = gemSackPriceCents || 0;
   const sackNet = getGemSackSellerNetCents(gemSackPriceCents);
   item.gemValueNetCents = getGemValueFromSackNet(item.totalGems, sackNet);

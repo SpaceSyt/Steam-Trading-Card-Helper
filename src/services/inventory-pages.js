@@ -15,9 +15,11 @@ export async function* readInventoryPages(steamId, queue, options = {}) {
   }
   if (snapshot) Object.assign(snapshot, { inventory, pages: [], complete: false });
   const submitted = getSubmittedAssets(inventory);
-  const missing = submitted?.size ? new Set(submitted.keys()) : null;
+  const pending = submitted?.size
+    ? new Map(Array.from(submitted, ([id, entry]) => [id, { entry, quantity: 0 }])) : null;
   let nextAssetId = "";
   const seenCursors = new Set();
+  const seenAssets = new Set();
   let page = 0;
   do {
     if (shouldStop()) return;
@@ -33,18 +35,20 @@ export async function* readInventoryPages(steamId, queue, options = {}) {
       throw new Error(data?.Error || data?.error || "Steam 未返回可用库存数据");
     }
     const parsed = parseCommunityInventoryPage(data);
-    if (missing) {
-      for (const asset of parsed.assets) {
-        const id = String(asset.assetid);
-        const entry = submitted.get(id);
-        if (!entry) continue;
-        missing.delete(id);
-        const amount = Number(asset.amount);
-        if (!Number.isSafeInteger(amount)) continue;
-        entry.quantity = Math.min(entry.quantity, Math.max(0, amount - entry.remaining));
-        if (entry.quantity) asset.pendingQuantity = entry.quantity;
-        else submitted.delete(id);
-      }
+    if (!parsed.assets.length && (parsed.totalInventoryCount > 0 || nextAssetId || parsed.nextAssetId)) {
+      throw new Error("库存分页数据不完整，请重新检测");
+    }
+    for (const asset of parsed.assets) {
+      const id = String(asset.assetid || "");
+      if (!id || seenAssets.has(id)) throw new Error("库存分页数据不完整，请重新检测");
+      seenAssets.add(id);
+      const match = pending?.get(id);
+      if (!match) continue;
+      const amount = Number(asset.amount);
+      const { entry } = match;
+      if (!Number.isSafeInteger(amount) || amount <= 0) throw new Error("库存分页数据不完整，请重新检测");
+      match.quantity = Math.min(entry.quantity, Math.max(0, amount - entry.remaining));
+      if (match.quantity) asset.pendingQuantity = match.quantity;
     }
     if (Number(data.more_items) === 1) {
       if (!/^\d+$/.test(parsed.nextAssetId) || seenCursors.has(parsed.nextAssetId)) {
@@ -57,6 +61,10 @@ export async function* readInventoryPages(steamId, queue, options = {}) {
     nextAssetId = parsed.nextAssetId;
   } while (nextAssetId);
   if (shouldStop()) return;
-  if (missing) for (const id of missing) submitted.delete(id);
+  if (pending) for (const [id, { entry, quantity }] of pending) {
+    if (submitted.get(id) !== entry) continue;
+    if (quantity) entry.quantity = quantity;
+    else submitted.delete(id);
+  }
   if (snapshot) snapshot.complete = true;
 }

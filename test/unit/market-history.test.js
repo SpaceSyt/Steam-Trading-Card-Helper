@@ -8,33 +8,53 @@ const point = (hours, price_median, purchases = 1) => ({ time: now - hours * 360
 
 test("sparse sales keep the last trade and most recent occurrence of each interval low", () => {
   const s = summarizeHistory([point(10000, 1.2), point(721, 1.7), point(690, 2), point(36, 2), point(12, 3, 5)], false, now);
-  assert.equal(s.liquid, false);
+  assert.equal(s.defaultHours, 720);
   assert.equal(s.last, 300);
   assert.equal(s.lastAt, now - 12 * 3600);
-  assert.deepEqual(s.ranges[0], { hours: 720, low: 200, high: 300, lowAt: now - 36 * 3600, volume: 7 });
-  assert.equal(s.ranges[1].low, 170);
+  assert.deepEqual(s.ranges.find(r => r.hours === 720), { hours: 720, short: false, low: 200, high: 300, lowAt: now - 36 * 3600, volume: 7 });
+  assert.equal(s.ranges.find(r => r.hours === 2160).low, 170);
   assert.equal(s.ranges.at(-1).volume, 9);
   assert.equal(s.ranges.at(-1).low, 120);
   const stale = summarizeHistory([point(3000, 2)], false, now);
-  assert.equal(stale.ranges[0].volume, 0);
-  assert.equal(stale.ranges[0].low, undefined);
+  const month = stale.ranges.find(r => r.hours === 720);
+  assert.equal(month.volume, 0);
+  assert.equal(month.low, undefined);
   assert.equal(stale.last, 200);
   assert.equal(summarizeHistory([], false, now).last, undefined);
 });
 
-test("liquidity uses both frequency and quantity, including short event runs and active foils", () => {
-  assert.equal(summarizeHistory([point(0, 2, 1000)], false, now).liquid, false);
+test("liquidity only selects the default period, including short event runs and active foils", () => {
+  const sparse = summarizeHistory([point(0, 2, 1000)], false, now);
+  assert.equal(sparse.defaultHours, 720);
   const hot = summarizeHistory(Array.from({ length: 25 }, (_, i) => point(24 - i, 0.5, 6)), false, now);
-  assert.equal(hot.liquid, true);
+  assert.equal(hot.defaultHours, 24);
+  assert.deepEqual(hot.ranges.map(r => r.hours), sparse.ranges.map(r => r.hours));
   assert.equal(hot.day, 144);
   assert.equal(hot.ranges[1].volume, 144);
   assert.equal(hot.ranges.at(-1).volume, 150);
   const event = summarizeHistory([point(4, 1, 20), point(3, 1, 25), point(2, 1, 35)], true, now);
-  assert.equal(event.liquid, true);
+  assert.equal(event.defaultHours, 6);
   assert.equal(event.ranges[0].volume, 80);
   assert.equal(event.ranges[1].hours, 6);
   assert.ok(winterCard("5612210-Moonlit Cabin (Foil)"));
   assert.ok(!winterCard("56122100-Moonlit Cabin"));
+});
+
+test("long periods keep prices, dates and sales even for liquid items", () => {
+  const points = [
+    point(8760, 0.3, 8), point(8759, 0.5, 4), point(2160, 2, 2), point(2159, 0.8),
+    ...Array.from({ length: 8 }, (_, i) => point(7 - i, 1, 6)),
+  ];
+  const { ranges } = summarizeHistory(points, false, now);
+  assert.deepEqual(ranges.map(r => [r.hours, r.volume]), [
+    [6, 36], [24, 48], [168, 48], [720, 48], [2160, 49], [4320, 51], [8760, 55], [0, 63],
+  ]);
+  assert.deepEqual(ranges.filter(r => r.short).map(r => r.hours), [6, 24]);
+  const quarter = ranges.find(r => r.hours === 2160);
+  const year = ranges.find(r => r.hours === 8760);
+  assert.deepEqual([quarter.low, quarter.high, quarter.lowAt], [80, 100, points[3].time]);
+  assert.deepEqual([year.low, year.high, year.lowAt], [50, 200, points[1].time]);
+  assert.deepEqual(summarizeHistory(points, true, now).ranges.map(r => r.hours), [3, 6, 12, 24, 168, 720, 0]);
 });
 
 test("winter cards leave the market 30 days after the sale closes", () => {
@@ -86,6 +106,7 @@ test("an empty side stays unpriced, an incomplete book is rejected and expired s
   } };
   const q = await fetchWatchQuote("730-Test", queue, wallet);
   assert.equal(q.ask, 89);
+  assert.ok(q.sale && q.net);
   assert.ok(!q.bid && !q.buy);
   assert.equal(q.history.ranges[0].volume, 0);
   q.history.time -= 300001;

@@ -1,31 +1,63 @@
 import { pruneSelection, setItemsSelected } from "./selection.js";
 
   const inventoryTiles = new WeakMap();
+  const pendingTiles = new WeakMap();
+  let tileObserver;
 
-  export function invalidateInventoryTile(item) {
-    const previous = inventoryTiles.get(item);
-    inventoryTiles.delete(item);
-    return previous;
+  export function getInventoryTile(item) {
+    const tile = inventoryTiles.get(item);
+    return pendingTiles.has(tile) ? null : tile;
   }
 
-  export function renderInventoryTiles(list, items, selected, getKey, createTile, changed, previous) {
+  // Keep names searchable and selections available before loading the full tile.
+  function deferTile(item, key, createTile) {
+    tileObserver ??= new IntersectionObserver(entries => {
+      for (const { target, isIntersecting } of entries) {
+        if (!isIntersecting || !target.isConnected) continue;
+        const pending = pendingTiles.get(target);
+        if (!pending) continue;
+        tileObserver.unobserve(target);
+        pendingTiles.delete(target);
+        const tile = pending.createTile(pending.item, target.dataset.key);
+        if (pending.item.processed) tile.setAttribute("aria-disabled", "true");
+        tile.classList.toggle("selected", target.classList.contains("selected"));
+        inventoryTiles.set(pending.item, tile);
+        target.replaceWith(tile);
+      }
+    }, { scrollMargin: "400px" });
+    const tile = document.createElement("div");
+    tile.className = "stch-inv-tile stch-inv-pending";
+    tile.dataset.key = key;
+    appendInventoryTileText(tile, "div", "stch-inv-name", item.cardName || item.itemName || item.marketHashName);
+    pendingTiles.set(tile, { item, createTile });
+    return tile;
+  }
+
+  export function inventoryTileTitle(item, title) {
+    return item.processedQuantity ? title + `\n已处理 ${item.processedQuantity}` : title;
+  }
+
+  export function renderInventoryTiles(list, items, selected, getKey, createTile, changed) {
+    const previous = inventoryTiles.get(changed);
+    if (previous && !pendingTiles.has(previous)) inventoryTiles.delete(changed);
+    const defer = items.length > 300 && typeof IntersectionObserver !== "undefined";
     const getTile = item => {
       let tile = inventoryTiles.get(item);
       const key = getKey(item);
       if (!tile) {
-        tile = createTile(item, key);
-        if (item.processedQuantity) {
-          tile.title += `\n已处理 ${item.processedQuantity}`;
-          if (item.processed) tile.setAttribute("aria-disabled", "true");
-        }
+        const existing = item === changed ? previous : null;
+        tile = defer && !existing ? deferTile(item, key, createTile) : createTile(item, key, existing);
         inventoryTiles.set(item, tile);
       }
+      if (item.processed && !tile.hasAttribute("aria-disabled")) tile.setAttribute("aria-disabled", "true");
+      if (!tile.parentNode && pendingTiles.has(tile)) tileObserver.observe(tile);
       tile.classList.toggle("selected", selected.has(key));
       return tile;
     };
     if (previous?.parentNode === list && items.includes(changed)) {
       if (changed.processed) selected.delete(getKey(changed));
-      previous.replaceWith(getTile(changed));
+      const tile = getTile(changed);
+      if (previous !== tile) previous.replaceWith(tile);
     } else {
       if (selected.size) pruneSelection(selected, items.filter(item => !item.processed), getKey);
       syncListChildren(list, items.map(getTile));
@@ -51,7 +83,10 @@ import { pruneSelection, setItemsSelected } from "./selection.js";
     const retained = new Set(nodes);
     for (let child = list.firstElementChild; child;) {
       const next = child.nextElementSibling;
-      if (!retained.has(child)) child.remove();
+      if (!retained.has(child)) {
+        if (pendingTiles.has(child)) tileObserver.unobserve(child);
+        child.remove();
+      }
       child = next;
     }
     let next = list.firstChild;

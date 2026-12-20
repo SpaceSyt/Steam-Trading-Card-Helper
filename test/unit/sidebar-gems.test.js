@@ -101,6 +101,13 @@ test("gem price is requested once per page session without 429 retries", async (
   assert.equal(calls.length, 2);
 });
 
+test("failed session quotes can recover without reloading the page", async () => {
+  const failed = await loadSidebarGemPrice({ fetch: async () => { throw { status: 403 }; } });
+  assert.equal(failed.priceCents, 0);
+  const next = await loadSidebarGemPrice({ fetch: async () => ({ status: 200, text: makeListingHtml() }) });
+  assert.equal(next.priceCents, 450);
+});
+
 test("changing the active currency replaces a pending session gem quote", async () => {
   let finishUsd;
   setActiveCurrencyContext({ wallet_currency: 1, wallet_market_minimum: 1 });
