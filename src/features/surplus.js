@@ -1,9 +1,9 @@
 import { state } from "../state.js";
 import { summarizeProcessingItem } from "../services/processed-assets.js";
 
-import { RequestQueue } from "../request/queue.js";
+import { scanQueueFactory } from "../request/queue.js";
 
-import { parseGameCardsHtml } from "../parsers/gamecards.js";
+import { parseBadgeInfo } from "../parsers/gamecards.js";
 
 import { getGameCardsUrl } from "../utils/badge.js";
 
@@ -16,18 +16,18 @@ import { loadSidebarGemPrice } from "../sidebar/gems.js";
 import {
   isPriceCardNoPrice,
   isPriceCardPriced,
-  priceCard,
+  createScanPricer,
 } from "../parsers/price.js";
 import { persistMarketObservations } from "../services/market-observations.js";
 
-import { formatMoney } from "../utils/format.js";
+import { formatMoney, selectionText } from "../utils/format.js";
 
 import { applyItemRecommendation } from "../services/item-recommendation.js";
 import { getSurplusReservePolicy } from "../services/surplus-policy.js";
 import { findFullyReservedGroups } from "../services/badge-pages.js";
 import { isItemCollected } from "../services/item-collection.js";
 
-import { findInventoryCardForBadgeCard, selectSurplusAssets } from "../parsers/inventory.js";
+import { selectSurplusAssets } from "../parsers/inventory.js";
 
 import {
   isPriceOverviewProbeBlocked,
@@ -42,10 +42,10 @@ import {
   getHtmlRequestConcurrency,
   runWithConcurrency,
 } from "../utils/concurrency.js";
-import { appendInventoryTileText, createInventoryTile, renderInventoryTiles, selectInventoryTiles, createFrameScheduler } from "../utils/dom.js";
-import { countSelected, getInventoryResultKey as getSurplusResultKey } from "../utils/selection.js";
+import { appendInventoryTileText, createInventoryTile, getInventoryTile, inventoryTileTitle, renderInventoryTiles, selectInventoryTiles, createFrameScheduler } from "../utils/dom.js";
+import { getInventoryResultKey as getSurplusResultKey } from "../utils/selection.js";
 import { processingModeIncludesCards } from "../services/processing-mode.js";
-import { shouldRefreshProcessing, syncProcessingView } from "../ui/processing-view.js";
+import { createProcessingRefresh, limitProcessingUpdates, syncProcessingView } from "../ui/processing-view.js";
 
 const { log: surplusLog, setStatus: setSurplusStatus, setProgress: setSurplusProgress, hideProgress: hideSurplusProgress } = surplusStatus;
 
@@ -60,6 +60,8 @@ const { log: surplusLog, setStatus: setSurplusStatus, setProgress: setSurplusPro
     result.priceSource = priced ? price.priceSource : (noPrice ? "none" : "failed");
     result.priceLookupFailed = failed;
     applyItemRecommendation(result, gemSackPriceCents);
+    const tile = getInventoryTile(result);
+    if (tile) updateCardQuote(tile, result);
   }
 
   function createCardResult(group, inventoryCard, options = {}) {
@@ -78,8 +80,8 @@ const { log: surplusLog, setStatus: setSurplusStatus, setProgress: setSurplusPro
       targetLevel: options.targetLevel || 0,
       isUnlimitedLevelBadge: !!options.isUnlimitedLevelBadge,
       keepMaxLevelCards: !!options.keepMaxLevelCards,
-      cardName: options.cardName || inventoryCard.name,
-      marketHashName: options.marketHashName || inventoryCard.marketHashName,
+      cardName: inventoryCard.name,
+      marketHashName: inventoryCard.marketHashName,
       publisherFeeRate: inventoryCard.publisherFeeRate,
       imageUrl: inventoryCard.imageUrl || "",
       nameColor: inventoryCard.nameColor || "",
@@ -93,9 +95,9 @@ const { log: surplusLog, setStatus: setSurplusStatus, setProgress: setSurplusPro
     });
   }
 
-  function getAllInventoryCardResults(group) {
+  function getAllInventoryCardResults(group, options) {
     return [...group.cardsByHash.values()]
-      .map(card => createCardResult(group, card))
+      .map(card => createCardResult(group, card, options))
       .filter(Boolean);
   }
 
@@ -103,36 +105,14 @@ const { log: surplusLog, setStatus: setSurplusStatus, setProgress: setSurplusPro
     const response = await queue.fetch(
       getGameCardsUrl(profileUrl, group.appid, group, { language: "english" })
     );
-    if (!response?.text?.includes("badge_card_set_card")) {
-      throw new Error("未找到卡牌套组");
-    }
-
-    const info = parseGameCardsHtml(response.text, group.appid, group.isFoil);
-    info.appid = group.appid;
-    info.isFoil = group.isFoil;
-    info.gameName = info.gameName || group.gameName || "";
-
-    const { targetLevel, level, reservePerCard } = getSurplusReservePolicy(info);
-    const results = [];
-
-    for (const badgeCard of info.cards) {
-      const inventoryCard = findInventoryCardForBadgeCard(group, badgeCard);
-      if (!inventoryCard) continue;
-
-      const result = createCardResult(group, inventoryCard, {
-        gameName: info.gameName,
-        level,
-        targetLevel,
-        isUnlimitedLevelBadge: !!info.isUnlimitedLevelBadge,
-        keepMaxLevelCards: true,
-        reservePerCard,
-        cardName: badgeCard.name,
-        marketHashName: badgeCard.marketHashName,
-      });
-      if (result) results.push(result);
-    }
-
-    return results;
+    const doc = new DOMParser().parseFromString(response?.text || "", "text/html");
+    if (!doc.querySelector(".badge_card_set_card .badge_card_set_title")) throw new Error("未找到卡牌套组");
+    const badge = parseBadgeInfo(doc, group.appid, group.isFoil);
+    return getAllInventoryCardResults(group, {
+      ...badge,
+      ...getSurplusReservePolicy({ ...badge, appid: group.appid, isFoil: group.isFoil }),
+      keepMaxLevelCards: true,
+    });
   }
 
   export function getVisibleSurplusResults() {
@@ -184,10 +164,14 @@ const { log: surplusLog, setStatus: setSurplusStatus, setProgress: setSurplusPro
       return;
     }
 
-    const badgeCount = new Set(visible.map(result => `${result.appid}_${result.isFoil ? 1 : 0}`)).size;
-    const surplusTotal = visible.reduce((sum, result) => sum + result.surplusCount, 0);
-    const marketableTotal = visible.reduce((sum, result) => sum + result.marketableCount, 0);
-    const selectedCount = countSelected(state.selectedSurplusResults, visible, getSurplusResultKey);
+    const badges = new Set();
+    let surplusTotal = 0, marketableTotal = 0;
+    for (const item of visible) {
+      badges.add(item.isFoil ? `${item.appid}_1` : String(item.appid));
+      surplusTotal += item.surplusCount;
+      marketableTotal += item.marketableCount;
+    }
+    const selectedCount = surplusTotal ? state.selectedSurplusResults.size : 0;
     const unavailable = surplusTotal - marketableTotal;
     const saleText = unavailable && marketableTotal
       ? `张 · <b>${unavailable}</b> 张不可出售`
@@ -196,9 +180,9 @@ const { log: surplusLog, setStatus: setSurplusStatus, setProgress: setSurplusPro
       ? `${state.cfg.surplusKeepMaxLevelCards ? "多余 " : ""}<b>${surplusTotal}</b> ${saleText}`
       : `已处理 <b>${visible.reduce((sum, item) => sum + item.processedQuantity, 0)}</b> 张`;
     summary.innerHTML =
-      `共 <b>${badgeCount}</b> 个${state.cfg.surplusKeepMaxLevelCards ? "徽章" : "卡牌组"} · ` +
+      `共 <b>${badges.size}</b> 个${state.cfg.surplusKeepMaxLevelCards ? "徽章" : "卡牌组"} · ` +
       `<b>${visible.length}</b> 种卡牌 · ${quantityText}` +
-      (selectedCount ? ` · 已选择 <b>${selectedCount}</b> 项` : "");
+      selectionText(selectedCount, " · ");
     syncProcessingView();
   }
 
@@ -207,7 +191,41 @@ const { log: surplusLog, setStatus: setSurplusStatus, setProgress: setSurplusPro
     updateSurplusActionState();
   });
 
-  export function renderSurplusResults(changed, previous) {
+  function updateCardQuote(tile, result) {
+    tile.title = inventoryTileTitle(result, [
+      `${result.gameName || "未知游戏"} · ${result.cardName || result.marketHashName || "未知卡牌"}`,
+      result.keepMaxLevelCards
+        ? result.isUnlimitedLevelBadge
+          ? `特卖徽章 Lv${result.level}（Lv1 后可处理多余卡牌）`
+          : `徽章 Lv${result.level}/${result.targetLevel}`
+        : "满级卡牌不保留",
+      result.keepMaxLevelCards
+        ? `库存 ${result.inventoryCount}，保留 ${result.reservedCount}，多余 ${result.surplusCount}`
+        : `库存 ${result.inventoryCount}`,
+      `可出售 ${result.marketableCount}`,
+      result.volume === 0
+        ? "市场成交量 0"
+        : Number.isFinite(result.volume)
+          ? `市场成交量 ${result.volume}`
+          : "近期成交量未知",
+      result.priceCents
+        ? `市场参考 ${formatMoney(result.priceCents)}，出售税后约 ${formatMoney(result.marketNetCents)}`
+        : "",
+      result.unitGemValueNetCents
+        ? `${result.gemValue} 宝石/张，税后折算约 ${result.unitGemValueText}`
+        : "",
+      result.recommendationReason
+        ? `建议：${result.recommendationLabel || "—"}，${result.recommendationReason}`
+        : "",
+    ].filter(Boolean).join("\n"));
+    tile.classList.toggle("stch-volume-zero", result.volume === 0);
+    const advice = tile.querySelector(".stch-inv-badge-left");
+    advice.className = `stch-inv-badge stch-inv-badge-left ${result.recommendationClass || ""}`.trim();
+    advice.textContent = result.recommendationLabel || "—";
+    advice.title = result.recommendationReason || "";
+  }
+
+  export function renderSurplusResults(changed) {
     const list = document.getElementById("stch-surplus-list");
     if (!list) return;
     enableTileDragSelection(list, {
@@ -220,54 +238,36 @@ const { log: surplusLog, setStatus: setSurplusStatus, setProgress: setSurplusPro
     });
 
     const visible = getVisibleSurplusResults();
-    renderInventoryTiles(list, visible, state.selectedSurplusResults, getSurplusResultKey, (result, key) => {
-      const volumeZero = result.volume === 0;
+    renderInventoryTiles(list, visible, state.selectedSurplusResults, getSurplusResultKey, (result, key, previous) => {
       const label = result.cardName || result.marketHashName;
-      const title = result.processed ? label : [
-        `${result.gameName || "未知游戏"} · ${result.cardName || result.marketHashName || "未知卡牌"}`,
-        result.keepMaxLevelCards
-          ? result.isUnlimitedLevelBadge
-            ? `特卖徽章 Lv${result.level}（Lv1 后可处理多余卡牌）`
-            : `徽章 Lv${result.level}/${result.targetLevel}`
-          : "满级卡牌不保留",
-        result.keepMaxLevelCards
-          ? `库存 ${result.inventoryCount}，保留 ${result.reservedCount}，多余 ${result.surplusCount}`
-          : `库存 ${result.inventoryCount}`,
-        `可出售 ${result.marketableCount}`,
-        result.volume === 0
-          ? "市场成交量 0"
-          : Number.isFinite(result.volume)
-            ? `市场成交量 ${result.volume}`
-            : "近期成交量未知",
-        result.priceCents
-          ? `市场参考 ${formatMoney(result.priceCents)}，出售税后约 ${formatMoney(result.marketNetCents)}`
-          : "",
-        result.unitGemValueNetCents
-          ? `${result.gemValue} 宝石/张，税后折算约 ${result.unitGemValueText}`
-          : "",
-        result.recommendationReason
-          ? `建议：${result.recommendationLabel || "—"}，${result.recommendationReason}`
-          : "",
-      ].filter(Boolean).join("\n");
-      const tile = createInventoryTile({
+      const tile = previous || createInventoryTile({
         key,
         selected: state.selectedSurplusResults?.has(key),
-        title,
+        title: label,
         imageUrl: result.imageUrl,
         label,
-        volumeZero,
+        volumeZero: result.volume === 0,
         nameColor: result.nameColor,
         backgroundColor: result.backgroundColor,
       });
-      appendInventoryTileText(tile, "span", "stch-inv-badge", `x${result.surplusCount || result.processedQuantity}`, result.processed ? "已处理" : "数量");
-      if (!result.processed) appendInventoryTileText(tile, "span", `stch-inv-badge stch-inv-badge-left ${result.recommendationClass || ""}`.trim(), result.recommendationLabel || "—", result.recommendationReason || "");
-      appendInventoryTileText(tile, "div", "stch-inv-name", label || "未知卡牌");
+      if (!previous) {
+        appendInventoryTileText(tile, "span", "stch-inv-badge", "");
+        appendInventoryTileText(tile, "span", "stch-inv-badge-left", "");
+        appendInventoryTileText(tile, "div", "stch-inv-name", label || "未知卡牌");
+      }
+      const quantity = tile.querySelector(".stch-inv-badge");
+      quantity.textContent = `x${result.surplusCount || result.processedQuantity}`;
+      quantity.title = result.processed ? "已处理" : "数量";
+      if (result.processed) {
+        tile.title = inventoryTileTitle(result, label);
+        tile.querySelector(".stch-inv-badge-left")?.remove();
+      } else updateCardQuote(tile, result);
 
       return tile;
-    }, changed, previous);
+    }, changed);
 
     updateSurplusSummary(visible);
-    updateSurplusActionState();
+    if (!state.surplusActionRunning) updateSurplusActionState();
   }
 
   export async function startSurplusScan(options = {}) {
@@ -302,23 +302,17 @@ const { log: surplusLog, setStatus: setSurplusStatus, setProgress: setSurplusPro
     const cfg = state.cfg;
     const queue = createRequestQueuePool(
       getHtmlRequestConcurrency(cfg),
-      () => new RequestQueue(
-        cfg.requestInterval,
-        state,
-        setSurplusStatus,
-        surplusLog,
-        { stopPredicate: currentState => Boolean(currentState?.surplusStopRequested) }
-      )
+      scanQueueFactory(setSurplusStatus, () => state.surplusStopRequested)
     );
     state.surplusQueue = queue;
+    const refresh = createProcessingRefresh(queue, renderSurplusResults);
     const marketRecords = [];
+    const scanPrice = createScanPricer(marketRecords);
 
     try {
       setSurplusProgress(0, 1, "正在读取库存");
       const inventory = await loadCommunityInventoryCards(steamId, queue, options.inventorySnapshot);
-      const groups = state.cfg.surplusIncludeFoil
-        ? inventory.groups
-        : inventory.groups.filter(group => !group.isFoil);
+      const { groups } = inventory;
       if (state.surplusStopRequested) {
         surplusLog("已停止检测", "warn");
         return;
@@ -345,6 +339,7 @@ const { log: surplusLog, setStatus: setSurplusStatus, setProgress: setSurplusPro
         : groups;
       let completed = groups.length - candidates.length;
       let failed = 0;
+      const groupProgress = limitProcessingUpdates(setSurplusProgress);
       const getRows = fullyReserved ? group => resolveSurplusForBadge(group, profileUrl, queue) : getAllInventoryCardResults;
       await runWithConcurrency(
         candidates,
@@ -352,7 +347,7 @@ const { log: surplusLog, setStatus: setSurplusStatus, setProgress: setSurplusPro
         async group => {
           if (state.surplusStopRequested) return;
           const label = `${group.gameName || group.appid}${group.isFoil ? "（闪亮）" : ""}`;
-          setSurplusProgress(
+          groupProgress(
             completed,
             groups.length,
             `${groupAction} ${completed + 1}/${groups.length} · ${label}`
@@ -376,14 +371,13 @@ const { log: surplusLog, setStatus: setSurplusStatus, setProgress: setSurplusPro
             );
           } finally {
             completed++;
-            setSurplusProgress(completed, groups.length);
-            if (fullyReserved && shouldRefreshProcessing(completed)) renderSurplusResults();
+            if (fullyReserved) refresh();
           }
         }
       );
 
       sortSurplusResults();
-      renderSurplusResults();
+      refresh();
 
       let priceFailed = 0;
       let zeroVolume = 0;
@@ -405,12 +399,13 @@ const { log: surplusLog, setStatus: setSurplusStatus, setProgress: setSurplusPro
         const priceCache = new Map();
         const gemValues = new Map();
         let priceCompleted = 0;
+        const priceProgress = limitProcessingUpdates(setSurplusProgress);
         await runWithConcurrency(
           toPrice,
           getHtmlRequestConcurrency(cfg),
           async result => {
             if (state.surplusStopRequested) return;
-            setSurplusProgress(
+            priceProgress(
               priceCompleted,
               toPrice.length,
               `查价 ${priceCompleted + 1}/${toPrice.length} · ${result.cardName || result.marketHashName}`
@@ -422,16 +417,13 @@ const { log: surplusLog, setStatus: setSurplusStatus, setProgress: setSurplusPro
             }
             const hash = result.marketHashName;
             if (!priceCache.has(hash)) {
-              priceCache.set(hash, priceCard(hash, queue, { includeHistory: true, persistMarketCache: false }).then(price => {
-                if (price.record) marketRecords.push(price.record);
-                return price;
-              }));
+              priceCache.set(hash, scanPrice(hash, queue));
             }
             applySurplusMarketInfo(result, await priceCache.get(hash), state.surplusGemPrice?.priceCents || 0);
             if (result.priceLookupFailed) priceFailed++;
             if (result.volume === 0) zeroVolume++;
             priceCompleted++;
-            if (shouldRefreshProcessing(priceCompleted)) renderSurplusResults();
+            if (cfg.surplusOnlyRecommended && result.recommendationKey === "grind") refresh();
           }
         );
 

@@ -21,8 +21,7 @@ function getNormalizedMarketCacheKey(record) {
   ]);
 }
 
-function normalizeCacheRecords(records) {
-  const byKey = new Map();
+function normalizeCacheRecords(records, byKey = new Map()) {
   let invalidCount = 0;
   let duplicateCount = 0;
   let migratedSchemaCount = 0;
@@ -98,8 +97,8 @@ export function normalizeMarketCache(value) {
  * Decode persisted data and return diagnostics instead of hiding corruption.
  * This function never writes or mutates the supplied raw value.
  */
-export function decodeMarketCache(raw) {
-  return decodeObservationStore(raw, "cache", MARKET_CACHE_SCHEMA_VERSION, normalizeCacheRecords);
+export function decodeMarketCache(raw, byKey) {
+  return decodeObservationStore(raw, "cache", MARKET_CACHE_SCHEMA_VERSION, records => normalizeCacheRecords(records, byKey));
 }
 
 function normalizeMarketCacheUpsertRecord(record) {
@@ -125,8 +124,10 @@ function indexMarketRecords(records) {
   return new Map(records.map(record => [getNormalizedMarketCacheKey(record), record]));
 }
 
-function mergeMarketRecord(byKey, record, options) {
+function mergeMarketRecord(byKey, record, options, limit = Infinity) {
   const { key, normalized } = normalizeMarketCacheUpsertRecord(record);
+  // New keys can be trimmed together. A repeated key may have been evicted and must re-enter at the end.
+  if (byKey.size > limit && byKey.has(key)) trimMarketRecords(byKey, limit);
   const previous = byKey.get(key);
   if (!previous || options.preferNewest === false || previous.observedAt <= normalized.observedAt) {
     byKey.set(key, normalized);
@@ -142,10 +143,10 @@ export function upsertMarketCache(cache, record, options = {}) {
 /** Upsert multiple records with the same ordering and newest-value semantics as sequential calls. */
 export function upsertManyMarketCache(cache, records, options = {}) {
   if (!Array.isArray(records)) throw new TypeError("Market cache records must be an array.");
-  const envelope = normalizeMarketCache(cache);
-  const byKey = indexMarketRecords(envelope.records);
+  const byKey = new Map();
+  normalizeCacheRecords(getInputRecords(cache), byKey);
   for (const record of records) mergeMarketRecord(byKey, record, options);
-  return { ...envelope, records: [...byKey.values()] };
+  return { schemaVersion: MARKET_CACHE_SCHEMA_VERSION, records: [...byKey.values()] };
 }
 
 export function isMarketCacheRecordFresh(record, options = {}) {
@@ -208,7 +209,7 @@ function trimMarketRecords(byKey, limit) {
     return;
   }
   const oldest = [...byKey].sort((a, b) => a[1].observedAt - b[1].observedAt);
-  for (const [key] of oldest.slice(0, byKey.size - limit)) byKey.delete(key);
+  for (let i = 0; byKey.size > limit; i++) byKey.delete(oldest[i][0]);
 }
 
 /** Apply TTL and maximum-entry eviction while preserving retained record order. */
@@ -220,9 +221,9 @@ export function pruneMarketCache(cache, options = {}) {
   return { ...envelope, records: [...byKey.values()] };
 }
 
-export function loadMarketCache(options = {}) {
+export function loadMarketCache(options = {}, byKey) {
   const key = options.storageKey || options.key || MARKET_CACHE_STORAGE_KEY;
-  return loadObservationStore("cache", key, options, decodeMarketCache);
+  return loadObservationStore("cache", key, options, raw => decodeMarketCache(raw, byKey));
 }
 
 export function saveMarketCache(cache, options = {}) {
@@ -246,15 +247,26 @@ export function upsertManyStoredMarketCache(records, options = {}) {
   if (!Array.isArray(records)) {
     throw new TypeError("Market cache records must be an array.");
   }
-  const loaded = loadMarketCache(options);
+  const byKey = new Map();
+  const loaded = loadMarketCache(options, byKey);
   if (!loaded.ok || !loaded.envelope || records.length === 0) {
     return { ...loaded, saved: false };
   }
 
   const { limit, cutoff } = getCacheLimits(options);
-  const byKey = indexMarketRecords(loaded.envelope.records);
+  // A large scan usually displaces older records. Sort those candidates only once.
+  let oldest;
+  if (records.length > 32 && byKey.size + records.length > limit && limit > 0) {
+    let earliest = Infinity;
+    for (const record of records) {
+      if (!Number.isSafeInteger(record?.observedAt)) { earliest = -Infinity; break; }
+      earliest = Math.min(earliest, record.observedAt);
+    }
+    oldest = [...byKey].filter(([, item]) => item.observedAt < earliest)
+      .sort((a, b) => a[1].observedAt - b[1].observedAt).values();
+  }
   for (let index = 0; index < records.length; index++) {
-    const key = mergeMarketRecord(byKey, records[index], options);
+    const key = mergeMarketRecord(byKey, records[index], options, index ? limit : Infinity);
     if (index === 0) {
       // A fresh first observation can renew an expired entry in its original position.
       for (const [existingKey, entry] of byKey) {
@@ -263,8 +275,15 @@ export function upsertManyStoredMarketCache(records, options = {}) {
     } else if (byKey.get(key).observedAt < cutoff) {
       byKey.delete(key);
     }
-    trimMarketRecords(byKey, limit);
+    while (oldest && byKey.size > limit) {
+      const entry = oldest.next().value;
+      if (!entry) oldest = null;
+      else if (byKey.get(entry[0]) === entry[1]) byKey.delete(entry[0]);
+    }
+    // Bound temporary growth on scans much larger than the saved cache.
+    if (byKey.size >= limit + 1024) trimMarketRecords(byKey, limit);
   }
+  trimMarketRecords(byKey, limit);
   const updated = { ...loaded.envelope, records: [...byKey.values()] };
   const saved = saveObservationStore("cache", loaded.storageKey, resolveGMSetValue(options.setValue), updated);
   return { ...saved, saved: saved.ok };

@@ -155,7 +155,7 @@ export function findExpiredBlacklistEntries(expiryDays, now = Date.now()) {
     }
   }
 
-  export function updateBlRow() {
+  export function updateBlRow(storage = getBlacklistSnapshot()) {
     const add = document.getElementById("stch-bl-add");
     const addF = document.getElementById("stch-bl-add-fixed");
     const del = document.getElementById("stch-bl-del-sel");
@@ -168,29 +168,14 @@ export function findExpiredBlacklistEntries(expiryDays, now = Date.now()) {
     const cbs = [...(list ? list.querySelectorAll(".stch-bl-cb:checked") : [])];
     if (listFixed) cbs.push(...listFixed.querySelectorAll(".stch-bl-cb:checked"));
 
-    const storage = getBlacklistSnapshot();
     const writesAllowed = storage.ok;
     if (writesAllowed) clearBlacklistStorageError();
     else showBlacklistStorageError(storage);
     const anyChecked = writesAllowed && cbs.length > 0;
-    const fixed = storage.fixed;
-    const hasNormal = cbs.some(cb => {
-      return !fixed[cb.dataset.appid];
-    });
-    const hasFixed = cbs.some(cb => {
-      return !!fixed[cb.dataset.appid];
-    });
-
-    add.style.display = (writesAllowed && state.blLookupName && !anyChecked) ? "" : "none";
-    addF.style.display = (writesAllowed && state.blLookupName && !anyChecked) ? "" : "none";
-    del.style.display = anyChecked ? "" : "none";
-    fix.style.display = (anyChecked && hasNormal) ? "" : "none";
-    unfix.style.display = (anyChecked && hasFixed) ? "" : "none";
-
-    del.classList.toggle("disabled", !anyChecked);
-    del.classList.toggle("stch-btn-danger", anyChecked);
-    fix.classList.toggle("disabled", fix.style.display === "none");
-    unfix.classList.toggle("disabled", unfix.style.display === "none");
+    add.hidden = addF.hidden = !writesAllowed || !state.blLookupName || anyChecked;
+    del.hidden = !anyChecked;
+    fix.hidden = !anyChecked || !cbs.some(cb => !storage.fixed[cb.dataset.appid]);
+    unfix.hidden = !anyChecked || !cbs.some(cb => storage.fixed[cb.dataset.appid]);
     if (anyChecked && document.getElementById("stch-bl-result")?.dataset.storageError !== "true") {
       document.getElementById("stch-bl-result").textContent = "";
     }
@@ -215,8 +200,6 @@ export function findExpiredBlacklistEntries(expiryDays, now = Date.now()) {
       fixed,
       priceData,
     } = storage;
-    if (storage.ok) clearBlacklistStorageError();
-    else showBlacklistStorageError(storage);
 
     const sourceLabels = { "0": "手动", "1": "自动" };
     const normal = bl.filter(a => !fixed[a]);
@@ -309,10 +292,9 @@ export function findExpiredBlacklistEntries(expiryDays, now = Date.now()) {
       appendItems(listFixed, fixedList);
     }
 
-    const delBtn = document.getElementById("stch-bl-del-sel");
-    if (delBtn) { delBtn.classList.add("disabled"); delBtn.classList.remove("stch-btn-danger"); }
+    updateBlRow(storage);
     const cleanupBtn = document.getElementById("stch-bl-cleanup");
-    if (cleanupBtn) { cleanupBtn.classList.add("disabled"); cleanupBtn.classList.remove("stch-btn-danger"); }
+    if (cleanupBtn) cleanupBtn.hidden = !storage.ok || !bl.length;
 
     const allCbs = [...list.querySelectorAll(".stch-bl-cb")];
     if (listFixed) allCbs.push(...listFixed.querySelectorAll(".stch-bl-cb"));
@@ -335,6 +317,7 @@ export function findExpiredBlacklistEntries(expiryDays, now = Date.now()) {
       const hasExpired = bl.some(a => (
         !fixed[a] && dates[a] && (Date.now() - dates[a] > expiryDays * 86400000)
       ));
-      if (hasExpired) { cleanupBtn.classList.remove("disabled"); cleanupBtn.classList.add("stch-btn-danger"); }
+      cleanupBtn.disabled = !hasExpired;
+      cleanupBtn.classList.toggle("stch-btn-danger", hasExpired);
     }
   }

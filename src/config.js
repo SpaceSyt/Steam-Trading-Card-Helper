@@ -4,7 +4,13 @@
 
   export const CONFIG_STORAGE_KEY = "stch_config";
 
-  export const CONFIG_SCHEMA_VERSION = 36;
+  export const CONFIG_SCHEMA_VERSION = 37;
+  export const MAX_REQUEST_CONCURRENCY = 32;
+
+  export function normalizeConcurrency(value, fallback) {
+    const count = Math.floor(Number(value));
+    return Number.isFinite(count) ? Math.min(MAX_REQUEST_CONCURRENCY, Math.max(1, count)) : fallback;
+  }
 
   export const AUTOMATIC_PRICE_STRATEGY_CONFIG = Object.freeze({
     conservative: Object.freeze({
@@ -45,7 +51,6 @@
     configVersion: CONFIG_SCHEMA_VERSION,
     currencyId: null,
     threshold: 5,
-    requestInterval: 330,
     showAdvancedSettings: false,
     sidebarDisabled: false,
     includeDrops: false,
@@ -77,10 +82,10 @@
     automaticBalancedNoWallOffset: -0.01,
     automaticAggressiveWallOffset: 0.01,
     automaticAggressiveNoWallOffset: 0.01,
-    parallelOrderPricingEnabled: false,
-    parallelOrderPricingConcurrency: 4,
+    parallelOrderPricingEnabled: true,
+    parallelOrderPricingConcurrency: 10,
     parallelOtherRequestsEnabled: true,
-    parallelOtherRequestsConcurrency: 8,
+    parallelOtherRequestsConcurrency: 16,
     minimumPriceFallback: true,
     earlyPricePrediction: true,
     earlyPredictionAutoBlacklist: false,
@@ -139,6 +144,15 @@
     if (sellSource === "instant") merged.surplusSellPriceSource = "highest";
     else if (saved.sellAutomaticPricingEnabled === true) merged.surplusSellPriceSource = normalizeStrategy(sellSource, true);
     else if (!SELL_PRICE_SOURCES.includes(sellSource)) merged.surplusSellPriceSource = "lowest";
+    if ((saved.configVersion ?? 0) < 37) {
+      if (saved.parallelOrderPricingEnabled === false && Number(saved.parallelOrderPricingConcurrency) === 4) {
+        merged.parallelOrderPricingEnabled = defaults.parallelOrderPricingEnabled;
+        merged.parallelOrderPricingConcurrency = defaults.parallelOrderPricingConcurrency;
+      }
+      if (saved.parallelOtherRequestsEnabled === true && Number(saved.parallelOtherRequestsConcurrency) === 8) {
+        merged.parallelOtherRequestsConcurrency = defaults.parallelOtherRequestsConcurrency;
+      }
+    }
     merged.parallelOrderPricingEnabled = merged.parallelOrderPricingEnabled === true;
     merged.parallelOtherRequestsEnabled = merged.parallelOtherRequestsEnabled !== false;
     merged.showAdvancedSettings = merged.showAdvancedSettings === true;
@@ -156,14 +170,9 @@
     merged.blacklistExpiryDays = Number.isFinite(blacklistExpiryDays)
       ? Math.max(1, Math.floor(blacklistExpiryDays))
       : defaults.blacklistExpiryDays;
-    const parallelOrderPricingConcurrency = Number(merged.parallelOrderPricingConcurrency);
-    merged.parallelOrderPricingConcurrency = Number.isFinite(parallelOrderPricingConcurrency)
-      ? Math.min(20, Math.max(1, Math.floor(parallelOrderPricingConcurrency)))
-      : defaults.parallelOrderPricingConcurrency;
-    const parallelOtherRequestsConcurrency = Number(merged.parallelOtherRequestsConcurrency);
-    merged.parallelOtherRequestsConcurrency = Number.isFinite(parallelOtherRequestsConcurrency)
-      ? Math.min(20, Math.max(1, Math.floor(parallelOtherRequestsConcurrency)))
-      : defaults.parallelOtherRequestsConcurrency;
+    for (const key of ["parallelOrderPricingConcurrency", "parallelOtherRequestsConcurrency"]) {
+      merged[key] = normalizeConcurrency(merged[key], defaults[key]);
+    }
     merged.automaticPriceStrategy = normalizeStrategy(merged.automaticPriceStrategy, false);
     for (const key of [
       "priceAdjustment",

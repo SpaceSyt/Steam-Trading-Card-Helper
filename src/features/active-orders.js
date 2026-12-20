@@ -2,7 +2,7 @@ import { marketFetch } from "../request/http.js";
 import { state } from "../state.js";
 import { buyOrderItemLink, createLongTermBuyOrder, getBuyOrderBilling, verifyBuyOrderItem, getBuyOrderSession } from "./orders.js";
 import { showConfirmation } from "../ui/confirmation.js";
-import { RequestQueue } from "../request/queue.js";
+import { scanQueueFactory } from "../request/queue.js";
 import {
   aggregateActiveBuyOrders,
   isCancelBuyOrderResponseSuccessful,
@@ -34,7 +34,7 @@ import {
   getHtmlRequestConcurrency,
   runWithConcurrency,
 } from "../utils/concurrency.js";
-import { setStatusText } from "../utils/dom.js";
+import { setStatusText, syncListChildren } from "../utils/dom.js";
 
 const ORDER_DISPLAY_TTL_MS = 10 * 60 * 1000;
 
@@ -155,10 +155,7 @@ function updateHeaderSelectionState(visibleGroups = getVisibleGroups()) {
   const disabled = checkbox.disabled || !visibleGroups.some(group => group.suggestedMinor);
   for (const id of ["overpriced", "underpriced"]) {
     const button = document.getElementById("stch-active-orders-" + id);
-    if (button) {
-      button.disabled = disabled;
-      button.classList.toggle("disabled", disabled);
-    }
+    if (button) button.disabled = disabled;
   }
 }
 
@@ -170,6 +167,10 @@ function renderGameFilter() {
   )))].sort((left, right) => left.localeCompare(right, "zh-CN"));
   if (state.activeOrdersGameFilter !== "all" && !games.includes(state.activeOrdersGameFilter)) {
     state.activeOrdersGameFilter = "all";
+  }
+  if (select.length === games.length + 1 && games.every((game, i) => select.options[i + 1].value === game)) {
+    if (select.value !== state.activeOrdersGameFilter) select.value = state.activeOrdersGameFilter;
+    return;
   }
   const fragment = document.createDocumentFragment();
   const all = document.createElement("option");
@@ -257,15 +258,19 @@ function observeImage(image, list) {
   imageObserver.observe(image);
 }
 
-function getCachedCardImages() {
-  const images = new Map();
-  [state.results, state.orderResults].forEach(results => results.forEach(info => {
-    info.cards.forEach(card => {
-      if (card.marketHashName && card.imageUrl && !images.has(card.marketHashName)) {
-        images.set(card.marketHashName, card.imageUrl);
+function getCachedCardImages(visible) {
+  const images = new Map(visible.map(group => [group.marketHashName, null]));
+  let missing = images.size;
+  for (const results of [state.results, state.orderResults]) {
+    for (const info of results) {
+      for (const card of info.cards) {
+        if (card.imageUrl && images.get(card.marketHashName) === null) {
+          images.set(card.marketHashName, card.imageUrl);
+          if (!--missing) return images;
+        }
       }
-    });
-  }));
+    }
+  }
   return images;
 }
 
@@ -300,7 +305,6 @@ function renderOrderRow(group, imageUrl, typical) {
   }
   const names = createElement("span", "stch-active-order-names");
   names.appendChild(createElement("span", "stch-active-order-name", group.displayName));
-  names.appendChild(createElement("span", "stch-active-order-game", group.gameName || group.marketHashName));
   const typicalLabel = typical && createElement(
     "span", "stch-active-order-typical", `通常价格 ${formatMoney(typical.minor, typical.currencyId)}`
   );
@@ -362,41 +366,40 @@ export function renderActiveBuyOrders() {
   imageObserver = null;
   renderGameFilter();
   const visible = getVisibleGroups();
-  list.innerHTML = "";
   if (visible.length === 0) {
+    list.replaceChildren();
     if (state.activeOrdersAccount) list.appendChild(createElement(
       "div",
       "stch-active-orders-empty",
       state.activeBuyOrderGroups.length ? "没有符合条件的订购单" : "暂无订购单"
     ));
   } else {
-    const fragment = document.createDocumentFragment();
     const header = createElement("div", "stch-active-order-header");
-    ["物品", "买价", "最低售价", "剩余", "冻结金额", "智能定价"].forEach(label => {
+    ["物品", "买价", "在售最低", "剩余", "冻结金额", "建议买价"].forEach(label => {
       header.appendChild(createElement("span", "", label));
     });
-    fragment.appendChild(header);
-    const cachedCardImages = getCachedCardImages();
+    const rows = [header];
+    const cachedCardImages = getCachedCardImages(visible);
     const now = Date.now();
     let expiresAt = Infinity;
     let previousGame = null;
     visible.forEach(group => {
       const game = group.gameName || `App ${group.appid}`;
       if (game !== previousGame) {
-        fragment.appendChild(createElement("div", "stch-active-order-game-separator", game));
+        rows.push(createElement("div", "stch-active-order-game-separator", game));
         previousGame = game;
       }
       const quote = group.typical;
       const typical = quote && quote.currencyId === state.currencyContext?.currencyId
         && now >= quote.observedAt && now - quote.observedAt < ORDER_DISPLAY_TTL_MS ? quote : null;
       if (typical) expiresAt = Math.min(expiresAt, typical.observedAt + ORDER_DISPLAY_TTL_MS);
-      fragment.appendChild(renderOrderRow(
+      rows.push(renderOrderRow(
         group,
         cachedCardImages.get(group.marketHashName) || group.imageUrl,
         typical
       ));
     });
-    list.appendChild(fragment);
+    syncListChildren(list, rows);
     if (Number.isFinite(expiresAt)) {
       typicalExpiry = setTimeout(() => {
         list.querySelectorAll(".stch-active-order-typical").forEach(label => label.remove());
@@ -441,13 +444,7 @@ export async function refreshActiveBuyOrders() {
   state.activeOrdersLoading = true;
   updateAllActionStates();
   setStatus("正在读取订购单…");
-  const queue = new RequestQueue(
-    state.cfg.requestInterval,
-    state,
-    null,
-    null,
-    { stopPredicate: () => false }
-  );
+  const queue = createRequestQueuePool(1, scanQueueFactory());
   try {
     const snapshot = await readActiveBuyOrders(queue);
     applyActiveBuyOrderSnapshot(snapshot);
@@ -492,13 +489,7 @@ export async function querySelectedOrderPrices() {
   updateAllActionStates();
   const queue = createRequestQueuePool(
     getHtmlRequestConcurrency(state.cfg),
-    () => new RequestQueue(
-      state.cfg.requestInterval,
-      state,
-      text => setStatus(text || "正在查价"),
-      null,
-      { stopPredicate: () => false }
-    )
+    scanQueueFactory(text => setStatus(text || "正在查价"))
   );
   let found = 0;
   let quotes = 0;
@@ -545,7 +536,7 @@ export async function querySelectedOrderPrices() {
       setStatus(`正在查价 ${completed}/${groups.length}`);
     });
     setStatus(
-      `查价完成：智能买价 ${quotes}/${groups.length} 项，最低售价 ${found}/${groups.length} 项`,
+      `查价完成：建议买价 ${quotes}/${groups.length} 项，在售最低 ${found}/${groups.length} 项`,
       quotes < groups.length || found < groups.length ? "warn" : "ok"
     );
   } catch (error) {
@@ -625,7 +616,7 @@ export async function relistSelectedBuyOrders() {
       summaryHtml: `${groups.length} 项 · ${formatMoney(total)}`
         + (skipped ? ` · 已跳过 ${skipped} 项无可用买价` : ""),
       note: "先撤销原单，再按所示单价重挂剩余数量。撤单后可能无法重新下单。",
-      confirmLabel: "重挂选中",
+      confirmLabel: "重挂",
     }, list => {
       for (const group of groups) {
         const row = createElement("div", "stch-order-item");

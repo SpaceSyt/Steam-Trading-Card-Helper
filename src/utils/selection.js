@@ -20,10 +20,3 @@ export function pruneSelection(selection, items, getKey) {
     if (!validKeys.has(key)) selection.delete(key);
   }
 }
-
-export function countSelected(selection, items, getKey) {
-  if (!selection.size) return 0;
-  let count = 0;
-  for (const item of items) count += Number(selection.has(getKey(item)));
-  return count;
-}

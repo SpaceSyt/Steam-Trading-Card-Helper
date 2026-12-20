@@ -2,7 +2,7 @@ export function showConfirmation(options, renderRows) {
   return new Promise(resolve => {
     const backdrop = document.createElement("div");
     backdrop.id = "stch-order-dialog-backdrop";
-    backdrop.innerHTML = `<div class="stch-order-dialog"><h3></h3><div class="stch-order-summary"></div><div class="stch-order-list"></div><div class="stch-order-note"></div><div class="stch-order-dialog-actions"><div class="stch-btn alt" data-action="cancel">取消</div><div class="stch-btn${options.danger ? " stch-btn-danger" : ""}" data-action="confirm"></div></div></div>`;
+    backdrop.innerHTML = `<div class="stch-order-dialog"><h3></h3><div class="stch-order-summary"></div><div class="stch-order-list"></div><div class="stch-order-note"></div><div class="stch-order-dialog-actions"><button type="button" class="stch-btn alt" data-action="cancel">取消</button><button type="button" class="stch-btn${options.danger ? " stch-btn-danger" : ""}" data-action="confirm"></button></div></div>`;
     backdrop.querySelector("h3").textContent = options.title;
     backdrop.querySelector(".stch-order-summary").innerHTML = options.summaryHtml;
     backdrop.querySelector(".stch-order-note").textContent = options.note || "";

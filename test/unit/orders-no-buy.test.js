@@ -658,7 +658,7 @@ test("explicit numeric zeros retain fallback with absent or empty compact depth"
 test("real queue HTTP errors preserve status without leaking response bodies", async () => {
   Object.assign(state.cfg, { buyMode: "buy1", automaticPricingEnabled: true, minimumPriceFallback: true });
   for (const status of [429, 500]) {
-    const queue = new RequestQueue(0, state, null, null, {
+    const queue = new RequestQueue(state, null, null, {
       fetch: async () => ({ status, ok: false, text: async () => "PRIVATE_RESPONSE_SENTINEL" }),
     });
     const logs = [];

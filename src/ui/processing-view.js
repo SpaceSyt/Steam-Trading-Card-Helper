@@ -1,8 +1,22 @@
 import { state } from "../state.js";
+import { createFrameScheduler } from "../utils/dom.js";
 
-export function shouldRefreshProcessing(count) {
-  return (count === 1 || count % 5 === 0)
-    && document.getElementById("stch-tab-surplus")?.classList.contains("active");
+export function limitProcessingUpdates(update) {
+  let next = 0;
+  return (...args) => {
+    const now = performance.now();
+    if (now < next) return;
+    next = now + 120;
+    update(...args);
+  };
+}
+
+export function createProcessingRefresh(queue, render) {
+  const visible = () => document.getElementById("stch-tab-surplus")?.classList.contains("active");
+  const schedule = limitProcessingUpdates(createFrameScheduler(() => {
+    if (!queue.stopped && visible()) render();
+  }));
+  return () => { if (visible()) schedule(); };
 }
 
 export function syncProcessingView() {

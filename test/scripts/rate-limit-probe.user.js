@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Rate Limit Probe
 // @namespace    https://github.com/SpaceSyt/Steam-Trading-Card-Helper
-// @version      3.0.0
+// @version      4.0.0
 // @description  Probe Steam request limits across selectable endpoints and request transports
 // @match        *://steamcommunity.com/id/*/badges*
 // @match        *://steamcommunity.com/profiles/*/badges*
@@ -17,14 +17,16 @@
 
   const $J = unsafeWindow.jQuery || unsafeWindow.$ || null;
   const DEFAULTS = Object.freeze({
-    target: "priceoverview",
+    target: "historyRange",
     transport: "fetch",
     scheduleMode: "fixed",
-    interval: 330,
+    interval: 200,
+    perMinute: 20,
     batchSize: 20,
     batchPause: 53000,
-    useBatchPause: true,
-    maxRequests: 100,
+    useBatchPause: false,
+    maxRequests: 40,
+    publicCards: true,
     maxBadgePages: 1,
     autoTune: false,
     minInterval: 100,
@@ -34,15 +36,33 @@
   });
 
   const TARGET_LABELS = Object.freeze({
-    priceoverview: "市场价格 API",
+    historyRange: "成交历史 · QueryPriceHistory (Range)",
+    historyFull: "成交历史 · QueryPriceHistory (完整)",
+    orderbook: "订单簿 · Load",
+    search: "批量卖价 · Search",
+    description: "物品描述 · QueryDescription",
+    recentSales: "最近成交 · QueryRecentSales",
+    priceoverview: "市场价格 · priceoverview",
     listing: "市场挂牌页",
-    pricehistory: "市场价格历史",
-    marketsearch: "市场搜索 API",
+    pricehistory: "旧版成交历史 · pricehistory",
+    marketsearch: "旧版搜索 · search/render",
     gamecards: "游戏卡牌页",
     badges: "徽章列表页",
     inventory: "社区库存 API",
     mixed: "混合轮询",
   });
+
+  // Fixed public samples keep badge and gamecards traffic out of a market run.
+  const PUBLIC_CARDS = [
+    "730-Anarchist", "730-Balkan", "730-FBI", "730-IDF", "730-SWAT",
+    "440-ENGINEER (Trading Card)", "440-MEDIC (Trading Card)", "440-SOLDIER (Trading Card)",
+    "440-SCOUT (Trading Card)", "440-SPY (Trading Card)", "440-HEAVY (Trading Card)",
+    "440-PYRO (Trading Card)", "440-DEMOMAN (Trading Card)", "440-SNIPER (Trading Card)",
+    "570-Tusk (Trading Card)", "570-Tiny (Trading Card)", "570-Vengeful Spirit (Trading Card)",
+    "570-Tidehunter (Trading Card)", "570-Riki (Trading Card)", "570-Bounty Hunter (Trading Card)",
+    "570-Razor (Trading Card)", "570-Phantom Lancer (Trading Card)",
+  ];
+  const CARD_TARGETS = ["historyRange", "historyFull", "orderbook", "description", "priceoverview", "listing", "pricehistory"];
 
   const TRANSPORT_LABELS = Object.freeze({
     fetch: "fetch",
@@ -56,175 +76,109 @@
     serial: "串行等待响应",
   });
 
-  const state = {
-    running: false,
-    phase: "idle",
-    scanStep: "",
-    stopReason: "",
+  const state = { ...DEFAULTS, currentInterval: DEFAULTS.interval, running: false };
+  resetCounters();
 
-    target: DEFAULTS.target,
-    transport: DEFAULTS.transport,
-    scheduleMode: DEFAULTS.scheduleMode,
-    currentInterval: DEFAULTS.interval,
-    batchSize: DEFAULTS.batchSize,
-    batchPause: DEFAULTS.batchPause,
-    useBatchPause: DEFAULTS.useBatchPause,
-    maxRequests: DEFAULTS.maxRequests,
-    maxBadgePages: DEFAULTS.maxBadgePages,
-    autoTune: DEFAULTS.autoTune,
-    minInterval: DEFAULTS.minInterval,
-    tuneStep: DEFAULTS.tuneStep,
-    backoffStep: DEFAULTS.backoffStep,
-    autoDownload: DEFAULTS.autoDownload,
-    cleanBatches: 0,
-    bestInterval: null,
-
-    totalRequests: 0,
-    dispatchedRequests: 0,
-    totalSuccess: 0,
-    total429: 0,
-    totalOther: 0,
-    batchNum: 0,
-    probeStartTime: null,
-    latencyTotal: 0,
-    currentSuccessStreak: 0,
-    maxSuccessStreak: 0,
-    first429At: null,
-    lastStatus: "—",
-    byTarget: {},
-    inFlight: 0,
-    maxInFlight: 0,
-    reportText: "",
-
-    badges: [],
-    cardPool: [],
-    badgeIndex: 0,
-    cardIndex: 0,
-    mixedIndex: 0,
-    steamId: "",
-  };
-
-  let modalEl = null;
+  let modalEl;
+  const el = name => document.getElementById("rlp-" + name);
+  const gauge = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3.5 18a10 10 0 1 1 17 0H3.5ZM12 13l5-5"/><circle cx="12" cy="13" r="1"/></svg>';
 
   GM_addStyle(`
     #rlp-entry {
-      display: inline-block; padding: 6px 12px; margin-left: 10px;
-      background: rgba(225, 160, 40, 0.9); color: #fff;
-      border-radius: 3px; cursor: pointer; font-size: 13px;
+      margin: 5px 10px; padding: 6px 12px; display: inline-flex; align-items: center; gap: 6px;
+      background: #203950; border: 1px solid #466a85; color: #b2e2ff; font: 14px/1.4 sans-serif;
+      border-radius: 5px; cursor: pointer; vertical-align: middle;
     }
-    #rlp-entry:hover { background: rgba(245, 180, 60, 1); }
-    #rlp-backdrop {
-      position: fixed; inset: 0; background: rgba(0,0,0,0.64);
-      z-index: 10000; display: none;
-    }
+    #rlp-entry:hover { background: #285477; color: white; }
     #rlp-modal {
-      position: fixed; left: 50%; top: 20px; transform: translateX(-50%);
-      width: 960px; max-width: 95vw; height: 90vh;
-      background: #1b2838; color: #c6d4df;
-      z-index: 10001; border-radius: 4px; overflow: hidden;
-      display: flex; flex-direction: column;
-      font-family: "Motiva Sans", Arial, sans-serif; font-size: 14px;
-      box-shadow: 0 0 30px rgba(0,0,0,0.65);
+      color-scheme: dark; --line: #33485e; --sub: #b2c4d5; --blue: #87d6ff;
+      --green: #6ce2bb; --red: #ff9e91; --gold: #ffd183;
+      position: fixed; inset: 0; margin: min(16vh, 140px) auto auto; padding: 0;
+      width: min(880px, 96vw); max-width: none; max-height: 80dvh; box-sizing: border-box;
+      background: #172536; color: #f3f8ff; border: 1px solid #405971; border-radius: 12px;
+      box-shadow: 0 20px 80px #0009; overscroll-behavior: contain; text-align: left;
+      font: 14px/1.55 system-ui, "Microsoft YaHei", sans-serif; font-variant-numeric: tabular-nums;
     }
-    #rlp-modal .rlp-header {
-      padding: 10px 16px; border-bottom: 1px solid #45556b;
-      display: flex; align-items: center; background: #171a21;
+    #rlp-modal::backdrop { background: #060d19b8; }
+    #rlp-modal * { box-sizing: border-box; }
+    #rlp-modal [hidden] { display: none !important; }
+    #rlp-modal :focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+    #rlp-modal button, #rlp-modal input, #rlp-modal select {
+      font: inherit; color: inherit; margin: 0; border-radius: 6px; min-width: 0;
     }
-    #rlp-modal .rlp-header h2 { margin: 0; font-size: 18px; flex: 1; color: #fff; }
-    #rlp-modal .rlp-close { cursor: pointer; font-size: 22px; color: #8f98a0; }
-    #rlp-modal .rlp-close:hover { color: #fff; }
-    #rlp-modal .rlp-body {
-      flex: 1; overflow-y: auto; padding: 12px 16px;
-      display: flex; flex-direction: column; min-height: 0;
+    #rlp-modal button {
+      background: transparent; color: var(--blue); padding: 6px 8px; cursor: pointer; border: 0; white-space: nowrap;
     }
-    #rlp-modal .rlp-footer {
-      padding: 8px 16px; background: #171a21;
-      border-top: 1px solid #45556b; font-size: 12px; color: #8f98a0;
-    }
-    .rlp-input {
-      background: #0e1621; color: #fff; border: 1px solid #45556b;
-      padding: 5px 8px; border-radius: 2px; font-size: 14px;
-    }
-    .rlp-input:focus { border-color: #66c0f4; outline: none; }
-    .rlp-input:disabled { color: #687682; background: #111a25; cursor: not-allowed; }
-    .rlp-btn {
-      padding: 7px 14px; border: 0;
-      background: linear-gradient(to bottom, #75b022 5%, #588a1b 95%);
-      color: #fff; border-radius: 2px; cursor: pointer; font-size: 14px;
-    }
-    .rlp-btn:hover { background: linear-gradient(to bottom, #8ed629 5%, #6aa621 95%); }
-    .rlp-btn.alt { background: linear-gradient(to bottom, #67c1f5 5%, #417a9b 95%); }
-    .rlp-btn.alt:hover { background: linear-gradient(to bottom, #8ed8ff 5%, #5297b7 95%); }
-    .rlp-btn.stop { background: linear-gradient(to bottom, #c04040 5%, #8b2020 95%); }
-    .rlp-btn.stop:hover { background: linear-gradient(to bottom, #e05050 5%, #a03030 95%); }
-    .rlp-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-    .rlp-row {
-      display: flex; gap: 12px; align-items: center;
-      margin-bottom: 8px; flex-wrap: wrap;
-    }
-    .rlp-row label {
-      display: flex; align-items: center; gap: 5px;
-      color: #8f98a0; font-size: 13px;
-    }
-    .rlp-row label.rlp-primary { color: #fff; font-weight: bold; }
-    .rlp-row-note { color: #8f98a0; font-size: 11px; line-height: 1.5; }
-    .rlp-section {
-      color: #fff; font-weight: bold; font-size: 14px;
-      margin: 10px 0 8px; padding-bottom: 5px;
-      border-bottom: 1px solid #45556b;
-    }
-    .rlp-stats {
-      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 5px 18px; margin: 4px 0 8px; padding: 10px;
-      background: rgba(0,0,0,0.25); border: 1px solid #2a3f5a;
-      border-radius: 3px;
-    }
-    .rlp-stat { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; }
-    .rlp-stat .rlp-val { color: #fff; font-weight: bold; text-align: right; overflow-wrap: anywhere; }
-    .rlp-stat .rlp-val.good { color: #75b022; }
-    .rlp-stat .rlp-val.warn { color: #ffc902; }
-    .rlp-stat .rlp-val.bad { color: #d85050; }
-    .rlp-progress {
-      height: 18px; background: #0e1621; border-radius: 2px;
-      overflow: hidden; margin: 4px 0; position: relative; display: none;
-    }
-    .rlp-progress-bar {
-      height: 100%; background: linear-gradient(to right, #e1a028, #f5b43c);
-      transition: width 0.2s;
-    }
-    .rlp-progress-text {
-      position: absolute; inset: 0; text-align: center;
-      font-size: 12px; line-height: 18px; color: #fff;
-    }
-    .rlp-status { color: #8db7d7; font-size: 13px; padding: 4px 0; min-height: 20px; }
-    #rlp-log {
-      flex: 1; min-height: 120px; overflow-y: auto;
-      background: #0e1621; border-radius: 3px; padding: 8px;
-      font-family: "Courier New", monospace; font-size: 12px;
-      line-height: 1.5; color: #b0c3d9; white-space: pre-wrap;
-      word-break: break-word;
-    }
-    #rlp-log .ok { color: #75b022; }
-    #rlp-log .warn { color: #ffc902; }
-    #rlp-log .err { color: #d85050; }
-    #rlp-log .info { color: #67c1f5; }
-    .rlp-report-actions {
+    #rlp-modal button:hover { background: #ffffff10; color: white; }
+    #rlp-modal button:disabled { opacity: .62; cursor: default; }
+    #rlp-modal header, #rlp-modal .rlp-line {
       display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-      margin-bottom: 6px;
     }
-    .rlp-report-actions label {
-      display: flex; align-items: center; gap: 5px;
-      color: #8f98a0; font-size: 12px;
+    #rlp-modal header {
+      background: linear-gradient(105deg,#213d55,#1a2b3f); padding: 13px 20px; border-bottom: 1px solid var(--line);
     }
-    #rlp-result-output {
-      width: 100%; min-height: 140px; resize: vertical;
-      box-sizing: border-box; padding: 8px;
-      background: #0e1621; color: #b0c3d9; border: 1px solid #2a3f5a;
-      border-radius: 2px; font-family: "Courier New", monospace;
-      font-size: 12px; line-height: 1.45;
+    #rlp-modal header svg { color: var(--blue); width: 26px; height: 26px; }
+    #rlp-modal h2 { color: inherit; font-family: inherit; font-size: 19px; font-weight: 600; margin: 0; letter-spacing: .03em; }
+    #rlp-modal .rlp-end { margin-left: auto; }
+    #rlp-modal #rlp-close { color: var(--sub); font-size: 24px; line-height: 1; padding: 4px 8px; }
+    #rlp-modal form, #rlp-modal section { margin: 0; padding: 20px 22px; }
+    #rlp-modal section { border-top: 1px solid var(--line); background: #111f2e; }
+    #rlp-modal fieldset { border: none; margin: 0; padding: 0; min-width: 0; }
+    #rlp-modal .rlp-fields { display: grid; grid-template-columns: minmax(280px, 1fr) repeat(3, minmax(100px, .41fr)) 116px; gap: 12px; align-items: end; }
+    #rlp-modal label { display: block; min-width: 0; color: #d1deeb; font: inherit; }
+    #rlp-modal label > span, #rlp-modal select {
+      display: flex; align-items: center; width: 100%; margin-top: 6px; background: #0e1b2b;
+      border: 1px solid #425b73; color: white; height: 40px; border-radius: 6px; padding: 0 10px;
     }
-    @media (max-width: 760px) {
-      .rlp-stats { grid-template-columns: 1fr 1fr; }
+    #rlp-modal select { display: block; cursor: pointer; }
+    #rlp-modal input[type=number] { background: none; border: none; width: 100%; height: 100%; padding: 0; font-size: 16px; }
+    #rlp-modal label > span:focus-within { outline: 2px solid var(--blue); }
+    #rlp-modal input[type=number]:focus-visible { outline: 0; }
+    #rlp-modal input[type=checkbox] { accent-color: var(--blue); width: 16px; height: 16px; vertical-align: -3px; margin-right: 7px; }
+    #rlp-modal label:has(input[type=checkbox]) { cursor: pointer; }
+    #rlp-modal small, #rlp-modal .rlp-muted { color: var(--sub); font: inherit; }
+    #rlp-modal small { white-space: nowrap; }
+    #rlp-modal #rlp-start, #rlp-modal #rlp-stop { height: 40px; font-size: 15px; font-weight: 650; color: #092137; background: #7ed2ff; }
+    #rlp-modal #rlp-stop { background: #ffb4a7; color: #42170e; }
+    #rlp-modal :is(#rlp-start,#rlp-stop):hover { filter: brightness(1.1); }
+    #rlp-modal #rlp-options { margin-top: 14px; }
+    #rlp-modal #rlp-more { margin-left: -8px; }
+    #rlp-modal #rlp-more::after {
+      content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 0 3px 9px;
+      border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
+    }
+    #rlp-modal #rlp-more[aria-expanded=true]::after { transform: rotate(225deg); margin-bottom: 0; }
+    #rlp-modal #rlp-advanced { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 16px; }
+    #rlp-modal .rlp-grid { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 14px; align-items: center; }
+    #rlp-modal .rlp-group { gap: 16px 24px; margin-top: 16px; }
+    #rlp-modal #rlp-outcome { font-size: 18px; font-weight: 600; overflow-wrap: anywhere; }
+    #rlp-modal .ok { color: var(--green); }
+    #rlp-modal .err { color: var(--red); }
+    #rlp-modal .warn { color: var(--gold); }
+    #rlp-modal .info { color: var(--blue); }
+    #rlp-modal #rlp-track { display: flex; gap: 3px; margin: 14px 0 8px; height: 12px; }
+    #rlp-modal #rlp-track i { flex: 1; background: currentColor; border-radius: 2px; }
+    #rlp-modal #rlp-track .empty { color: #34485d; }
+    #rlp-modal #rlp-stats { margin: 18px 0; }
+    #rlp-modal #rlp-stats b { font-weight: 600; color: #f3f8ff; display: block; font-size: 21px; }
+    #rlp-modal details { border-top: 1px solid var(--line); }
+    #rlp-modal summary { cursor: pointer; padding: 12px 0 0; }
+    #rlp-modal #rlp-log { margin-top: 10px; max-height: 200px; overflow: auto; line-height: 1.8; overflow-wrap: anywhere; }
+    #rlp-modal #rlp-log div { border-bottom: 1px solid #243449; padding: 3px 0; }
+    #rlp-modal #rlp-result-output { width: 100%; height: 130px; background: #0b1824; color: white; }
+    #rlp-modal table { width: 100%; font: inherit; text-align: left; border-collapse: collapse; }
+    #rlp-modal th, #rlp-modal td { color: inherit; padding: 7px 10px 7px 0; border-bottom: 1px solid var(--line); text-align: left; }
+    #rlp-modal th { color: var(--sub); font-weight: normal; white-space: nowrap; }
+    @media (max-width: 820px), (max-height: 620px) {
+      #rlp-modal { margin-top: 4dvh; max-height: 92dvh; }
+    }
+    @media (max-width: 820px) {
+      #rlp-modal .rlp-fields { grid-template-columns: repeat(3, minmax(0,1fr)); gap: 10px 6px; }
+      #rlp-modal .rlp-fields > :is(label:first-child,button) { grid-column: 1 / -1; }
+      #rlp-modal .rlp-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+      #rlp-modal form, #rlp-modal section, #rlp-modal header { padding: 14px; }
+      #rlp-modal label > span { padding: 0 6px; }
+      #rlp-modal #rlp-plan { width: 100%; }
     }
   `);
 
@@ -238,29 +192,21 @@
     while (state.running && Date.now() < endAt) {
       const remaining = Math.max(0, endAt - Date.now());
       const seconds = Math.max(1, Math.ceil(remaining / 1000));
-      if (seconds !== lastSeconds) {
+      if (label && seconds !== lastSeconds) {
         lastSeconds = seconds;
-        setStatus(`${label} (${seconds}s)`);
+        setStatus(label + "，" + seconds + " 秒后继续");
       }
       await sleep(Math.min(250, remaining));
     }
-    if (state.running) setStatus("");
+    if (label && state.running) setStatus("");
   }
 
   function formatDuration(ms) {
     if (!Number.isFinite(ms)) return "—";
-    if (ms < 1000) return `${Math.round(ms)}ms`;
-    if (ms < 60000) return `${(ms / 1000).toFixed(1)}s`;
-    return `${Math.floor(ms / 60000)}m${Math.round((ms % 60000) / 1000)}s`;
-  }
-
-  function formatElapsed(ms) {
-    if (!ms) return "—";
-    const seconds = Math.floor(ms / 1000);
-    const hours = Math.floor(seconds / 3600);
-    const minutes = Math.floor((seconds % 3600) / 60);
-    const remain = seconds % 60;
-    return hours > 0 ? `${hours}h${minutes}m${remain}s` : `${minutes}m${remain}s`;
+    if (ms < 1000) return Math.round(ms) + " ms";
+    if (ms < 60000) return Number((ms / 1000).toFixed(1)) + " 秒";
+    const seconds = Math.round(ms / 1000);
+    return Math.floor(seconds / 60) + " 分" + (seconds % 60 ? " " + seconds % 60 + " 秒" : "");
   }
 
   function getProfileUrl() {
@@ -281,111 +227,77 @@
   }
 
   function log(message, className = "") {
-    const box = document.getElementById("rlp-log");
-    if (!box) {
-      console.log("[RLP]", message);
-      return;
-    }
+    if (!modalEl) return;
+    const box = el("log");
     const line = document.createElement("div");
-    line.textContent = `[${new Date().toLocaleTimeString()}] ${message}`;
-    if (className) line.className = className;
-    box.appendChild(line);
-    box.scrollTop = box.scrollHeight;
-    while (box.children.length > 800) box.firstChild.remove();
+    line.className = className;
+    line.textContent = message;
+    box.prepend(line);
+    if (box.childElementCount > 800) box.lastElementChild.remove();
   }
 
   function setStatus(text) {
-    const element = document.getElementById("rlp-status");
-    if (element) element.textContent = text || "";
-  }
-
-  function setProgress(done, total, text) {
-    const wrap = document.getElementById("rlp-progress-wrap");
-    const bar = document.getElementById("rlp-progress-bar");
-    const label = document.getElementById("rlp-progress-text");
-    if (!wrap || !bar || !label) return;
-    wrap.style.display = "";
-    bar.style.width = total > 0 ? `${Math.min(100, (done / total) * 100)}%` : "0%";
-    label.textContent = text || `${done}/${total}`;
-  }
-
-  function hideProgress() {
-    const wrap = document.getElementById("rlp-progress-wrap");
-    if (wrap) wrap.style.display = "none";
+    if (modalEl) el("status").textContent = text;
   }
 
   function updateStats() {
-    const stats = document.getElementById("rlp-stats");
-    if (!stats) return;
-    const elapsedMs = state.probeStartTime ? Date.now() - state.probeStartTime : 0;
-    const requestRate = elapsedMs > 0
-      ? (state.totalRequests / (elapsedMs / 1000)).toFixed(2)
-      : "—";
-    const averageLatency = state.totalRequests > 0
-      ? Math.round(state.latencyTotal / state.totalRequests)
-      : 0;
-    const limitText = state.maxRequests === 0 ? "无限" : state.maxRequests;
-    const first429 = state.first429At == null ? "未触发" : `#${state.first429At}`;
-    const bestInterval = state.bestInterval == null ? "—" : `${state.bestInterval}ms`;
-
-    stats.innerHTML = `
-      <div class="rlp-stat"><span>状态</span><span class="rlp-val ${state.running ? "good" : ""}">${state.running ? "运行中" : "已停止"}</span></div>
-      <div class="rlp-stat"><span>阶段</span><span class="rlp-val">${state.scanStep || state.phase}</span></div>
-      <div class="rlp-stat"><span>停止原因</span><span class="rlp-val">${state.stopReason || "—"}</span></div>
-      <div class="rlp-stat"><span>探测目标</span><span class="rlp-val">${TARGET_LABELS[state.target]}</span></div>
-      <div class="rlp-stat"><span>请求通道</span><span class="rlp-val">${TRANSPORT_LABELS[state.transport]}</span></div>
-      <div class="rlp-stat"><span>调度模式</span><span class="rlp-val">${SCHEDULE_LABELS[state.scheduleMode]}</span></div>
-      <div class="rlp-stat"><span>运行时间</span><span class="rlp-val">${formatElapsed(elapsedMs)}</span></div>
-      <div class="rlp-stat"><span>完成/发出/上限</span><span class="rlp-val">${state.totalRequests}/${state.dispatchedRequests}/${limitText}</span></div>
-      <div class="rlp-stat"><span>当前/峰值并发</span><span class="rlp-val">${state.inFlight}/${state.maxInFlight}</span></div>
-      <div class="rlp-stat"><span>批次暂停</span><span class="rlp-val">${state.useBatchPause ? formatDuration(state.batchPause) : "关闭"}</span></div>
-      <div class="rlp-stat"><span>成功(2xx)</span><span class="rlp-val good">${state.totalSuccess}</span></div>
-      <div class="rlp-stat"><span>限流(429)</span><span class="rlp-val ${state.total429 ? "bad" : "good"}">${state.total429}</span></div>
-      <div class="rlp-stat"><span>其他状态</span><span class="rlp-val ${state.totalOther ? "warn" : ""}">${state.totalOther}</span></div>
-      <div class="rlp-stat"><span>首次 429</span><span class="rlp-val ${state.first429At ? "bad" : "good"}">${first429}</span></div>
-      <div class="rlp-stat"><span>当前连续成功</span><span class="rlp-val">${state.currentSuccessStreak}</span></div>
-      <div class="rlp-stat"><span>最大连续成功</span><span class="rlp-val good">${state.maxSuccessStreak}</span></div>
-      <div class="rlp-stat"><span>当前间隔</span><span class="rlp-val">${state.currentInterval}ms</span></div>
-      <div class="rlp-stat"><span>最佳完整批次</span><span class="rlp-val">${bestInterval}</span></div>
-      <div class="rlp-stat"><span>批次</span><span class="rlp-val">#${state.batchNum}</span></div>
-      <div class="rlp-stat"><span>请求速率</span><span class="rlp-val">${requestRate}/s</span></div>
-      <div class="rlp-stat"><span>平均延迟</span><span class="rlp-val">${averageLatency ? `${averageLatency}ms` : "—"}</span></div>
-    `;
-
-    const intervalInput = document.getElementById("rlp-interval");
-    const pauseInput = document.getElementById("rlp-batch-pause");
-    if (intervalInput) intervalInput.value = String(state.currentInterval);
-    if (pauseInput) pauseInput.value = String(Math.round(state.batchPause / 1000));
-  }
-
-  function setControlsRunning(running) {
-    document.querySelectorAll(".rlp-config-control").forEach(control => {
-      control.disabled = running;
-    });
-    const start = document.getElementById("rlp-start");
-    const stop = document.getElementById("rlp-stop");
-    const reset = document.getElementById("rlp-reset");
-    if (start) start.disabled = running;
-    if (stop) stop.disabled = !running;
-    if (reset) reset.disabled = running;
-    if (!running) {
-      syncAutoTuneControls();
-      syncBatchPauseControls();
+    if (!modalEl) return;
+    const sent = state.dispatchedRequests;
+    const total = state.maxRequests;
+    const finished = !!state.reportText;
+    const elapsed = state.probeStartTime ? Date.now() - state.probeStartTime : 0;
+    const title = el("outcome");
+    let text = state.probeStartTime ? "测速中" : "正在准备样本";
+    let tone = "info";
+    if (state.first429At || state.stopReason === "HTTP 429") {
+      text = state.first429At ? `第 ${state.first429At} 次请求触发限流（429）` : "已触发限流（429）";
+      tone = "err";
+    } else if (finished) {
+      if (!reachedRequestLimit() || state.stopReason === "手动停止") {
+        text = state.stopReason;
+        tone = text === "手动停止" ? "warn" : "err";
+      } else if (state.totalOther) {
+        const first = state.requests.find(row => row.problem);
+        text = `${state.totalOther} 次失败` + (first ? `，第 ${first.number} 次返回 ${first.problem}` : "");
+        tone = "warn";
+      } else {
+        text = `${sent} 次请求全部成功`;
+        tone = "ok";
+      }
+    } else if (!state.running) {
+      text = "正在停止";
     }
+    if (text !== title.textContent) title.textContent = text;
+    title.className = tone;
+    el("count").textContent = `已发 ${sent}${total ? " / " + total : ""} 次`
+      + (state.inFlight ? `，等待 ${state.inFlight} 个响应` : "");
+    el("time").textContent = "用时 " + formatDuration(elapsed);
+    el("success").textContent = state.totalSuccess;
+    el("errors").textContent = state.totalOther + state.total429;
+    el("latency").textContent = state.totalRequests ? Math.round(state.latencyTotal / state.totalRequests) + " ms" : "—";
+    el("peak").textContent = state.peakPerMinute;
+    renderTrack(sent, total);
   }
 
-  function syncAutoTuneControls() {
-    const enabled = !!document.getElementById("rlp-auto-tune")?.checked;
-    ["rlp-min-interval", "rlp-tune-step", "rlp-backoff-step"].forEach(id => {
-      const control = document.getElementById(id);
-      if (control) control.disabled = state.running || !enabled;
-    });
-  }
-
-  function syncBatchPauseControls() {
-    const enabled = !!document.getElementById("rlp-use-batch-pause")?.checked;
-    const pause = document.getElementById("rlp-batch-pause");
-    if (pause) pause.disabled = state.running || !enabled;
+  function renderTrack(sent, total) {
+    const track = el("track");
+    const length = Math.min(40, total || 40);
+    const start = Math.max(0, sent - length);
+    const offset = sent - state.requests.length;
+    if (track.childElementCount !== length) track.innerHTML = "<i></i>".repeat(length);
+    for (let i = 0; i < length; i++) {
+      const row = state.requests[start + i - offset];
+      const bar = track.children[i];
+      const color = !row ? "empty" : row.status == null ? "info" : row.status === 429 ? "err" : row.problem ? "warn" : "ok";
+      if (bar.className !== color) bar.className = color;
+      const hint = !row ? "" : `#${row.number} · ${row.problem || (row.status ? "HTTP " + row.status : "等待响应")}`
+        + (row.latencyMs == null ? "" : ` · ${row.latencyMs} ms`);
+      if (bar.title !== hint) bar.title = hint;
+    }
+    el("range").textContent = total && total <= length ? "" : `第 ${start + 1}–${start + length} 次`;
+    el("more-stats").textContent = `最长连续成功 ${state.maxSuccessStreak} 次 · 峰值并发 ${state.maxInFlight} · `
+      + `当前间隔 ${state.currentInterval} ms · 第 ${state.batchNum} 批`
+      + (state.bestInterval == null ? "" : ` · 整批成功的最短间隔 ${state.bestInterval} ms`);
   }
 
   async function scanBadgePages() {
@@ -393,11 +305,12 @@
     if (!profileUrl) throw new Error("无法获取 Profile URL");
     const badges = [];
     const seen = new Set();
-    state.scanStep = "收集徽章";
 
     for (let page = 1; page <= state.maxBadgePages && state.running; page++) {
-      setProgress(page - 1, state.maxBadgePages, `徽章页 ${page}/${state.maxBadgePages}`);
-      const response = await fetch(`${profileUrl}/badges/?sort=p&p=${page}`, { credentials: "include" });
+      setStatus(`徽章页 ${page}/${state.maxBadgePages}`);
+      const response = await fetch(`${profileUrl}/badges/?sort=p&p=${page}`, {
+        credentials: "include", signal: AbortSignal.timeout(20000),
+      });
       if (!response.ok) throw new Error(`徽章页 HTTP ${response.status}`);
       const html = await response.text();
       const doc = new DOMParser().parseFromString(html, "text/html");
@@ -423,7 +336,7 @@
     }
 
     state.badges = badges;
-    hideProgress();
+    setStatus("");
     log(`徽章池已准备：${badges.length} 个 AppID`, badges.length ? "ok" : "warn");
   }
 
@@ -438,15 +351,19 @@
     const profileUrl = getProfileUrl();
     const pool = [];
     const seen = new Set();
-    state.scanStep = "收集卡牌样本";
 
     for (let index = 0; index < state.badges.length && state.running; index++) {
       const badge = state.badges[index];
-      setProgress(index, state.badges.length, `卡牌页 ${index + 1}/${state.badges.length}`);
+      setStatus(`卡牌页 ${index + 1}/${state.badges.length}`);
       try {
         const response = await fetch(`${profileUrl}/gamecards/${badge.appid}/?l=english`, {
-          credentials: "include",
+          credentials: "include", signal: AbortSignal.timeout(20000),
         });
+        if (response.status === 429) {
+          state.stopReason = "卡牌样本 HTTP 429";
+          state.running = false;
+          return;
+        }
         if (!response.ok) {
           log(`[${badge.appid}] gamecards HTTP ${response.status}`, "warn");
           continue;
@@ -474,30 +391,25 @@
     }
 
     state.cardPool = pool;
-    hideProgress();
+    setStatus("");
     log(`卡牌池已准备：${pool.length} 个 market hash name`, pool.length ? "ok" : "warn");
   }
 
-  function targetNeedsBadges(target) {
-    return ["priceoverview", "listing", "pricehistory", "gamecards", "mixed"].includes(target);
-  }
-
-  function targetNeedsCards(target) {
-    return ["priceoverview", "listing", "pricehistory", "mixed"].includes(target);
-  }
-
   async function prepareProbeData() {
-    state.steamId = getSteamId();
-    if (targetNeedsBadges(state.target)) await scanBadgePages();
+    const needsCards = CARD_TARGETS.includes(state.target) || state.target === "mixed";
+    const needsBadges = ["gamecards", "mixed"].includes(state.target) || (needsCards && !state.publicCards);
+    if (needsBadges) await scanBadgePages();
     if (!state.running) return;
-    if (targetNeedsBadges(state.target) && state.badges.length === 0) {
+    if (needsBadges && state.badges.length === 0) {
       throw new Error("没有可用的徽章样本");
     }
-    if (targetNeedsCards(state.target)) await collectCardPool();
+    if (needsCards && state.publicCards) state.cardPool = PUBLIC_CARDS;
+    else if (needsCards) await collectCardPool();
     if (!state.running) return;
-    if (targetNeedsCards(state.target) && state.cardPool.length === 0) {
+    if (needsCards && state.cardPool.length === 0) {
       throw new Error("没有可用的卡牌市场样本");
     }
+    if (["inventory", "mixed"].includes(state.target)) state.steamId = getSteamId();
     if (["inventory", "mixed"].includes(state.target) && !state.steamId) {
       if (state.target === "inventory") throw new Error("无法读取 SteamID，不能探测库存 API");
       log("混合模式未读取到 SteamID，将跳过库存 API", "warn");
@@ -517,11 +429,19 @@
   }
 
   function getAvailableMixedTargets() {
-    const targets = ["marketsearch", "badges"];
-    if (state.cardPool.length) targets.unshift("priceoverview", "listing", "pricehistory");
+    const targets = ["search", "recentSales", "marketsearch", "badges"];
+    if (state.cardPool.length) targets.unshift(...CARD_TARGETS);
     if (state.badges.length) targets.push("gamecards");
     if (state.steamId) targets.push("inventory");
     return targets;
+  }
+
+  function marketQuery(target, action, args, sample) {
+    const params = new URLSearchParams({ q: action, qp: JSON.stringify(args) });
+    const path = target === "orderbook" ? "orderbook" : "actions";
+    const headers = { "x-valve-request-type": "queryAction" };
+    if (target === "historyRange") headers.Range = "bytes=0-63,-4096";
+    return { target, sample, headers, url: `https://steamcommunity.com/market/${path}?${params}` };
   }
 
   function buildProbeRequest(selectedTarget = state.target, requestNumber = state.dispatchedRequests + 1) {
@@ -533,6 +453,23 @@
       state.mixedIndex++;
     }
 
+    if (target === "search") {
+      return marketQuery(target, "Search", [{
+        appid: 753,
+        filters: {
+          Game: ["app_730", "app_440", "app_570"],
+          item_class: ["item_class_2"],
+          cardborder: ["cardborder_0"],
+        },
+        price: { eCurrency: 1 }, start: 0, count: 100,
+      }], "730, 440, 570");
+    }
+    if (target === "recentSales") return marketQuery(target, "QueryRecentSales", [], "全市场");
+    if (["historyRange", "historyFull", "orderbook", "description"].includes(target)) {
+      const card = nextCard();
+      const action = target === "orderbook" ? "Load" : target === "description" ? "QueryDescription" : "QueryPriceHistory";
+      return marketQuery(target, action, [753, card], card);
+    }
     if (target === "priceoverview") {
       const card = nextCard();
       return {
@@ -591,15 +528,17 @@
     throw new Error(`不支持的探测目标: ${target}`);
   }
 
-  function requestWithFetch(url) {
-    return fetch(url, { credentials: "include", cache: "no-store" })
-      .then(async response => ({ status: response.status, text: await response.text() }));
+  async function requestWithFetch(url, headers) {
+    const response = await fetch(url, { headers, credentials: "include", cache: "no-store", signal: AbortSignal.timeout(20000) });
+    const text = response.ok ? await response.text() : "";
+    return { status: response.status, text };
   }
 
-  function requestWithXhr(url) {
+  function requestWithXhr(url, headers) {
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       xhr.open("GET", url, true);
+      for (const [key, value] of Object.entries(headers)) xhr.setRequestHeader(key, value);
       xhr.withCredentials = true;
       xhr.timeout = 20000;
       xhr.onload = () => resolve({ status: xhr.status, text: xhr.responseText || "" });
@@ -609,11 +548,13 @@
     });
   }
 
-  function requestWithJquery(url) {
+  function requestWithJquery(url, headers) {
     if (!$J?.ajax) return Promise.reject(new Error("当前页面没有 jQuery.ajax"));
     return new Promise((resolve, reject) => {
       $J.ajax({
         url,
+        headers,
+        timeout: 20000,
         method: "GET",
         dataType: "text",
         cache: false,
@@ -630,7 +571,7 @@
     });
   }
 
-  function requestWithGm(url) {
+  function requestWithGm(url, headers) {
     if (typeof GM_xmlhttpRequest !== "function") {
       return Promise.reject(new Error("GM_xmlhttpRequest 不可用"));
     }
@@ -638,6 +579,7 @@
       GM_xmlhttpRequest({
         method: "GET",
         url,
+        headers,
         timeout: 20000,
         anonymous: false,
         withCredentials: true,
@@ -651,36 +593,61 @@
     });
   }
 
+  function responseProblem(request, { status, text }) {
+    if (status < 200 || status >= 300) return `HTTP ${status}`;
+    const { target } = request;
+    if (!request.headers && !["priceoverview", "pricehistory", "marketsearch", "inventory"].includes(target)) return;
+    if (target === "historyRange" && status === 206) {
+      const ranges = [...text.matchAll(/Content-Range: bytes (\d+)-(\d+)\/(\d+)\r?\n\r?\n([^\r\n]+)/gi)];
+      const [head, tail] = ranges;
+      if (ranges.length !== 2 || head[1] !== "0" || head[3] !== tail[3]
+        || +head[2] + 1 !== head[4].length || +tail[2] + 1 !== +tail[3]
+        || +tail[1] + tail[4].length !== +tail[3] || !head[4].includes('"prices":[') || !tail[4].endsWith("]}}")) {
+        return "成交历史分段无效";
+      }
+      return;
+    }
+    let body;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      return "响应不是 JSON";
+    }
+    const data = body?.data;
+    if (body?.success === false || data?.success === false) return "success=false";
+    if (Number.isInteger(data?.eResult) && data.eResult !== 1) return `eResult=${data.eResult}`;
+    if (!request.headers) return body?.success ? undefined : "缺少成功标记";
+    if (!data) return "缺少 data";
+    if (target === "search" && (data.eResult !== 1 || !Array.isArray(data.results))) return "搜索结果无效";
+    if (target === "orderbook" && (data.success !== true || !data.data)) return "订单簿无效";
+    if (["historyFull", "historyRange"].includes(target) && !Array.isArray(data.prices)) return "成交历史无效";
+  }
+
   async function sendProbeRequest(request) {
-    const startedAt = Date.now();
+    const { headers = {} } = request;
     const targetUrl = new URL(request.url);
-    targetUrl.searchParams.set("_rlp", `${startedAt}-${request.number}`);
+    targetUrl.searchParams.set("_rlp", `${Date.now()}-${request.number}`);
     const url = targetUrl.href;
     state.inFlight++;
     state.maxInFlight = Math.max(state.maxInFlight, state.inFlight);
-    updateStats();
     try {
-      let response;
-      if (state.transport === "xhr") response = await requestWithXhr(url);
-      else if (state.transport === "jquery") response = await requestWithJquery(url);
-      else if (state.transport === "gm") response = await requestWithGm(url);
-      else response = await requestWithFetch(url);
-      return { ...response, latency: Date.now() - startedAt };
-    } finally {
-      state.inFlight = Math.max(0, state.inFlight - 1);
+      const send = { fetch: requestWithFetch, xhr: requestWithXhr, jquery: requestWithJquery, gm: requestWithGm };
+      const pending = send[state.transport](url, headers);
       updateStats();
+      return await pending;
+    } finally {
+      state.inFlight--;
     }
   }
 
   function recordResult(request, result) {
     state.totalRequests++;
-    state.latencyTotal += result.latency;
-    state.lastStatus = String(result.status);
+    state.latencyTotal += result.latencyMs;
     state.byTarget[request.target] ||= { total: 0, success: 0, limited: 0, other: 0 };
     const targetStats = state.byTarget[request.target];
     targetStats.total++;
 
-    if (result.status >= 200 && result.status < 300) {
+    if (!result.problem) {
       state.totalSuccess++;
       state.currentSuccessStreak++;
       state.maxSuccessStreak = Math.max(state.maxSuccessStreak, state.currentSuccessStreak);
@@ -700,26 +667,19 @@
   }
 
   function applyAutoTune(hit429, completedBatch) {
+    if (completedBatch) {
+      state.bestInterval = Math.min(state.bestInterval ?? Infinity, state.currentInterval);
+    } else {
+      state.cleanBatches = 0;
+    }
     if (!state.autoTune) return;
     if (hit429) {
-      const oldInterval = state.currentInterval;
-      const oldPause = state.batchPause;
-      state.currentInterval = Math.min(5000, oldInterval + state.backoffStep);
-      if (state.useBatchPause) {
-        state.batchPause = Math.min(300000, oldPause + 5000);
-      }
-      state.cleanBatches = 0;
-      log(
-        `自动调优: 429 后间隔 ${oldInterval}→${state.currentInterval}ms`
-        + (state.useBatchPause ? `，暂停 ${formatDuration(oldPause)}→${formatDuration(state.batchPause)}` : "，批次暂停保持关闭"),
-        "warn"
-      );
+      state.currentInterval = Math.min(5000, state.currentInterval + state.backoffStep);
+      if (state.useBatchPause) state.batchPause = Math.min(300000, state.batchPause + 5000);
+      log(`收到 429，下次启动间隔调整为 ${state.currentInterval}ms`, "warn");
       return;
     }
     if (!completedBatch) return;
-    state.bestInterval = state.bestInterval == null
-      ? state.currentInterval
-      : Math.min(state.bestInterval, state.currentInterval);
     state.cleanBatches++;
     if (state.cleanBatches < 2 || state.currentInterval <= state.minInterval) return;
     const oldInterval = state.currentInterval;
@@ -732,88 +692,85 @@
     return state.maxRequests > 0 && state.dispatchedRequests >= state.maxRequests;
   }
 
-  async function executeProbeRequest(requestNumber) {
-    const request = {
-      ...buildProbeRequest(state.target, requestNumber),
-      number: requestNumber,
+  async function executeProbeRequest(request) {
+    const startedAt = Date.now();
+    const startMs = startedAt - state.probeStartTime;
+    const rows = state.requests;
+    while (rows[state.windowStart]?.startMs <= startMs - 60000) state.windowStart++;
+    // Bound long-running traces without discarding any active window entries.
+    if (!state.maxRequests && state.windowStart >= 2000) {
+      rows.splice(0, 1000);
+      state.windowStart -= 1000;
+    }
+    const inLastMinute = rows.length - state.windowStart + 1;
+    state.peakPerMinute = Math.max(state.peakPerMinute, inLastMinute);
+    const row = {
+      number: request.number, target: request.target, startMs, inLastMinute,
+      gapMs: rows.length ? startMs - rows.at(-1).startMs : null,
     };
+    rows.push(row);
     try {
       const result = await sendProbeRequest(request);
-      return { request, result, error: null };
+      row.status = result.status;
+      row.problem = responseProblem(request, result);
     } catch (error) {
-      return {
-        request,
-        result: { status: -1, text: "", latency: 0 },
-        error,
-      };
+      row.status = -1;
+      row.problem = "网络错误";
+      log(`#${request.number} 网络错误 ${error?.message || error}`, "err");
     }
+    row.latencyMs = Date.now() - startedAt;
+    if (row.status === 429) {
+      if (modalEl) el("stop").disabled = true;
+      setStatus("");
+      state.stopReason = "HTTP 429";
+      state.running = false;
+    }
+    return { request, result: row };
   }
 
   function processProbeResult(entry) {
-    const { request, result, error } = entry;
-    if (error) {
-      log(`#${request.number} ${TARGET_LABELS[request.target]} 网络错误: ${error?.message || error}`, "err");
-    }
-    const streakBeforeResult = state.currentSuccessStreak;
+    const { request, result } = entry;
     const outcome = recordResult(request, result);
-    const sample = String(request.sample || "").slice(0, 34);
-    if (outcome === "success") {
-      log(`#${request.number} ${result.status} ${TARGET_LABELS[request.target]} [${sample}] ${result.latency}ms`, "ok");
-    } else if (outcome === "limited") {
-      log(
-        `#${request.number} 429 ${TARGET_LABELS[request.target]} [${sample}]，本轮连续成功 ${streakBeforeResult}，历史最大 ${state.maxSuccessStreak}`,
-        "err"
-      );
-    } else if (result.status !== -1) {
-      log(`#${request.number} ${result.status} ${TARGET_LABELS[request.target]} [${sample}] ${result.latency}ms`, "warn");
-    }
+    const detail = result.problem || "HTTP " + result.status;
+    const gap = result.gapMs == null ? "" : ` · 间隔 ${formatDuration(result.gapMs)}`;
+    log(`#${request.number} · ${detail} · ${result.latencyMs} ms${gap} · ${TARGET_LABELS[request.target]} · ${request.sample}`,
+      outcome === "success" ? "ok" : outcome === "limited" ? "err" : "warn");
     updateStats();
-    return outcome;
   }
 
-  async function runSerialBatch(requestCount) {
-    let hit429 = false;
-    let completedBatch = requestCount === state.batchSize;
-    for (let index = 0; index < requestCount && state.running; index++) {
-      const requestNumber = ++state.dispatchedRequests;
-      const outcome = processProbeResult(await executeProbeRequest(requestNumber));
-      if (outcome !== "success") completedBatch = false;
-      if (outcome === "limited") {
-        hit429 = true;
-        break;
-      }
-      if (index < requestCount - 1 && state.running) {
-        await sleep(state.currentInterval);
-      }
-    }
-    return { hit429, completedBatch };
+  async function waitForSlot() {
+    const previous = state.requests.at(-1);
+    if (!previous) return;
+    const serialDelay = state.scheduleMode === "serial" ? previous.latencyMs : 0;
+    const nextStart = previous.startMs + serialDelay + state.currentInterval;
+    const oldest = state.perMinute && state.requests.at(-state.perMinute);
+    const windowOpens = oldest ? oldest.startMs + 60000 : 0;
+    const delay = state.probeStartTime + Math.max(nextStart, windowOpens) - Date.now();
+    if (delay > 0) await sleepInterruptible(delay, windowOpens > nextStart ? "已达每分钟上限" : "");
   }
 
-  async function runFixedBatch(requestCount) {
-    const batchStartedAt = Date.now();
+  async function runBatch(requestCount) {
     const jobs = [];
+    const entries = [];
+    let next = 0;
     for (let index = 0; index < requestCount && state.running; index++) {
-      const dueAt = batchStartedAt + index * state.currentInterval;
-      await sleep(Math.max(0, dueAt - Date.now()));
+      await waitForSlot();
       if (!state.running) break;
-      const requestNumber = ++state.dispatchedRequests;
-      jobs.push(executeProbeRequest(requestNumber));
+      const number = ++state.dispatchedRequests;
+      const request = { ...buildProbeRequest(state.target, number), number };
+      const job = executeProbeRequest(request).then(entry => {
+        // Count streaks in dispatch order even when responses arrive out of order.
+        entries[index] = entry;
+        while (entries[next]) processProbeResult(entries[next++]);
+      });
+      jobs.push(job);
+      if (state.scheduleMode === "serial") await job;
     }
-
-    const entries = await Promise.all(jobs);
-    let hit429 = false;
-    let completedBatch = jobs.length === requestCount && requestCount === state.batchSize;
-    for (const entry of entries) {
-      const outcome = processProbeResult(entry);
-      if (outcome !== "success") completedBatch = false;
-      if (outcome === "limited") hit429 = true;
-    }
-    return { hit429, completedBatch };
+    await Promise.all(jobs);
+    return entries.length === state.batchSize && entries.every(entry => !entry.result.problem);
   }
 
   async function probeLoop() {
-    state.phase = "探测";
-    state.scanStep = "";
     state.probeStartTime = Date.now();
 
     while (state.running && !reachedRequestLimit()) {
@@ -823,38 +780,23 @@
         : state.batchSize;
       const batchRequestCount = Math.min(state.batchSize, remaining);
 
-      log(
-        `批次 #${state.batchNum}: 目标=${TARGET_LABELS[state.target]}，通道=${TRANSPORT_LABELS[state.transport]}，调度=${SCHEDULE_LABELS[state.scheduleMode]}，间隔=${state.currentInterval}ms，请求=${batchRequestCount}`,
-        "info"
-      );
+      log(`第 ${state.batchNum} 批 · ${batchRequestCount} 次 · 间隔 ${state.currentInterval} ms`, "info");
 
-      const batchResult = state.scheduleMode === "serial"
-        ? await runSerialBatch(batchRequestCount)
-        : await runFixedBatch(batchRequestCount);
-      applyAutoTune(batchResult.hit429, batchResult.completedBatch);
+      const completedBatch = await runBatch(batchRequestCount);
+      applyAutoTune(state.total429 > 0, completedBatch);
       updateStats();
       if (!state.running || reachedRequestLimit()) break;
       if (state.useBatchPause && state.batchPause > 0) {
-        await sleepInterruptible(
-          state.batchPause,
-          batchResult.hit429 ? "429 冷却" : "批次冷却"
-        );
+        await sleepInterruptible(state.batchPause, "批次冷却");
       }
     }
 
-    if (reachedRequestLimit()) state.stopReason = `达到请求上限 ${state.maxRequests}`;
-    else if (!state.stopReason) state.stopReason = "手动停止";
-    const targetSummary = Object.entries(state.byTarget)
-      .map(([target, stats]) => (
-        `${TARGET_LABELS[target]} ${stats.success}/${stats.total}`
-        + (stats.limited ? `, 429=${stats.limited}` : "")
-      ))
-      .join("；");
-    if (targetSummary) log(`目标统计: ${targetSummary}`, "info");
-    log(
-      `探测结束: ${state.stopReason}；最大连续成功 ${state.maxSuccessStreak}，首次429 ${state.first429At ? `#${state.first429At}` : "未触发"}`,
-      state.total429 ? "warn" : "ok"
-    );
+    if (!state.stopReason) state.stopReason = reachedRequestLimit() ? `达到请求上限 ${state.maxRequests}` : "手动停止";
+    if (state.target === "mixed") {
+      for (const [target, stats] of Object.entries(state.byTarget)) {
+        log(`${TARGET_LABELS[target]} · 成功 ${stats.success}/${stats.total}`, "info");
+      }
+    }
   }
 
   function buildReportData() {
@@ -869,7 +811,10 @@
         transportLabel: TRANSPORT_LABELS[state.transport],
         scheduleMode: state.scheduleMode,
         scheduleLabel: SCHEDULE_LABELS[state.scheduleMode],
-        intervalMs: state.currentInterval,
+        intervalMs: state.initialInterval,
+        perMinute: state.perMinute,
+        cardCount: state.cardPool.length,
+        publicCards: state.publicCards,
         batchSize: state.batchSize,
         batchPauseEnabled: state.useBatchPause,
         batchPauseMs: state.useBatchPause ? state.batchPause : 0,
@@ -888,6 +833,7 @@
         limitedRequests: state.total429,
         otherResponses: state.totalOther,
         first429Request: state.first429At,
+        peakRequestsIn60s: state.peakPerMinute,
         currentSuccessStreak: state.currentSuccessStreak,
         maxSuccessStreak: state.maxSuccessStreak,
         maxConcurrency: state.maxInFlight,
@@ -900,6 +846,8 @@
         bestCleanBatchIntervalMs: state.bestInterval,
       },
       byTarget: state.byTarget,
+      omittedRequests: state.dispatchedRequests - state.requests.length,
+      requests: state.requests,
     };
   }
 
@@ -927,8 +875,11 @@
       setStatus("报告已复制到剪贴板");
     } catch (_) {
       const output = document.getElementById("rlp-result-output");
-      output?.select();
-      const copied = document.execCommand("copy");
+      output.hidden = false;
+      output.select();
+      let copied = false;
+      try { copied = document.execCommand("copy"); } catch {}
+      output.hidden = copied;
       setStatus(copied ? "报告已复制到剪贴板" : "复制失败，请手动选择报告内容");
     }
   }
@@ -937,47 +888,105 @@
     state.reportText = JSON.stringify(buildReportData(), null, 2);
     const output = document.getElementById("rlp-result-output");
     if (output) output.value = state.reportText;
-    console.info("[RLP][Report]", state.reportText);
+
     if (state.autoDownload) downloadReport();
   }
 
-  function readNumber(id, fallback, options = {}) {
-    const raw = document.getElementById(id)?.value;
-    let value = options.integer === false ? parseFloat(raw) : parseInt(raw, 10);
-    if (!Number.isFinite(value)) value = fallback;
-    if (Number.isFinite(options.min)) value = Math.max(options.min, value);
-    if (Number.isFinite(options.max)) value = Math.min(options.max, value);
-    return value;
+  function numberField(id, name, label, unit, max, min = 0) {
+    const value = name === "batchPause" ? DEFAULTS.batchPause / 1000 : DEFAULTS[name];
+    return `<label>${label}<span><input id="rlp-${id}" name="${name}" type="number" inputmode="numeric"
+      required min="${min}" max="${max}" value="${value}"><small>${unit}</small></span></label>`;
+  }
+
+  function checkField(id, name, label) {
+    return `<label><input type="checkbox" id="rlp-${id}" name="${name}" ${DEFAULTS[name] ? "checked" : ""}>${label}</label>`;
+  }
+
+  function options(labels) {
+    return Object.entries(labels).map(([value, label]) =>
+      `<option value="${value}" ${value === "jquery" && !$J?.ajax ? "disabled" : ""}>${label}</option>`).join("");
+  }
+
+  function showAdvanced(open) {
+    el("advanced").hidden = !open;
+    el("more").setAttribute("aria-expanded", String(open));
+  }
+
+  function syncControls() {
+    const fields = el("form").elements;
+    const target = fields.target.value;
+    const needsCards = CARD_TARGETS.includes(target) || target === "mixed";
+    const needsPages = ["gamecards", "mixed", "badges"].includes(target) || (needsCards && !fields.publicCards.checked);
+    fields.publicCards.parentElement.hidden = !needsCards;
+    fields.maxBadgePages.closest("label").hidden = fields.maxBadgePages.disabled = !needsPages;
+    fields.batchPause.disabled = !fields.useBatchPause.checked;
+    fields.batchPause.closest("label").hidden = fields.batchPause.disabled;
+    el("tuning").hidden = el("tuning").disabled = !fields.autoTune.checked;
+    const plan = el("plan");
+    plan.className = "rlp-end rlp-muted";
+    const count = fields.maxRequests.valueAsNumber;
+    const limit = fields.perMinute.valueAsNumber;
+    const gap = fields.interval.valueAsNumber;
+    if (![fields.maxRequests, fields.interval, fields.perMinute].every(input => input.validity.valid)) {
+      plan.textContent = "请检查请求参数";
+      plan.className = "rlp-end warn";
+    } else if (!count || !limit || !gap) {
+      plan.textContent = [!count && "持续运行", !limit && "每分钟不限次", !gap && "无请求间隔"].filter(Boolean).join(" · ");
+      plan.className = "rlp-end warn";
+    } else if (fields.autoTune.checked || fields.useBatchPause.checked || fields.scheduleMode.value === "serial") {
+      plan.textContent = [fields.scheduleMode.value === "serial" && "串行请求", fields.useBatchPause.checked && "批次暂停",
+        fields.autoTune.checked && "自动调速"].filter(Boolean).join(" · ");
+    } else {
+      const last = count - 1;
+      const ms = last * gap + Math.floor(last / limit) * Math.max(0, 60000 - limit * gap);
+      const pause = count > limit ? 60000 - (limit - 1) * gap : 0;
+      const wait = pause > gap + 1000 ? `第 ${limit} 次后等待约 ${formatDuration(pause)} · ` : "";
+      plan.textContent = last ? `${wait}约 ${formatDuration(ms)} 发完` : "仅请求一次";
+    }
   }
 
   function readControls() {
-    state.target = document.getElementById("rlp-target")?.value || DEFAULTS.target;
-    state.transport = document.getElementById("rlp-transport")?.value || DEFAULTS.transport;
-    state.scheduleMode = document.getElementById("rlp-schedule-mode")?.value || DEFAULTS.scheduleMode;
-    if (state.transport === "jquery" && !$J?.ajax) {
-      state.transport = "fetch";
-      document.getElementById("rlp-transport").value = "fetch";
-      log("当前页面没有 jQuery.ajax，已改用 fetch", "warn");
+    const fields = el("form").elements;
+    for (const name of Object.keys(DEFAULTS)) {
+      const input = fields[name];
+      if (input.matches(":disabled")) {
+        state[name] = DEFAULTS[name];
+        continue;
+      }
+      const value = input.type === "checkbox" ? input.checked : input.type === "number" ? input.valueAsNumber : input.value;
+      state[name === "interval" ? "currentInterval" : name] = name === "batchPause" ? value * 1000 : value;
     }
-    state.currentInterval = readNumber("rlp-interval", DEFAULTS.interval, { min: 0, max: 5000 });
-    state.batchSize = readNumber("rlp-batch-size", DEFAULTS.batchSize, { min: 1, max: 1000 });
-    state.useBatchPause = !!document.getElementById("rlp-use-batch-pause")?.checked;
-    state.batchPause = readNumber("rlp-batch-pause", DEFAULTS.batchPause / 1000, { min: 0, max: 300 }) * 1000;
-    state.maxRequests = readNumber("rlp-max-requests", DEFAULTS.maxRequests, { min: 0, max: 100000 });
-    state.maxBadgePages = readNumber("rlp-max-pages", DEFAULTS.maxBadgePages, { min: 1, max: 20 });
-    state.autoTune = !!document.getElementById("rlp-auto-tune")?.checked;
-    state.minInterval = readNumber("rlp-min-interval", DEFAULTS.minInterval, { min: 0, max: 5000 });
-    state.tuneStep = readNumber("rlp-tune-step", DEFAULTS.tuneStep, { min: 1, max: 1000 });
-    state.backoffStep = readNumber("rlp-backoff-step", DEFAULTS.backoffStep, { min: 1, max: 5000 });
-    state.autoDownload = !!document.getElementById("rlp-auto-download")?.checked;
-    if (state.autoTune) {
-      state.currentInterval = Math.max(state.minInterval, state.currentInterval);
+    if (state.autoTune) state.currentInterval = Math.max(state.minInterval, state.currentInterval);
+  }
+
+  function setBusy(busy) {
+    for (const control of el("form").querySelectorAll("input,select,#rlp-reset,#rlp-more")) {
+      control.disabled = busy;
     }
+    el("start").hidden = busy;
+    el("stop").hidden = !busy;
+    el("stop").disabled = false;
+    el("options").hidden = busy;
+    if (busy) showAdvanced(false);
+    else syncControls();
+  }
+
+  function keepPreviousResult() {
+    if (!state.reportText) return;
+    const rows = el("recent");
+    const tr = rows.insertRow(0);
+    const result = state.first429At ? `#${state.first429At} 限流`
+      : state.totalOther ? `${state.totalOther} 次失败` : reachedRequestLimit() ? "完成" : state.stopReason;
+    for (const text of [TARGET_LABELS[state.target], state.initialInterval + " ms", state.perMinute || "不限",
+      `${state.totalSuccess}/${state.totalRequests}`, el("latency").textContent, result]) {
+      tr.insertCell().textContent = text;
+    }
+    tr.lastElementChild.className = el("outcome").className;
+    if (rows.rows.length > 5) rows.deleteRow(-1);
+    el("history").hidden = false;
   }
 
   function resetCounters() {
-    state.phase = "idle";
-    state.scanStep = "";
     state.stopReason = "";
     state.cleanBatches = 0;
     state.bestInterval = null;
@@ -988,11 +997,14 @@
     state.totalOther = 0;
     state.batchNum = 0;
     state.probeStartTime = null;
+    state.initialInterval = state.currentInterval;
+    state.requests = [];
+    state.windowStart = 0;
+    state.peakPerMinute = 0;
     state.latencyTotal = 0;
     state.currentSuccessStreak = 0;
     state.maxSuccessStreak = 0;
     state.first429At = null;
-    state.lastStatus = "—";
     state.byTarget = {};
     state.inFlight = 0;
     state.maxInFlight = 0;
@@ -1005,247 +1017,168 @@
     state.steamId = "";
   }
 
-  async function startProbe() {
-    if (state.running) return;
+  async function startProbe(event) {
+    event.preventDefault();
+    if (state.running || el("start").hidden) return;
+    keepPreviousResult();
     readControls();
     resetCounters();
     state.running = true;
-    setControlsRunning(true);
-    document.getElementById("rlp-log").innerHTML = "";
-    document.getElementById("rlp-result-output").value = "";
-    log("开始 Steam 请求限制探测", "info");
-    log(
-      `配置: ${TARGET_LABELS[state.target]} / ${TRANSPORT_LABELS[state.transport]} / ${SCHEDULE_LABELS[state.scheduleMode]} / 批次暂停 ${state.useBatchPause ? "开启" : "关闭"} / 上限 ${state.maxRequests || "无限"} / 自动调优 ${state.autoTune ? "开启" : "关闭"}`,
-      "info"
-    );
+    setBusy(true);
+    el("result").hidden = false;
+    el("export").hidden = true;
+    el("log").replaceChildren();
+    el("result-output").value = "";
+    el("result-output").hidden = true;
+    el("caption").textContent = `${TARGET_LABELS[state.target]} · ${state.transport} · ${state.currentInterval} ms · `
+      + (state.perMinute ? `${state.perMinute} 次/分钟` : "每分钟不限次");
+    modalEl.scrollTop = 0;
+    el("stop").focus({ preventScroll: true });
     updateStats();
-
+    const timer = setInterval(updateStats, 1000);
     try {
       await prepareProbeData();
-      if (!state.running) return;
-      await probeLoop();
+      if (state.running) await probeLoop();
     } catch (error) {
       state.stopReason = error?.message || String(error);
-      log(`探测中断: ${state.stopReason}`, "err");
+      log(`测速中断 · ${state.stopReason}`, "err");
     } finally {
+      clearInterval(timer);
       state.running = false;
-      state.phase = "idle";
-      state.scanStep = "";
-      hideProgress();
       setStatus("");
-      setControlsRunning(false);
-      updateStats();
       generateReport();
+      el("export").hidden = false;
+      el("interval").value = state.currentInterval;
+      if (state.useBatchPause) el("batch-pause").value = state.batchPause / 1000;
+      setBusy(false);
+      updateStats();
     }
   }
 
-  function stopProbe(silent = false) {
+  function stopProbe() {
     if (!state.running) return;
     state.stopReason = "手动停止";
     state.running = false;
-    if (!silent) log("已请求停止", "warn");
-    setControlsRunning(false);
+    el("stop").disabled = true;
+    setStatus("");
     updateStats();
-  }
-
-  function resetProbe() {
-    if (state.running) return;
-    state.target = DEFAULTS.target;
-    state.transport = DEFAULTS.transport;
-    state.scheduleMode = DEFAULTS.scheduleMode;
-    state.currentInterval = DEFAULTS.interval;
-    state.batchSize = DEFAULTS.batchSize;
-    state.batchPause = DEFAULTS.batchPause;
-    state.useBatchPause = DEFAULTS.useBatchPause;
-    state.maxRequests = DEFAULTS.maxRequests;
-    state.maxBadgePages = DEFAULTS.maxBadgePages;
-    state.autoTune = DEFAULTS.autoTune;
-    state.minInterval = DEFAULTS.minInterval;
-    state.tuneStep = DEFAULTS.tuneStep;
-    state.backoffStep = DEFAULTS.backoffStep;
-    state.autoDownload = DEFAULTS.autoDownload;
-    resetCounters();
-
-    document.getElementById("rlp-target").value = state.target;
-    document.getElementById("rlp-transport").value = state.transport;
-    document.getElementById("rlp-schedule-mode").value = state.scheduleMode;
-    document.getElementById("rlp-interval").value = state.currentInterval;
-    document.getElementById("rlp-batch-size").value = state.batchSize;
-    document.getElementById("rlp-use-batch-pause").checked = state.useBatchPause;
-    document.getElementById("rlp-batch-pause").value = state.batchPause / 1000;
-    document.getElementById("rlp-max-requests").value = state.maxRequests;
-    document.getElementById("rlp-max-pages").value = state.maxBadgePages;
-    document.getElementById("rlp-auto-tune").checked = state.autoTune;
-    document.getElementById("rlp-min-interval").value = state.minInterval;
-    document.getElementById("rlp-tune-step").value = state.tuneStep;
-    document.getElementById("rlp-backoff-step").value = state.backoffStep;
-    document.getElementById("rlp-auto-download").checked = state.autoDownload;
-    document.getElementById("rlp-log").innerHTML = "";
-    document.getElementById("rlp-result-output").value = "";
-    syncAutoTuneControls();
-    syncBatchPauseControls();
-    updateStats();
-    log("已恢复探测器默认参数", "info");
   }
 
   function closeModal() {
-    if (state.running) {
-      if (!confirm("探测正在运行，确定停止并关闭？")) return;
-      stopProbe(true);
-    }
-    document.getElementById("rlp-backdrop")?.remove();
-    modalEl?.remove();
-    modalEl = null;
+    if (state.running && !confirm("停止本次测速并关闭？")) return;
+    stopProbe();
+    modalEl.close();
   }
 
   function buildModal() {
-    const backdrop = document.createElement("div");
-    backdrop.id = "rlp-backdrop";
-    backdrop.style.display = "block";
-    backdrop.addEventListener("click", closeModal);
-    document.body.appendChild(backdrop);
-
-    const modal = document.createElement("div");
-    modal.id = "rlp-modal";
-    modal.addEventListener("click", event => event.stopPropagation());
-    modal.innerHTML = `
-      <div class="rlp-header">
-        <h2>Steam 请求限制探测器 v3</h2>
-        <span class="rlp-close" title="关闭">✕</span>
-      </div>
-      <div class="rlp-body">
-        <div class="rlp-section">请求选择</div>
-        <div class="rlp-row">
-          <label class="rlp-primary">探测目标
-            <select id="rlp-target" class="rlp-input rlp-config-control">
-              ${Object.entries(TARGET_LABELS).map(([value, label]) => `<option value="${value}" ${state.target === value ? "selected" : ""}>${label}</option>`).join("")}
-            </select>
-          </label>
-          <label class="rlp-primary">请求通道
-            <select id="rlp-transport" class="rlp-input rlp-config-control">
-              <option value="fetch">fetch</option>
-              <option value="xhr">XMLHttpRequest</option>
-              <option value="jquery" ${$J?.ajax ? "" : "disabled"}>jQuery.ajax${$J?.ajax ? "" : "（不可用）"}</option>
-              <option value="gm">GM_xmlhttpRequest</option>
-            </select>
-          </label>
-          <label class="rlp-primary">调度方式
-            <select id="rlp-schedule-mode" class="rlp-input rlp-config-control">
-              ${Object.entries(SCHEDULE_LABELS).map(([value, label]) => `<option value="${value}" ${state.scheduleMode === value ? "selected" : ""}>${label}</option>`).join("")}
-            </select>
-          </label>
-          <label>最大徽章页数
-            <input id="rlp-max-pages" class="rlp-input rlp-config-control" type="number" min="1" max="20" value="${state.maxBadgePages}" style="width:54px">
-          </label>
+    modalEl = document.createElement("dialog");
+    modalEl.id = "rlp-modal";
+    modalEl.setAttribute("aria-labelledby", "rlp-title");
+    modalEl.innerHTML = `
+      <header>
+        ${gauge}<h2 id="rlp-title">接口测速</h2>
+        <span class="rlp-end rlp-muted">遇到 429 限流自动停止</span>
+        <button id="rlp-close" type="button" aria-label="关闭">×</button>
+      </header>
+      <form id="rlp-form">
+        <div class="rlp-fields">
+          <label>接口<select id="rlp-target" name="target" autofocus>${options(TARGET_LABELS)}</select></label>
+          ${numberField("interval", "interval", "请求间隔", "ms", 5000)}
+          ${numberField("per-minute", "perMinute", "每分钟上限", "次", 1000)}
+          ${numberField("max-requests", "maxRequests", "总请求数", "次", 100000)}
+          <button id="rlp-start" type="submit">▶ 开始测速</button>
+          <button id="rlp-stop" type="button" hidden>■ 停止</button>
         </div>
-
-        <div class="rlp-section">负载设置</div>
-        <div class="rlp-row">
-          <label>请求间隔
-            <input id="rlp-interval" class="rlp-input rlp-config-control" type="number" min="0" max="5000" step="10" value="${state.currentInterval}" style="width:70px"> ms
-          </label>
-          <label>每批请求
-            <input id="rlp-batch-size" class="rlp-input rlp-config-control" type="number" min="1" max="1000" value="${state.batchSize}" style="width:58px"> 次
-          </label>
-          <label class="rlp-primary">
-            <input id="rlp-use-batch-pause" class="rlp-config-control" type="checkbox" ${state.useBatchPause ? "checked" : ""}>
-            批次暂停
-          </label>
-          <label>暂停时长
-            <input id="rlp-batch-pause" class="rlp-input rlp-config-control" type="number" min="0" max="300" value="${state.batchPause / 1000}" style="width:58px"> s
-          </label>
-          <label>总请求上限
-            <input id="rlp-max-requests" class="rlp-input rlp-config-control" type="number" min="0" max="100000" value="${state.maxRequests}" style="width:72px">
-          </label>
-          <span class="rlp-row-note">总请求上限填 0 时持续运行，直到手动停止。</span>
+        <div class="rlp-line" id="rlp-options">
+          <button type="button" id="rlp-more" aria-controls="rlp-advanced" aria-expanded="false">高级设置</button>
+          <button type="button" id="rlp-reset">恢复默认</button>
+          <span class="rlp-end rlp-muted" id="rlp-plan"></span>
         </div>
-
-        <div class="rlp-section">自动调优</div>
-        <div class="rlp-row">
-          <label class="rlp-primary">
-            <input id="rlp-auto-tune" class="rlp-config-control" type="checkbox" ${state.autoTune ? "checked" : ""}>
-            启用自动调优
-          </label>
-          <label>最低间隔
-            <input id="rlp-min-interval" class="rlp-input rlp-config-control" type="number" min="0" max="5000" value="${state.minInterval}" style="width:68px"> ms
-          </label>
-          <label>成功后减小
-            <input id="rlp-tune-step" class="rlp-input rlp-config-control" type="number" min="1" max="1000" value="${state.tuneStep}" style="width:68px"> ms
-          </label>
-          <label>429 后增加
-            <input id="rlp-backoff-step" class="rlp-input rlp-config-control" type="number" min="1" max="5000" value="${state.backoffStep}" style="width:68px"> ms
-          </label>
-          <span class="rlp-row-note">连续两个完整成功批次后按“成功后减小”缩短间隔；遇到 429 时按“429 后增加”放宽间隔。</span>
+        <div id="rlp-advanced" hidden>
+          <div class="rlp-grid">
+            <label>请求方式<select id="rlp-transport" name="transport">${options(TRANSPORT_LABELS)}</select></label>
+            <label>发送时机<select id="rlp-schedule-mode" name="scheduleMode">${options(SCHEDULE_LABELS)}</select></label>
+            ${numberField("batch-size", "batchSize", "每批请求数", "次", 1000, 1)}
+            ${numberField("max-pages", "maxBadgePages", "最多读取徽章页", "页", 20, 1)}
+            ${numberField("batch-pause", "batchPause", "批次间隔", "秒", 300)}
+          </div>
+          <div class="rlp-line rlp-group">
+            ${checkField("public-cards", "publicCards", `使用 ${PUBLIC_CARDS.length} 张公开卡牌`)}
+            ${checkField("use-batch-pause", "useBatchPause", "批次间暂停")}
+            ${checkField("auto-tune", "autoTune", "自动调速")}
+            ${checkField("auto-download", "autoDownload", "结束后下载 JSON")}
+          </div>
+          <fieldset id="rlp-tuning" hidden>
+            <div class="rlp-grid rlp-group">
+              ${numberField("min-interval", "minInterval", "最短间隔", "ms", 5000)}
+              ${numberField("tune-step", "tuneStep", "连续两批成功后缩短", "ms", 1000, 1)}
+              ${numberField("backoff-step", "backoffStep", "429 后下次增加", "ms", 5000, 1)}
+            </div>
+          </fieldset>
         </div>
-
-        <div class="rlp-section">控制</div>
-        <div class="rlp-row">
-          <button class="rlp-btn" id="rlp-start" type="button">开始探测</button>
-          <button class="rlp-btn stop" id="rlp-stop" type="button" disabled>停止</button>
-          <button class="rlp-btn alt" id="rlp-reset" type="button">恢复默认</button>
+      </form>
+      <section id="rlp-result" hidden>
+        <div class="rlp-line">
+          <strong id="rlp-outcome" role="status"></strong>
+          <div id="rlp-export" class="rlp-line rlp-end" hidden>
+            <button id="rlp-copy-report" type="button">复制 JSON</button>
+            <button id="rlp-download-report" type="button">下载 JSON</button>
+          </div>
+          <span id="rlp-status" class="warn" role="status"></span>
         </div>
-
-        <div class="rlp-progress" id="rlp-progress-wrap">
-          <div class="rlp-progress-bar" id="rlp-progress-bar" style="width:0"></div>
-          <div class="rlp-progress-text" id="rlp-progress-text">0/0</div>
+        <div class="rlp-muted" id="rlp-caption"></div>
+        <div id="rlp-track" aria-hidden="true"></div>
+        <div class="rlp-line rlp-muted"><span id="rlp-count"></span><span id="rlp-range"></span><span id="rlp-time" class="rlp-end"></span></div>
+        <div class="rlp-grid rlp-muted" id="rlp-stats">
+          <div>成功次数<b id="rlp-success"></b></div><div>失败次数<b id="rlp-errors"></b></div>
+          <div>平均响应时间<b id="rlp-latency"></b></div><div>60 秒内最多发出<b id="rlp-peak"></b></div>
         </div>
-        <div class="rlp-status" id="rlp-status"></div>
-
-        <div class="rlp-section">实时统计</div>
-        <div class="rlp-stats" id="rlp-stats"></div>
-
-        <div class="rlp-section">结果报告</div>
-        <div class="rlp-row">
-          <button class="rlp-btn alt" id="rlp-copy-report" type="button">复制报告</button>
-          <button class="rlp-btn alt" id="rlp-download-report" type="button">下载 JSON</button>
-          <label><input id="rlp-auto-download" class="rlp-config-control" type="checkbox" ${state.autoDownload ? "checked" : ""}> 结束后自动下载</label>
-          <span class="rlp-row-note">停止或达到请求上限时自动生成，也会输出到控制台。</span>
+        <textarea id="rlp-result-output" aria-label="JSON 报告" readonly hidden></textarea>
+        <details>
+          <summary>请求明细</summary>
+          <div class="rlp-muted" id="rlp-more-stats"></div>
+          <div id="rlp-log" tabindex="0"></div>
+        </details>
+      </section>
+      <section id="rlp-history" hidden>
+        <strong>本页测速记录</strong>
+        <div style="overflow:auto">
+          <table><thead><tr><th>接口</th><th>初始间隔</th><th>每分钟上限</th><th>成功/已发</th><th>平均响应</th><th>结果</th></tr></thead>
+          <tbody id="rlp-recent"></tbody></table>
         </div>
-        <textarea id="rlp-result-output" readonly placeholder="探测结束后自动生成 JSON 报告"></textarea>
-
-        <div class="rlp-section">日志</div>
-        <div id="rlp-log"></div>
-      </div>
-      <div class="rlp-footer">Rate Limit Probe v3 · 多目标 · 多通道 · 连续成功统计 · 可选自动调优</div>
-    `;
-    document.body.appendChild(modal);
-    modalEl = modal;
-
-    document.getElementById("rlp-transport").value = state.transport;
-    modal.querySelector(".rlp-close").addEventListener("click", closeModal);
-    document.getElementById("rlp-auto-tune").addEventListener("change", syncAutoTuneControls);
-    document.getElementById("rlp-use-batch-pause").addEventListener("change", syncBatchPauseControls);
-    document.getElementById("rlp-start").addEventListener("click", startProbe);
-    document.getElementById("rlp-stop").addEventListener("click", () => stopProbe(false));
-    document.getElementById("rlp-reset").addEventListener("click", resetProbe);
-    document.getElementById("rlp-copy-report").addEventListener("click", copyReport);
-    document.getElementById("rlp-download-report").addEventListener("click", () => downloadReport());
-    syncAutoTuneControls();
-    syncBatchPauseControls();
-    updateStats();
-  }
-
-  function openModal() {
-    if (modalEl) {
-      modalEl.style.display = "";
-      const backdrop = document.getElementById("rlp-backdrop");
-      if (backdrop) backdrop.style.display = "block";
-      return;
-    }
-    buildModal();
+      </section>`;
+    document.body.appendChild(modalEl);
+    modalEl.addEventListener("cancel", event => { event.preventDefault(); closeModal(); });
+    el("close").addEventListener("click", closeModal);
+    el("form").addEventListener("submit", startProbe);
+    el("form").addEventListener("input", syncControls);
+    el("form").addEventListener("invalid", event => {
+      if (el("advanced").contains(event.target)) showAdvanced(true);
+    }, true);
+    el("more").addEventListener("click", () => showAdvanced(el("advanced").hidden));
+    el("reset").addEventListener("click", () => {
+      el("form").reset();
+      syncControls();
+    });
+    el("stop").addEventListener("click", stopProbe);
+    el("copy-report").addEventListener("click", copyReport);
+    el("download-report").addEventListener("click", () => downloadReport());
+    syncControls();
   }
 
   function injectEntryButton() {
-    if (document.getElementById("rlp-entry")) return;
-    const target = document.querySelector(".profile_xp_block")
-      || document.querySelector(".badges_header")
-      || document.body;
-    const button = document.createElement("span");
+    if (el("entry")) return;
+    const target = document.querySelector(".profile_xp_block") || document.querySelector(".badges_header");
+    const button = document.createElement("button");
     button.id = "rlp-entry";
-    button.textContent = "Rate Limit Probe";
-    button.addEventListener("click", openModal);
-    if (target.classList.contains("profile_xp_block")) target.appendChild(button);
-    else target.insertBefore(button, target.firstChild);
+    button.type = "button";
+    button.innerHTML = gauge + "接口测速";
+    button.addEventListener("click", () => {
+      if (!modalEl) buildModal();
+      modalEl.showModal();
+    });
+    if (target) target.appendChild(button);
+    else document.body.prepend(button);
   }
 
   if (document.readyState === "loading") {

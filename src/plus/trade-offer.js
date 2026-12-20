@@ -3,13 +3,13 @@ import { state } from "../state.js";
 import { initializeCurrencyContext, formatMoney } from "../services/currency.js";
 import { tradeAssetKey, readTradeSide, summarizeTradeSide, compareTradeSides } from "./trade-model.js";
 import { createTradePrices, TRADE_PRICE_TTL } from "./trade-prices.js";
-import css from "./trade-offer.css";
+import addStyles from "./trade-offer.css";
 
 export function initTradeOffer() {
   const doc = unsafeWindow.document;
   const slots = [doc.getElementById("your_slots"), doc.getElementById("their_slots")];
   if (slots.some(slot => !slot) || doc.getElementById("stch-trade-comparison")) return null;
-  GM_addStyle(css);
+  addStyles();
   const currencyContext = initializeCurrencyContext({ configuredCurrencyId: state.cfg.currencyId });
   const money = value => formatMoney(value, prices.currencyContext);
   const summaries = slots.map(slot => {
@@ -68,7 +68,7 @@ export function initTradeOffer() {
           : side.pending ? `估价中（${side.pending} 件待查${side.missing ? `，${side.missing} 件缺价` : ""}）`
           : side.quantity === null ? "物品数量异常" : `—（${side.missing} 件缺价）`;
       }
-      setText(fields[1], `估算总价：${value}`);
+      setText(fields[1], `估值：${value}`);
       fields[1].title = `Steam 市场在售最低价（含手续费）${Number.isFinite(side?.observedAt) ? ` · ${new Date(side.observedAt).toLocaleString("zh-CN")}` : ""}`;
       return side;
     });

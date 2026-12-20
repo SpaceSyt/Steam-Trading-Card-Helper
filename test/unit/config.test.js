@@ -45,6 +45,27 @@ test("only an explicitly configured currency may replace a missing wallet", () =
   assert.equal(normalizeConfig({ configVersion: CONFIG_SCHEMA_VERSION, currencyId: 23 }).currencyId, 23);
 });
 
+test("each legacy concurrency group adopts new defaults only once", () => {
+  const legacy = {
+    configVersion: 36, currencyId: 23, threshold: 8.5,
+    parallelOrderPricingEnabled: false, parallelOrderPricingConcurrency: 4,
+    parallelOtherRequestsEnabled: true, parallelOtherRequestsConcurrency: 8,
+  };
+  const values = cfg => [
+    cfg.parallelOrderPricingEnabled, cfg.parallelOrderPricingConcurrency,
+    cfg.parallelOtherRequestsEnabled, cfg.parallelOtherRequestsConcurrency,
+  ];
+  const migrated = normalizeConfig(legacy);
+  assert.deepEqual(values(migrated), [true, 10, true, 16]);
+  assert.equal(migrated.currencyId, 23);
+  assert.equal(migrated.threshold, 8.5);
+  assert.deepEqual(values(normalizeConfig({ ...legacy, parallelOrderPricingEnabled: true })), [true, 4, true, 16]);
+  assert.deepEqual(values(normalizeConfig({ ...legacy, parallelOtherRequestsEnabled: false })), [true, 10, false, 8]);
+  assert.deepEqual(values(normalizeConfig({ ...legacy, parallelOrderPricingConcurrency: 7 })), [false, 7, true, 16]);
+  assert.deepEqual(values(normalizeConfig({ ...legacy, parallelOtherRequestsConcurrency: 12 })), [true, 10, true, 12]);
+  assert.deepEqual(values(normalizeConfig({ ...legacy, configVersion: migrated.configVersion })), [false, 4, true, 8]);
+});
+
 test("automatic pricing uses strategy offsets without a second persisted adjustment", () => {
   const cfg = normalizeConfig({
     orderPriceSource: "median",
@@ -80,10 +101,10 @@ test("new ordering, sidebar, advanced, and blacklist settings normalize safely",
   assert.equal(defaults.blacklistExpiryDays, 7);
   assert.equal(defaults.showScanCompletionColumn, true);
   assert.equal(defaults.showScanSellSetColumn, true);
-  assert.equal(defaults.parallelOrderPricingEnabled, false);
-  assert.equal(defaults.parallelOrderPricingConcurrency, 4);
+  assert.equal(defaults.parallelOrderPricingEnabled, true);
+  assert.equal(defaults.parallelOrderPricingConcurrency, 10);
   assert.equal(defaults.parallelOtherRequestsEnabled, true);
-  assert.equal(defaults.parallelOtherRequestsConcurrency, 8);
+  assert.equal(defaults.parallelOtherRequestsConcurrency, 16);
   assert.equal(defaults.surplusItemMode, "card");
   assert.equal(defaults.surplusIncludeFoil, false);
   assert.equal(defaults.surplusKeepMaxLevelCards, true);
@@ -95,7 +116,7 @@ test("new ordering, sidebar, advanced, and blacklist settings normalize safely",
     blacklistExpiryDays: 3.9,
     showScanCompletionColumn: false,
     showScanSellSetColumn: false,
-    parallelOrderPricingEnabled: true,
+    parallelOrderPricingEnabled: false,
     parallelOrderPricingConcurrency: 8.9,
     parallelOtherRequestsEnabled: false,
     parallelOtherRequestsConcurrency: 12.9,
@@ -109,7 +130,7 @@ test("new ordering, sidebar, advanced, and blacklist settings normalize safely",
   assert.equal(optedOut.blacklistExpiryDays, 3);
   assert.equal(optedOut.showScanCompletionColumn, false);
   assert.equal(optedOut.showScanSellSetColumn, false);
-  assert.equal(optedOut.parallelOrderPricingEnabled, true);
+  assert.equal(optedOut.parallelOrderPricingEnabled, false);
   assert.equal(optedOut.parallelOrderPricingConcurrency, 8);
   assert.equal(optedOut.parallelOtherRequestsEnabled, false);
   assert.equal(optedOut.parallelOtherRequestsConcurrency, 12);
@@ -120,11 +141,11 @@ test("new ordering, sidebar, advanced, and blacklist settings normalize safely",
   assert.equal(normalizeConfig({ blacklistExpiryDays: 0 }).blacklistExpiryDays, 1);
   assert.equal(normalizeConfig({ blacklistExpiryDays: "invalid" }).blacklistExpiryDays, 7);
   assert.equal(normalizeConfig({ parallelOrderPricingConcurrency: 0 }).parallelOrderPricingConcurrency, 1);
-  assert.equal(normalizeConfig({ parallelOrderPricingConcurrency: 99 }).parallelOrderPricingConcurrency, 20);
-  assert.equal(normalizeConfig({ parallelOrderPricingConcurrency: "invalid" }).parallelOrderPricingConcurrency, 4);
+  assert.equal(normalizeConfig({ parallelOrderPricingConcurrency: 99 }).parallelOrderPricingConcurrency, 32);
+  assert.equal(normalizeConfig({ parallelOrderPricingConcurrency: "invalid" }).parallelOrderPricingConcurrency, 10);
   assert.equal(normalizeConfig({ parallelOtherRequestsConcurrency: 0 }).parallelOtherRequestsConcurrency, 1);
-  assert.equal(normalizeConfig({ parallelOtherRequestsConcurrency: 99 }).parallelOtherRequestsConcurrency, 20);
-  assert.equal(normalizeConfig({ parallelOtherRequestsConcurrency: "invalid" }).parallelOtherRequestsConcurrency, 8);
+  assert.equal(normalizeConfig({ parallelOtherRequestsConcurrency: 99 }).parallelOtherRequestsConcurrency, 32);
+  assert.equal(normalizeConfig({ parallelOtherRequestsConcurrency: "invalid" }).parallelOtherRequestsConcurrency, 16);
   assert.equal(normalizeConfig({ surplusItemMode: "invalid" }).surplusItemMode, "card");
 });
 

@@ -5,7 +5,7 @@
 Steam Trading Card Helper is a Tampermonkey userscript for scanning card prices, placing buy orders, crafting badges, processing inventory items and comparing trade offers.
 
 > [!IMPORTANT]
-> **v2.8.0** improves scan performance and pricing for both buying and selling, simplifies wording across the interface, and adds support for processing Winter Sale items.
+> **v2.8.1** speeds up price scans and inventory display and simplifies the interface and sidebar. Price history now lets you switch between short-term trading suggestions and long-term sales history. Item processing scans regular and foil cards together. Check **Foils** to show foil cards without rescanning.
 >
 > For high-volume cards, selling with **Follow** cuts estimated average wait time by 74% and increases net proceeds by 3% compared with listing at the lowest ask. Buying with **Aggressive** costs 25% less than buying at the lowest ask and cuts estimated average wait time by 72% compared with placing an order at the highest bid.
 
@@ -16,7 +16,7 @@ Steam Trading Card Helper is a Tampermonkey userscript for scanning card prices,
 | Price scan | Check regular or foil cards, remaining drops, owned copies and badge costs |
 | Buy cards | Load cached sets or add a game by AppID, refresh prices and place orders in bulk |
 | Buy orders | Filter by game, compare bids with suggested prices, cancel or relist orders |
-| Price history | Track prices, listing counts, 24-hour sales and price changes |
+| Price history | Compare market quotes, effective prices and Steam sales history |
 | Craft badges | Upgrade one level at a time or craft multiple levels at once |
 | Blacklist | Add games manually or by price, pin entries and clear expired records |
 | Item processing | Sell Steam items, turn them into gems, filter Winter Sale items or list items from other games in bulk |
@@ -29,18 +29,18 @@ Steam Trading Card Helper is a Tampermonkey userscript for scanning card prices,
 2. Install the [English](https://raw.githubusercontent.com/SpaceSyt/Steam-Trading-Card-Helper/master/steam-trading-card-helper-en.user.js) or [Chinese](https://raw.githubusercontent.com/SpaceSyt/Steam-Trading-Card-Helper/master/steam-trading-card-helper.user.js) version.
 3. Sign in to Steam, open your [badges](https://steamcommunity.com/my/badges/) or [inventory](https://steamcommunity.com/my/inventory/) and click **Steam Trading Card Helper**.
 
-For buying instructions, open **Settings → General → Help**. On a regular badge page, click **View foil badge** to open its foil counterpart.
+On a regular badge page, click **View foil badge** to open its foil counterpart.
 
 On Steam trade offer pages, the script estimates both sides at the lowest asking prices, including fees. It shows the difference once all items have prices.
 
 ## Scanning and buying
 
-1. In **Price scan**, choose the set price limit, maximum number of badge pages, purchase mode and buy price. Click **Start scan**. By default, the scan covers one page of regular cards. Check **Include drops** for games with drops remaining or **Foil mode** to scan foil cards.
+1. In **Price scan**, choose the set price limit, purchase mode and buy price. Click **Start scan**. By default, the scan covers one page of regular cards. Change **Pages to scan** in either **Price scan** or **Craft badges** to update both. Check **Include drops** for games with drops remaining or **Foil** to scan foil cards.
 2. Click a row to open the badge page. If a price is missing, the amount shows as `-`. Select the row and click **Recalculate** to try again.
 3. For one game, click **Buy** in its row to review quantities and prices on Steam's multibuy page. It uses the scanned lowest ask plus your manual buy offset.
 4. For multiple games, select the sets and click **Place buy orders**. Review quantities, unit prices and the total commitment before confirming. The script deducts quantities covered by existing orders or pending orders from this session.
 
-In **Buy cards**, click **Add** in the **Winter Sale 2026** row to fetch prices and select the set. For foils, check **Foil mode** first. Purchase mode and buy price stay in sync with **Price scan**.
+In **Buy cards**, click **Add** in the **Winter Sale 2026** row to fetch prices and select the set. For foils, check **Foil** first. Purchase mode and buy price stay in sync with **Price scan**.
 
 Scan results appear in **Buy cards** for 3 days by default. You can also add a game by AppID. Enable **Skip cached sets** to avoid repeat lookups. Drag across rows or tiles to select multiple entries in scans, orders, the blacklist, crafting lists and item grids.
 
@@ -90,8 +90,9 @@ Settings let you skip sets likely to exceed your limit and automatically blackli
 ## Buy orders and price history
 
 - In **Buy orders**, select orders and click **Fetch prices** to see the lowest asks and suggested bids. **Select overpriced** picks bids above the suggestion. **Select underpriced** picks bids below it.
-- **Relist selected** cancels the original orders first, then bids for the remaining quantities at the prices shown in the preview. The replacement orders may fail. To cancel without reordering, use **Cancel selected**.
-- In **Price history**, add items from scan results or the buy-order cache, or enter a market item name. View the last 24 hours, 7 days, 30 days or all records.
+- **Relist** cancels the original orders first, then bids for the remaining quantities at the prices shown in the preview. The replacement orders may fail. To cancel without reordering, use **Cancel orders**.
+- In **Price history**, select an app from scan results or enter a game ID, then choose cards, emoticons or backgrounds. You can also paste a market link. Switch between regular and foil cards in the same row. Drag the handle to reorder items or click the row to open the market listing.
+- A blue price next to a quote excludes isolated orders. Short periods show suggested bids, asks and net proceeds. Long periods show the last sale, the most recent date of the period low and the price range. Historical prices use Steam’s median for each time bucket. Trading activity sets the default period. Your choice is saved per item.
 
 ## Craft badges
 
@@ -99,12 +100,12 @@ The scan skips blacklisted games. **One level at a time** submits each level sep
 
 ## Item processing
 
-Choose an app and click **Scan items**. For Steam items, **Recommended for gems only** is on by default. To sell in bulk, uncheck it and select **Marketable only**.
+Choose an app and click **Scan items**. For Steam items, **Better as gems** is on by default. To sell in bulk, uncheck it and select **Marketable**.
 
-- **Winter Sale items** — Choose **Steam** under **App** and **Event items** under **Item type** to scan this Winter Sale's cards, backgrounds and emoticons. Check **Include foils** to include foil cards.
+- **Winter Sale items** — Choose **Steam** under **App** and **Event items** under **Type** to scan this Winter Sale's cards, backgrounds and emoticons. Unchecking **Foils** hides and deselects foil cards.
 - **Reserve cards for max level** is on by default. Regular cards are reserved for the levels left to reach level 5. Foils and uncapped sale cards only reserve one of each card until the badge reaches level 1. Turn this setting off to release all card reserves.
 - **Backgrounds and emoticons** default to one reserved copy per item. The scan skips Points Shop items by default. Enable **Keep Points Shop items first** to count these copies toward your reserve and keep them first.
-- **Favorites** — Click **Favorite selected** to exclude those item types from sales and gem conversion. Remove them from **Favorites** when you want to process them again.
+- **Favorites** — Click **Favorite** to exclude those item types from sales and gem conversion. Remove them from **Favorites** when you want to process them again.
 - **Other apps** show only marketable items for bulk pricing and listing. Gem conversion applies only to Steam items.
 
 ### Sell price
@@ -128,18 +129,18 @@ After confirmation, the script submits items one at a time. Accepted listings an
 
 | Setting | Default | Used for |
 | --- | --- | --- |
-| Load pages in parallel | Off, 4 concurrent requests when enabled | Card and badge scans, order books, price refreshes and item scans |
-| Run other requests in parallel | On, 8 concurrent requests | Gem values and other item lookups |
+| Parallel page requests | 10 concurrent requests | Card and badge scans, order books, price refreshes and item scans |
+| Other parallel requests | 16 concurrent requests | Gem values and other item lookups |
 
-Concurrency ranges from 1 to 20. If requests fail repeatedly or return `429`, lower concurrency or pause before retrying. Orders, cancellations, sales, gem conversions and crafting run one at a time.
+Both settings accept 1–32 requests. Set either to 1 to run those requests one at a time. Your browser may queue some requests. If requests fail repeatedly or return `429`, lower concurrency or pause before retrying. Orders, cancellations, sales, gem conversions and crafting run one at a time.
 
-Price lookups start on the Steam Market listing page and fall back to `priceoverview` when needed. All `priceoverview` requests on the same page share a limit of 20 per minute. Pricing can reuse highest bids and order books less than 5 seconds old. The buy orders list can display cached lowest asks and typical prices for up to 10 minutes.
+Price lookups start on the Steam Market listing page and fall back to `priceoverview` when needed. All `priceoverview` requests on the same page share a limit of 20 per minute. Each queue spaces these requests at least 500 ms apart by default. Pricing can reuse highest bids and order books less than 5 seconds old. The buy orders list can display cached lowest asks and typical prices for up to 10 minutes.
 
 ## Appearance and data
 
 - Drag tabs to reorder them. Change their colors under **Settings → Appearance**. Drag the edge of the log to resize it.
 - The sidebar shows your account and a reference price for a Sack of Gems. Refresh it manually or hide it in settings.
-- Import or export JSON at the bottom of **Settings**. Backups include settings, caches, price history, favorites and interface state. They exclude your Steam login session. If an import fails, the script tries to restore your data.
+- Import or export JSON at the bottom of **Settings**. Backups include settings, caches, watched items, favorites and interface state. They exclude your Steam login session. If an import fails, the script tries to restore your data.
 - To delete saved sets, click **Clear order cache**.
 
 ## Usage notes

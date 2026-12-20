@@ -1,8 +1,9 @@
 import { build, transform } from "esbuild";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { localizeSource, localizeStyles } from "./localize.mjs";
+import { compactBundle } from "./compact.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = join(__dirname, "..");
@@ -71,15 +72,14 @@ if (compatibility) {
   banner = banner.replace(/^\/\/ @(?:downloadURL|updateURL)[^\n]*\n/gm, "");
 }
 
-await build({
+const { outputFiles } = await build({
   entryPoints: [join(root, "src", plus ? "plus/index.js" : "browser.js")],
   bundle: true,
-  format: "iife",
+  format: "esm",
   charset: "utf8",
   minify: true,
   legalComments: "none",
   sourcemap: false,
-  loader: { ".css": "text" },
   plugins: [{
     name: "compact-embedded-assets",
     setup(buildContext) {
@@ -101,8 +101,8 @@ await build({
           }
         );
         return {
-          contents: normalizeNewlines(result.code).trim(),
-          loader: "text",
+          contents: `export default () => GM_addStyle(${JSON.stringify(normalizeNewlines(result.code).trim())})`,
+          loader: "js",
         };
       });
       buildContext.onLoad({ filter: /\.js$/ }, args => {
@@ -121,8 +121,10 @@ await build({
       });
     },
   }],
-  banner: { js: banner },
-  outfile: join(outputDirectory, filename),
+  write: false,
 });
 
-console.log(`built ${filename} v${pkg.version}`);
+const script = banner + "\n" + await compactBundle(outputFiles[0].text);
+mkdirSync(outputDirectory, { recursive: true });
+writeFileSync(join(outputDirectory, filename), script);
+console.log(`built ${filename} v${pkg.version} (${Buffer.byteLength(script)} bytes)`);

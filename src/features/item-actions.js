@@ -1,4 +1,5 @@
 import { showConfirmation } from "../ui/confirmation.js";
+import { limitProcessingUpdates } from "../ui/processing-view.js";
 
 import { getProcessingMode, state } from "../state.js";
 import { roundMarketAmount } from "../services/currency.js";
@@ -18,7 +19,7 @@ import { formatInt, formatMoney } from "../utils/format.js";
 
 import { getProfileUrl, getSessionId, getSteamId } from "../utils/steam.js";
 
-import { createTextSpan, invalidateInventoryTile } from "../utils/dom.js";
+import { createTextSpan } from "../utils/dom.js";
 
 import {
   isPriceOverviewProbeBlocked,
@@ -57,11 +58,10 @@ import {
   }
 
   function markProcessed(steamId, item, asset, amount) {
-    const previous = invalidateInventoryTile(item);
     recordProcessedAsset(steamId, item, asset, amount);
     if (!item.processed && item.category !== "market") applyItemRecommendation(item, item.gemSackPriceCents);
-    if (item.category === "card") renderSurplusResults(item, previous);
-    else renderGrindResults(item, previous);
+    if (item.category === "card") renderSurplusResults(item);
+    else renderGrindResults(item);
   }
 
   function sellCandidates(mode, skipped) {
@@ -420,14 +420,16 @@ import {
     updateAllActionStates();
     const concurrency = sell ? getHtmlRequestConcurrency(state.cfg) : getOtherRequestConcurrency(state.cfg);
     const queue = createRequestQueuePool(concurrency, () =>
-      new RequestQueue(state.cfg.requestInterval, state, ui.setStatus, ui.log, { stopPredicate: () => false })
+      new RequestQueue(state, ui.setStatus, ui.log, { stopPredicate: () => false })
     );
     let errorStatus = null;
     let submitted = 0;
     let failed = 0;
     try {
       ui.log(sell ? "正在计算售价" : "正在计算分解所得宝石", "info");
-      const planData = await (sell ? buildSellPlan : buildGemPlan)(mode, ui, queue);
+      const preview = { ...ui, setStatus: limitProcessingUpdates(ui.setStatus) };
+      const planData = await (sell ? buildSellPlan : buildGemPlan)(mode, preview, queue);
+      ui.setStatus(null);
       if (!planData.plan.length) {
         errorStatus = sell ? "所选物品均无法出售" : "所选物品均无法分解";
         if (planData.skipped.incomplete) errorStatus = incompleteItemsMessage(planData.skipped.incomplete);

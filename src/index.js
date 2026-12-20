@@ -1,5 +1,5 @@
 "use strict";
-import css from "./ui/style.css";
+import addStyles from "./ui/style.css";
 import { state } from "./state.js";
 import { initializeCurrencyContext } from "./services/currency.js";
 import { observeEntryBtn } from "./ui/entry.js";
@@ -19,7 +19,7 @@ initWhenReady(() => {
   if (window.location.pathname.startsWith("/market/multibuy")) {
     initMultibuyAutoFill();
   } else {
-    GM_addStyle(css);
+    addStyles();
     observeEntryBtn();
     if (!state.cfg.sidebarDisabled) injectSidebar();
   }

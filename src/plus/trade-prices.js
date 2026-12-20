@@ -9,7 +9,7 @@ import { tradePriceKey } from "./trade-model.js";
 export const TRADE_PRICE_TTL = 5 * 60 * 1000;
 
 export function createTradePrices({ currencyContext, cfg = {}, onChange = () => {},
-  queue = createRequestQueuePool(Math.min(4, getOtherRequestConcurrency(cfg)), () => new RequestQueue(cfg.requestInterval, { cfg })),
+  queue = createRequestQueuePool(Math.min(4, getOtherRequestConcurrency(cfg)), () => new RequestQueue()),
   cache = loadMarketCache(), now = Date.now, persist = persistMarketObservations } = {}) {
   const prices = new Map();
   const wanted = new Set();

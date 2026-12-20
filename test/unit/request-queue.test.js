@@ -82,13 +82,11 @@ async function flushUntil(predicate, description) {
 function createQueue({
   fetchImpl,
   timers,
-  interval = 0,
   state = null,
   onStatus = null,
   stopPredicate = () => false,
 }) {
   return new RequestQueue(
-    interval,
     state,
     onStatus,
     null,
@@ -112,6 +110,17 @@ function assertStoppedAndClean(queue) {
 }
 
 afterEach(resetPriceOverviewRateState);
+
+test("text responses preserve HTML and multipart bodies while JSON values still decode", async () => {
+  for (const [text, data] of [
+    ["  <!doctype html>", null], ["--boundary\r\nContent-Range: bytes 0-3/4", null],
+    [" -23", -23], ['{"success":true}', { success: true }], ["[]", []],
+  ]) {
+    const queue = createQueue({ fetchImpl: async () => ({ ok: true, status: 200, text: async () => text }) });
+    assert.deepEqual(await queue.fetch(ORDINARY_URL), { status: 200, text, data });
+    queue.stop();
+  }
+});
 
 test("skipping a priceoverview retry keeps its remaining 429 cooldown for the next card", async () => {
   const timers = new ManualTimers();
@@ -281,6 +290,80 @@ test("stop aborts an active fetch and settles even if the transport is pending",
   assertStoppedAndClean(queue);
 });
 
+test("scan workers share one pause, then retry only failed reads", async () => {
+  const timer = new ManualTimers();
+  const calls = [];
+  const options = {
+    timer, scanCooldown: { until: 0 },
+    fetch(url) {
+      calls.push([url, timer.now()]);
+      if (!timer.now()) {
+        if (url === PRICE_URL) return response(403);
+        throw new TypeError("Failed to fetch");
+      }
+      return response(200);
+    },
+  };
+  const queues = Array.from({ length: 3 }, () => new RequestQueue(null, null, null, options));
+  const first = queues[0].fetch(ORDINARY_URL);
+  const second = queues[1].fetch(PRICE_URL);
+  await flushUntil(() => timer.pendingCount === 2, "concurrent retry waits");
+  const third = queues[2].fetch("next");
+  await flushUntil(() => timer.pendingCount === 3, "new work paused");
+  timer.advanceBy(1499);
+  await flushUntil(() => timer.pendingCount === 3, "last millisecond");
+  assert.equal(calls.length, 2);
+  timer.advanceBy(1);
+  await Promise.all([first, second, third]);
+  assert.deepEqual(calls.slice(2).sort(), [[ORDINARY_URL, 1500], [PRICE_URL, 1500], ["next", 1500]].sort());
+  assert.equal(getPriceOverviewRateState(timer.now()).count, 2);
+  queues.forEach(queue => queue.stop());
+});
+
+test("scan retries respect Retry-After and stop after one retry", async () => {
+  const timer = new ManualTimers();
+  let attempts = 0;
+  const queue = new RequestQueue(null, null, null, {
+    timer, scanCooldown: { until: 0 },
+    fetch() {
+      attempts++;
+      return new Response("limited", { status: 429, headers: { "Retry-After": "3" } });
+    },
+  });
+  const result = capture(queue.fetch(PRICE_URL));
+  await flushUntil(() => timer.pendingCount, "rate limit pause");
+  timer.advanceBy(2999);
+  await flushUntil(() => timer.pendingCount, "server requested pause");
+  assert.equal(attempts, 1);
+  timer.advanceBy(1);
+  await flushUntil(() => attempts === 2, "retry");
+  assert.equal((await result).reason.status, 429);
+  queue.stop();
+});
+
+test("scan retry excludes writes, permanent errors, and cancelled reads", async () => {
+  const timer = new ManualTimers();
+  let calls = 0;
+  const queue = new RequestQueue(null, null, null, {
+    timer, scanCooldown: { until: 0 },
+    fetch(url) { calls++; return response(url === "missing" ? 404 : 503); },
+  });
+  assert.equal((await capture(queue.fetch("write", { method: "POST" }))).reason.status, 503);
+  assert.equal((await capture(queue.fetch("missing"))).reason.status, 404);
+  const controller = new AbortController();
+  const skipped = capture(queue.fetch("skip", { signal: controller.signal }));
+  await flushUntil(() => timer.pendingCount, "retry pause");
+  controller.abort();
+  timer.advanceBy(1500);
+  assert.equal((await skipped).reason.status, 0);
+  const stopped = capture(queue.fetch("stop"));
+  await flushUntil(() => timer.pendingCount, "next pause");
+  queue.stop();
+  assert.equal((await stopped).reason.status, 0);
+  assert.equal(calls, 4);
+  assert.equal(timer.pendingCount, 0);
+});
+
 test("ordinary requests do not count, cool down, or retry 429 responses", async () => {
   const timers = new ManualTimers();
   const statuses = [];
@@ -372,6 +455,8 @@ test("a one-shot priceoverview request can disable 429 retries", async () => {
   const result = await capture(queue.fetch(PRICE_URL, {
     requestPolicy: { base: "priceoverview", retry429: false },
   }));
+  await flushUntil(() => timers.pendingCount, "overview interval");
+  timers.advanceBy(500);
   await flushUntil(() => !queue.running, "one-shot request to finish");
 
   assert.equal(result.status, "rejected");
@@ -379,6 +464,27 @@ test("a one-shot priceoverview request can disable 429 retries", async () => {
   assert.equal(fetchCalls, 1);
   assert.equal(queue.cooling, false);
   assert.equal(getPriceOverviewRateState(timers.now()).count, 1);
+  queue.stop();
+});
+
+test("priceoverview starts are spaced by 500 ms without pacing ordinary requests", async () => {
+  const timers = new ManualTimers();
+  const calls = [];
+  const queue = createQueue({ timers, fetchImpl: async () => {
+    calls.push(timers.now());
+    return response(200);
+  } });
+  await queue.fetch(ORDINARY_URL);
+  await queue.fetch(PRICE_URL);
+  const second = queue.fetch(PRICE_URL);
+  await flushUntil(() => timers.pendingCount, "overview pacing");
+  timers.advanceBy(499);
+  await flushUntil(() => timers.pendingCount, "remaining millisecond");
+  assert.deepEqual(calls, [0, 0]);
+  timers.advanceBy(1);
+  await second;
+  assert.deepEqual(calls, [0, 0, 500]);
+  assert.equal(getPriceOverviewRateState(timers.now()).count, 2);
   queue.stop();
 });
 
@@ -404,6 +510,8 @@ test("new queues share the same priceoverview request count", async () => {
     },
   });
   const result = await newQueue.fetch(PRICE_URL);
+  await flushUntil(() => timers.pendingCount, "overview interval");
+  timers.advanceBy(500);
   await flushUntil(() => !newQueue.running, "new queue request to finish");
 
   assert.equal(result.data.queue, "new");

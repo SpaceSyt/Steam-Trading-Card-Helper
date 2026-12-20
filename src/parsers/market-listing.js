@@ -46,7 +46,7 @@ import { parseCompactBuyOrderLevels } from "../services/order-wall.js";
     return `https://community.fastly.steamstatic.com/economy/image/${icon}`;
   }
 
-  function parseRecentPriceHistory(history) {
+  export function parseRecentPriceHistory(history) {
     if (!Array.isArray(history?.prices)) return null;
 
     const points = [];
@@ -137,7 +137,7 @@ import { parseCompactBuyOrderLevels } from "../services/order-wall.js";
     return snapshot;
   }
 
-  function parseMarketOrderDepth(orderbook, { sell }) {
+  export function parseMarketOrderDepth(orderbook, { sell }) {
     const levelsKey = sell ? "rgCompactSellOrders" : "rgCompactBuyOrders";
     if (!orderbook) return null;
     const highestBuyMinor = parseCount(orderbook.amtMaxBuyOrder);
@@ -176,19 +176,23 @@ import { parseCompactBuyOrderLevels } from "../services/order-wall.js";
     return { snapshot: parseMarketListingSnapshot(data), depth: parseMarketOrderDepth(data.orderbook, options) };
   }
 
+  export async function fetchOrderbook(marketHashName, queue, appid = 753) {
+    const params = new URLSearchParams({ q: "Load", qp: JSON.stringify([appid, marketHashName]) });
+    const reply = await queue.fetch("https://steamcommunity.com/market/orderbook?" + params, {
+      requestPolicy: "default", headers: { "x-valve-request-type": "queryAction" },
+    });
+    if (reply?.status >= 400) throw reply;
+    const result = reply?.data?.data;
+    if (result?.success === true) return result.data;
+  }
+
   export async function fetchMarketListing(queue, marketHashName, options = {}) {
     const appid = Number(options.appid ?? 753);
     const page = await queue.fetch(getMarketListingUrl(marketHashName, appid) + "?l=english", { requestPolicy: "default" });
     if (page?.status >= 400) throw page;
     const data = getListingData(page?.text, marketHashName, options);
     if (!data.orderbook && data.description?.market_bucket_group_id && data.description.market_hash_name === marketHashName) {
-      const params = new URLSearchParams({ q: "Load", qp: JSON.stringify([appid, marketHashName]) });
-      const reply = await queue.fetch("https://steamcommunity.com/market/orderbook?" + params, {
-        requestPolicy: "default", headers: { "x-valve-request-type": "queryAction" },
-      });
-      if (reply?.status >= 400) throw reply;
-      const result = reply?.data?.data;
-      if (result?.success === true) data.orderbook = result.data;
+      data.orderbook = await fetchOrderbook(marketHashName, queue, appid);
     }
     return {
       snapshot: parseMarketListingSnapshot(data),

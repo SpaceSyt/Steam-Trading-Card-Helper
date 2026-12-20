@@ -335,3 +335,32 @@ test("cache refuses records without a known currency id", () => {
     /currencyId/
   );
 });
+
+test("large overflows preserve sequential eviction when the oldest keys are refreshed", () => {
+  const initial = createMarketCacheEnvelope(Array.from({ length: 60 }, (_, i) =>
+    makeRecord({ marketHashName: String(i), observedAt: Math.floor(i / 2) + 1 })));
+  const updates = Array.from({ length: 90 }, (_, i) =>
+    makeRecord({ marketHashName: String(i % 4 ? i + 60 : i / 4), observedAt: 100 + i }));
+  const options = { ttlMs: Infinity, maxEntries: 60 };
+  const expected = updates.reduce((cache, record) =>
+    pruneMarketCache(upsertMarketCache(cache, record), options), initial);
+  const result = upsertManyStoredMarketCache(updates, {
+    ...options, getValue: () => JSON.stringify(initial), setValue() {},
+  });
+  assert.deepEqual(result.envelope, expected);
+});
+
+test("bulk eviction preserves ties and reinsertions across a change of capacity", () => {
+  const card = (marketHashName, observedAt) => makeRecord({ marketHashName, observedAt });
+  const initial = createMarketCacheEnvelope([card("A", 1), card("B", 2), card("C", 3), card("D", 4)]);
+  const updates = [card("A", 5), card("E", 5), card("F", 5), card("G", 4), card("A", 6), card("G", 6)];
+  for (const maxEntries of [0, 3, 4]) {
+    const options = { ttlMs: Infinity, maxEntries };
+    const expected = updates.reduce((cache, record) =>
+      pruneMarketCache(upsertMarketCache(cache, record), options), initial);
+    const result = upsertManyStoredMarketCache(updates, {
+      ...options, getValue: () => JSON.stringify(initial), setValue() {},
+    });
+    assert.deepEqual(result.envelope, expected);
+  }
+});

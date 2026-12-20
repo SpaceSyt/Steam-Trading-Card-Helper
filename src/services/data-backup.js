@@ -7,7 +7,6 @@ export const DATA_BACKUP_STORAGE_KEYS = Object.freeze([
   "stch_config",
   "stch_order_cache",
   "stch_market_cache",
-  "stch_market_history",
   "stch_market_watchlist",
   "stch_item_collection",
   "stch_sidebar_gem_price",
@@ -29,7 +28,7 @@ function normalizeBackup(value) {
   }
 
   const unknownKeys = Object.keys(value.storage)
-    .filter(key => key !== "stch_onboarding_seen" && !DATA_BACKUP_STORAGE_KEYS.includes(key));
+    .filter(key => key !== "stch_onboarding_seen" && key !== "stch_market_history" && !DATA_BACKUP_STORAGE_KEYS.includes(key));
   if (unknownKeys.length) {
     throw new Error(`备份包含未知数据项：${unknownKeys.join(", ")}`);
   }

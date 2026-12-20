@@ -1,8 +1,11 @@
+import { createScanPricer } from "../parsers/price.js";
+import { createSetPriceLookup } from "../services/badge-prices.js";
+import { getActiveCurrencyContext } from "../services/currency.js";
 import { persistMarketObservations } from "../services/market-observations.js";
 
 import { state } from "../state.js";
 
-import { RequestQueue } from "../request/queue.js";
+import { scanQueueFactory } from "../request/queue.js";
 
 import { refreshResultInfo, getResultKey, getSelectedResults, getSelectedOrderResults } from "../services/result-info.js";
 
@@ -35,28 +38,32 @@ const { setStatus: setOrderStatus } = orderStatus;
     state.recalculationRunning = true;
     updateAllActionStates();
     const cfg = state.cfg;
-    const queue = createRequestQueuePool(
-      getHtmlRequestConcurrency(cfg),
-      () => new RequestQueue(
-        cfg.requestInterval,
-        state,
-        statusFn,
-        logFn,
-        { stopPredicate: () => false }
-      )
-    );
+    const concurrency = getHtmlRequestConcurrency(cfg);
+    const queue = createRequestQueuePool(concurrency, scanQueueFactory(statusFn));
 
     const marketRecords = [];
     let refreshed = 0;
     let removed = 0;
     let failed = 0;
     try {
+      const wallet = getActiveCurrencyContext();
+      const lookup = selected.length > 1 && wallet?.verified
+        ? createSetPriceLookup(selected, wallet, queue, concurrency) : null;
+      const price = createScanPricer(marketRecords);
+      const pending = [];
       for (let index = 0; index < selected.length; index++) {
         const existing = selected[index];
         const key = getResultKey(existing);
         statusFn(`重新计算 ${index + 1}/${selected.length}: ${existing.gameName}`);
         try {
-          const next = await refreshResultInfo(existing, queue, marketRecords);
+          // Overlap small sets within the same request pool, committing in selection order.
+          while (pending.length < Math.min(concurrency, 3) && index + pending.length < selected.length) {
+            const i = index + pending.length;
+            pending.push(refreshResultInfo(selected[i], queue, price, lookup?.(i))
+              .then(next => ({ next }), error => ({ error })));
+          }
+          const { next, error } = await pending.shift();
+          if (error) throw error;
           const targetResults = isOrder ? state.orderResults : state.results;
           const resultIndex = targetResults.indexOf(existing);
           if (resultIndex < 0 || (isOrder && !isOrderCacheFresh(existing))) throw new Error("缓存项已变更，请重新查价");

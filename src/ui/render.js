@@ -5,7 +5,7 @@ import { createTextSpan, createCheckboxHit, createFrameScheduler, syncListChildr
 
 import { getProfileUrl, getMarketMinimumPriceCents } from "../utils/steam.js";
 
-import { formatMoney } from "../utils/format.js";
+import { formatMoney, selectionText } from "../utils/format.js";
 
 import { getBadgeTargetLevel, getBadgeUrlSuffix, isUnlimitedLevelBadge } from "../utils/badge.js";
 
@@ -40,7 +40,36 @@ import { enableCheckboxDragSelection } from "./checkbox-drag.js";
     flushSelectionUpdates();
   }
 
+  const rowResults = new WeakMap();
+
+  function handleResultClick(event) {
+    const info = rowResults.get(event.target.closest(".stch-game-row"));
+    if (!info || event.target.closest(".stch-check, input")) return;
+    if (event.target.closest(".stch-buy-link")) {
+      event.stopPropagation();
+      openMultibuy(info);
+      return;
+    }
+    const profile = getProfileUrl();
+    if (profile) window.open(`${profile}/gamecards/${info.appid}/${getBadgeUrlSuffix(info)}`, "_blank");
+  }
+
+  function handleResultChange(event) {
+    const checkbox = event.target;
+    if (!checkbox.matches(".stch-result-cb")) return;
+    const info = rowResults.get(checkbox.closest(".stch-game-row"));
+    if (!info) return;
+    const order = event.currentTarget.id === "stch-order-list";
+    const selected = order ? state.selectedOrderResults : state.selectedResults;
+    const key = getResultKey(info);
+    if (checkbox.checked) selected.add(key);
+    else selected.delete(key);
+    scheduleSelectionUpdate(order ? "order" : "scan");
+  }
+
   function enableResultDragSelection(list) {
+    list.addEventListener("click", handleResultClick);
+    list.addEventListener("change", handleResultChange, true);
     enableCheckboxDragSelection(list, {
       checkboxSelector: ".stch-result-cb",
       activationSelector: ".stch-result-cb, .stch-check-hit, .stch-check",
@@ -82,7 +111,7 @@ import { enableCheckboxDragSelection } from "./checkbox-drag.js";
       state[sortAsc] = state[sortKey] !== key || !state[sortAsc];
       state[sortKey] = key;
       if (order) renderOrderResults();
-      else renderResults();
+      else renderResults(true);
     });
     const selectAll = hdr.querySelector("input");
     selectAll.addEventListener("change", () => {
@@ -124,21 +153,21 @@ import { enableCheckboxDragSelection } from "./checkbox-drag.js";
     return info.cards.reduce((sum, card) => sum + Math.min(card.owned, 1), 0);
   }
 
-  export function renderResults() {
+  export function renderResults(sorting = false) {
     const list = document.getElementById("stch-list");
     if (!list) return;
     enableResultDragSelection(list);
-    list.innerHTML = "";
-    if (state.results.length === 0) {
-      updateBulkActionState();
-      updateResultColumns();
-      return;
-    }
-    const fragment = document.createDocumentFragment();
-    fragment.appendChild(createHeader());
     const sorted = getSortedGameResults(state.results, state.sortKey, state.sortAsc);
-    sorted.forEach(info => fragment.appendChild(createDataRow(info)));
-    list.appendChild(fragment);
+    if (sorting) {
+      const rows = new Map();
+      for (const row of list.children) rows.set(rowResults.get(row), row);
+      syncListChildren(list, [createHeader(), ...sorted.map(info => rows.get(info) || createDataRow(info))]);
+    } else {
+      const fragment = document.createDocumentFragment();
+      if (sorted.length) fragment.appendChild(createHeader());
+      for (const info of sorted) fragment.appendChild(createDataRow(info));
+      list.replaceChildren(fragment);
+    }
     updateBulkActionState();
     updateResultColumns();
   }
@@ -181,12 +210,11 @@ import { enableCheckboxDragSelection } from "./checkbox-drag.js";
 
   function createDataRow(info, activeOrderQuantities) {
     const selected = activeOrderQuantities ? state.selectedOrderResults : state.selectedResults;
-    const targetLevel = getBadgeTargetLevel(info);
     const key = getResultKey(info);
     let covered = false;
     if (activeOrderQuantities) {
       let requiresOrder = false;
-      const fullyCovered = info.cards.every(card => {
+      const fullyCovered = (activeOrderQuantities.size || state.pendingOrderQuantities.size) && info.cards.every(card => {
         const targetQuantity = getMultibuyQuantity(state.cfg.buyMode, info, card.owned);
         if (targetQuantity <= 0) return true;
         requiresOrder = true;
@@ -232,6 +260,7 @@ import { enableCheckboxDragSelection } from "./checkbox-drag.js";
           : "有卡牌近期无成交";
     row.appendChild(createTextSpan("stch-appid", `${info.appid}${info.isFoil ? "（闪）" : ""}`));
     row.appendChild(createTextSpan("stch-name", info.gameName || "(未知)"));
+    const targetLevel = getBadgeTargetLevel(info);
     const level = createTextSpan("stch-level", `Lv${info.level}/`);
     row.appendChild(level);
     row.appendChild(createTextSpan("stch-cards", `${ownedCards(info)}/${info.totalInSet}`));
@@ -272,6 +301,7 @@ import { enableCheckboxDragSelection } from "./checkbox-drag.js";
           if (activeOrderQuantities && saved) {
             orderRows.set(saved, orderRows.get(info));
             info = saved;
+            rowResults.set(row, saved);
           }
         }
         const scan = state.results.find(item => getResultKey(item) === key);
@@ -314,21 +344,7 @@ import { enableCheckboxDragSelection } from "./checkbox-drag.js";
     checkboxCell.appendChild(createCheckboxHit(checkbox));
     row.appendChild(checkboxCell);
 
-    buyLink.addEventListener("click", (e) => {
-      e.stopPropagation();
-      openMultibuy(info);
-    });
-    const source = activeOrderQuantities ? "order" : "scan";
-    checkbox.addEventListener("change", () => {
-      if (checkbox.checked) selected.add(key);
-      else selected.delete(key);
-      scheduleSelectionUpdate(source);
-    });
-    row.addEventListener("click", (e) => {
-      if (e.target.closest(".stch-buy-link, .stch-check, input")) return;
-      const pUrl = getProfileUrl();
-      if (pUrl) window.open(`${pUrl}/gamecards/${info.appid}/${getBadgeUrlSuffix(info)}`, "_blank");
-    });
+    rowResults.set(row, info);
     if (activeOrderQuantities) {
       orderRows.set(info, { row, checkbox, age, currency: state.currencyContext, selected });
     }
@@ -346,7 +362,6 @@ import { enableCheckboxDragSelection } from "./checkbox-drag.js";
 
   function getSelectedPricingTotals(results) {
     const totals = { completion: 0, full: 0, level: 0 };
-    if (!results.length) return totals;
     const profile = getActiveOrderPricingProfile(
       state.cfg,
       state.automaticPricingDraft
@@ -371,18 +386,16 @@ import { enableCheckboxDragSelection } from "./checkbox-drag.js";
     return totals;
   }
 
-  function getPricingTotalText(totals, key) {
-    return totals ? formatMoney(totals[key]) : "-";
+  function selectedPrices(results, order) {
+    if (!results.length) return "";
+    const totals = getSelectedPricingTotals(results);
+    const amount = key => totals ? formatMoney(totals[key]) : "-";
+    return ` · ${order ? "补全总价" : "所选补全"} <b>${amount("completion")}</b>，全套总价 <b>${amount("full")}</b>，目标总价 <b>${amount("level")}</b>`;
   }
 
   export function updateSummary() {
     const summary = document.getElementById("stch-summary");
-    if (!summary) return;
-    const count = state.results.length;
-    const totals = getSelectedPricingTotals(getSelectedResults());
-    summary.innerHTML = `
-      共 <b>${count}</b> 款游戏 · 所选补全 <b>${getPricingTotalText(totals, "completion")}</b>，全套总价 <b>${getPricingTotalText(totals, "full")}</b>，目标总价 <b>${getPricingTotalText(totals, "level")}</b>
-    `;
+    if (summary) summary.innerHTML = `共 ${state.results.length} 款游戏` + selectedPrices(getSelectedResults(), false);
   }
 
   export function setOrderSummaryVisibility(visible) {
@@ -394,13 +407,9 @@ import { enableCheckboxDragSelection } from "./checkbox-drag.js";
     const summary = document.getElementById("stch-order-summary");
     if (!summary) return;
     if (options.prune !== false) pruneOrderCache(true);
-    const count = state.orderResults.length;
-    const selectedResults = getSelectedOrderResults();
-    const selectedCount = selectedResults.length;
-    const totals = getSelectedPricingTotals(selectedResults);
-    summary.innerHTML = `
-      缓存 <b>${count}</b> 个 · 已选择 <b>${selectedCount}</b> 个 · 补全总价 <b>${getPricingTotalText(totals, "completion")}</b>，全套总价 <b>${getPricingTotalText(totals, "full")}</b>，目标总价 <b>${getPricingTotalText(totals, "level")}</b>
-    `;
+    const selected = getSelectedOrderResults();
+    summary.innerHTML = `共 ${state.orderResults.length} 组`
+      + selectionText(selected.length, " · ") + selectedPrices(selected, true);
   }
 
   export function updateResultColumns(order = false) {

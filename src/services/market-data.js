@@ -5,10 +5,15 @@ export const MARKET_DATA_SCHEMA_VERSION = 1;
 export const MARKET_DATA_SOURCES = Object.freeze({
   PRICE_OVERVIEW: "priceoverview",
   LISTING_PAGE: "listing-page",
+  SEARCH_HISTORY: "search-history",
   LISTING_ORDERBOOK: "listing-orderbook",
-  PRICE_HISTORY: "price-history",
   LEGACY_PRICE_RESULT: "legacy-price-result",
 });
+
+export function isMarketQuoteSource(source) {
+  return source === MARKET_DATA_SOURCES.PRICE_OVERVIEW || source === MARKET_DATA_SOURCES.LISTING_PAGE
+    || source === MARKET_DATA_SOURCES.SEARCH_HISTORY;
+}
 
 const hasOwn = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
 
@@ -19,14 +24,12 @@ function firstDefined(...values) {
   return values.find(value => value !== undefined && value !== null);
 }
 
-function readField(input, defaults, names) {
-  for (const name of names) {
-    if (isObject(input) && hasOwn(input, name)) return input[name];
-  }
-  for (const name of names) {
-    if (isObject(defaults) && hasOwn(defaults, name)) return defaults[name];
-  }
-  return undefined;
+function readField(input, defaults, name, ...aliases) {
+  if (hasOwn(input, name)) return input[name];
+  for (const alias of aliases) if (hasOwn(input, alias)) return input[alias];
+  if (!isObject(defaults)) return;
+  if (hasOwn(defaults, name)) return defaults[name];
+  for (const alias of aliases) if (hasOwn(defaults, alias)) return defaults[alias];
 }
 
 function normalizeRequiredString(value) {
@@ -67,11 +70,12 @@ export function normalizeObservedAt(value) {
 }
 
 function normalizeWholeNumber(value) {
+  if (value == null) return null;
   if (typeof value === "number") {
     return Number.isSafeInteger(value) && value >= 0 ? value : null;
   }
 
-  const text = String(value ?? "").trim();
+  const text = String(value).trim();
   if (!text || text.includes("-")) return null;
   const normalized = text.replace(/[\s\u00a0,.'’]/g, "");
   if (!/^\d+$/.test(normalized)) return null;
@@ -193,37 +197,25 @@ function adapterIdentity(payload, context, source, overrides = {}) {
  * Return the canonical market record shape. The function is deliberately pure:
  * callers that need a current timestamp must pass one or use an endpoint adapter.
  */
-export function normalizeMarketRecord(input, defaults = {}) {
+export function normalizeMarketRecord(input, defaults) {
   if (!isObject(input)) return null;
 
-  const appid = normalizeRequiredString(readField(input, defaults, ["appid", "app_id"]));
-  const marketHashName = normalizeRequiredString(readField(
-    input,
-    defaults,
-    ["marketHashName", "market_hash_name"]
-  ));
-  const source = normalizeRequiredString(readField(input, defaults, ["source"]));
+  const appid = normalizeRequiredString(readField(input, defaults, "appid", "app_id"));
+  const marketHashName = normalizeRequiredString(readField(input, defaults, "marketHashName", "market_hash_name"));
+  const source = normalizeRequiredString(readField(input, defaults, "source"));
   if (!appid || !marketHashName || !source) return null;
 
   return {
     schemaVersion: MARKET_DATA_SCHEMA_VERSION,
     appid,
     marketHashName,
-    currencyId: normalizeCurrencyId(readField(input, defaults, ["currencyId", "currency"])),
-    currencyCode: normalizeCurrencyCode(readField(input, defaults, ["currencyCode", "currency_code"])),
-    lowestSellMinor: normalizeMinorAmount(readField(
-      input,
-      defaults,
-      ["lowestSellMinor", "lowestSellCents"]
-    )),
-    medianMinor: normalizeMinorAmount(readField(input, defaults, ["medianMinor", "medianCents"])),
-    highestBuyMinor: normalizeMinorAmount(readField(
-      input,
-      defaults,
-      ["highestBuyMinor", "highestBuyCents"]
-    )),
-    volume: normalizeMarketVolume(readField(input, defaults, ["volume"])),
-    observedAt: normalizeObservedAt(readField(input, defaults, ["observedAt", "cachedAt", "timestamp"])),
+    currencyId: normalizeCurrencyId(readField(input, defaults, "currencyId", "currency")),
+    currencyCode: normalizeCurrencyCode(readField(input, defaults, "currencyCode", "currency_code")),
+    lowestSellMinor: normalizeMinorAmount(readField(input, defaults, "lowestSellMinor", "lowestSellCents")),
+    medianMinor: normalizeMinorAmount(readField(input, defaults, "medianMinor", "medianCents")),
+    highestBuyMinor: normalizeMinorAmount(readField(input, defaults, "highestBuyMinor", "highestBuyCents")),
+    volume: normalizeMarketVolume(readField(input, defaults, "volume")),
+    observedAt: normalizeObservedAt(readField(input, defaults, "observedAt", "cachedAt", "timestamp")),
     source,
   };
 }
@@ -312,44 +304,6 @@ export function normalizeListingPage(payload, context = {}) {
     highestBuyMinor: orderbookCurrencyId && normalizeMinorAmount(data.highestBuyCents),
     volume: normalizeMarketVolume(data.volume),
   });
-}
-
-function normalizeHistoryPoint(point, context) {
-  let observedAt;
-  let price;
-  let volume;
-
-  if (Array.isArray(point)) {
-    [observedAt, price, volume] = point;
-  } else if (isObject(point)) {
-    observedAt = firstDefined(point.observedAt, point.timestamp, point.date, point.time);
-    price = firstDefined(point.price, point.median_price, point.medianPrice);
-    volume = point.volume;
-  } else {
-    return null;
-  }
-
-  const normalizedObservedAt = normalizeObservedAt(observedAt);
-  if (normalizedObservedAt === null) return null;
-
-  return normalizeMarketRecord({
-    ...adapterIdentity({}, context, MARKET_DATA_SOURCES.PRICE_HISTORY, {
-      observedAt: normalizedObservedAt,
-    }),
-    lowestSellMinor: null,
-    // Steam's history tuple contains one sale-price series. It is carried in
-    // the canonical median slot; no lowest-sell/highest-buy value is inferred.
-    medianMinor: parseMajorAmountToMinor(price, getMinorDigits(context)),
-    highestBuyMinor: null,
-    volume: normalizeMarketVolume(volume),
-  });
-}
-
-export function normalizePriceHistory(payload, context = {}) {
-  const data = unwrapResponseData(payload);
-  if (isExplicitFailure(data.success)) return [];
-  const prices = Array.isArray(data.prices) ? data.prices : [];
-  return prices.map(point => normalizeHistoryPoint(point, context)).filter(Boolean);
 }
 
 /** Convert a canonical record to the result shape consumed by the v2.0 code. */

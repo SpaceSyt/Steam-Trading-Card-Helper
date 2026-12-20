@@ -2,11 +2,12 @@ import { parse } from "acorn";
 
 const han = /\p{Script=Han}/u;
 const attributes = /\b(title|placeholder|aria-label|alt)=(['"])([\s\S]*?)\2/g;
-const selectWidths = { "stch-buy-mode": 180, "stch-craft-mode": 160, "stch-surplus-item-mode": 292, "stch-currency-fallback": 236 };
+const selectWidths = { "stch-craft-mode": 160, "stch-currency-fallback": 236 };
 
 // Expand the existing declarations instead of shipping a second CSS override layer.
 export function localizeStyles(source) {
-  return source.replace(/(\.stch-auto-strategy-row\s*\{[^}]*grid-template-columns:\s*)48px/, "$1100px")
+  return source.replace(/(\.stch-auto-strategy-name\s*\{\s*width:\s*)48px/, "$1100px")
+    .replace("--caption: 5.5em; --field: 122px; --wide: 122px", "--caption: 8em; --field: 130px; --wide: 168px")
     .replace(/(\.stch-input\.stch-auto-wall-anchor\s*\{\s*width:\s*)104px/, "$1152px");
 }
 

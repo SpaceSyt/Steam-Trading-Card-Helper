@@ -39,6 +39,8 @@ test("badge listings continue across sets while one fallback waits and another i
 });
 
 test("HTML request concurrency uses the shared setting", () => {
+  assert.equal(getHtmlRequestConcurrency({}), 10);
+  assert.equal(getHtmlRequestConcurrency({ parallelOrderPricingConcurrency: 64 }), 32);
   assert.equal(getHtmlRequestConcurrency({ parallelOrderPricingEnabled: false }), 1);
   assert.equal(getHtmlRequestConcurrency({
     parallelOrderPricingEnabled: true,
@@ -66,7 +68,7 @@ test("parallel pricing checks the first two cards before starting the rest of an
 test("skipping one badge aborts its listing but leaves the next badge and fallback queue usable", async () => {
   const controller = new AbortController();
   const requests = [];
-  const pool = createRequestQueuePool(1, () => new RequestQueue(0, null, null, null, {
+  const pool = createRequestQueuePool(1, () => new RequestQueue(null, null, null, {
     fetch(url, { signal }) {
       requests.push(url);
       if (url === "slow") return new Promise((_, reject) => {
@@ -115,8 +117,9 @@ test("two missing sample prices hold only their own set until a fallback settles
   }
 });
 
-test("other request concurrency defaults to enabled with eight workers", () => {
-  assert.equal(getOtherRequestConcurrency({}), 8);
+test("other request concurrency uses its own default and the shared limit", () => {
+  assert.equal(getOtherRequestConcurrency({}), 16);
+  assert.equal(getOtherRequestConcurrency({ parallelOtherRequestsConcurrency: 64 }), 32);
   assert.equal(getOtherRequestConcurrency({ parallelOtherRequestsEnabled: false }), 1);
   assert.equal(getOtherRequestConcurrency({
     parallelOtherRequestsEnabled: true,
@@ -190,4 +193,51 @@ test("shared concurrency runner respects its worker limit", async () => {
     active--;
   });
   assert.equal(peak, 2);
+});
+
+test("a queued request uses the next free worker even when the first worker is blocked", async () => {
+  let release;
+  const slow = new Promise(resolve => { release = resolve; });
+  const pool = createRequestQueuePool(2, index => ({
+    fetch(value) { return value === "slow" ? slow : index; },
+  }));
+  const pending = pool.fetch("slow");
+  const fast = pool.fetch("fast");
+  const next = pool.fetch("next");
+  assert.equal(await fast, 1);
+  assert.equal(await next, 1);
+  release();
+  await pending;
+});
+
+test("a trailing listing can overlap the next badge without completing its own badge early", async () => {
+  let release;
+  const slow = new Promise(resolve => { release = resolve; });
+  const schedule = createBadgePriceScheduler({});
+  const queue = { fetch(card) { return card === 3 ? slow : Promise.resolve(); } };
+  const done = [];
+  const price = async (card, q) => { await q.fetch(card); done.push(card); };
+  const first = await schedule([1, 2, 3], 4, queue, () => false, price);
+  const next = await schedule([4], 4, queue, () => false, price);
+  await next.complete;
+  assert.deepEqual(done, [1, 2, 4]);
+  release();
+  await first.complete;
+  assert.deepEqual(done, [1, 2, 4, 3]);
+});
+
+test("sets confirmed within budget can use all available slots without waiting for a sample", async () => {
+  const schedule = createBadgePriceScheduler({});
+  const requests = [];
+  let release;
+  const waiting = new Promise(resolve => { release = resolve; });
+  const pool = createRequestQueuePool(4, () => ({
+    fetch(id) { requests.push(id); return waiting; },
+  }));
+  const result = schedule([1, 2, 3, 4, 5], 4, pool, () => false, (card, queue) => queue.fetch(card), undefined, true);
+  await new Promise(setImmediate);
+  assert.deepEqual(requests, [1, 2, 3, 4]);
+  release();
+  await (await result).complete;
+  assert.deepEqual(requests, [1, 2, 3, 4, 5]);
 });

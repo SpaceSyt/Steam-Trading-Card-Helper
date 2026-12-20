@@ -51,7 +51,7 @@ afterEach(() => {
 
 test("the session gem request uses listing data without consuming a priceoverview slot", async () => {
   let requestCount = 0;
-  const queue = new RequestQueue(0, state, null, null, {
+  const queue = new RequestQueue(state, null, null, {
     stopPredicate: () => false,
     fetch: async () => {
       requestCount++;
@@ -99,6 +99,13 @@ test("gem price is requested once per page session without 429 retries", async (
   resetSessionGemPrice();
   await loadSidebarGemPrice(firstQueue);
   assert.equal(calls.length, 2);
+});
+
+test("failed session quotes can recover without reloading the page", async () => {
+  const failed = await loadSidebarGemPrice({ fetch: async () => { throw { status: 403 }; } });
+  assert.equal(failed.priceCents, 0);
+  const next = await loadSidebarGemPrice({ fetch: async () => ({ status: 200, text: makeListingHtml() }) });
+  assert.equal(next.priceCents, 450);
 });
 
 test("changing the active currency replaces a pending session gem quote", async () => {
