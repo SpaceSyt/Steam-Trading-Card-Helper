@@ -75,6 +75,7 @@ import {
 } from "../services/processing-mode.js";
 
   let modalEl = null;
+  let backdrop;
 
   export function getOuterHeight(element) {
     if (!element) return 0;
@@ -150,9 +151,13 @@ import {
 
   export function openModal() {
     if (modalEl) {
+      for (const el of [backdrop, modalEl]) {
+        if (el.isConnected) continue;
+        document.getElementById(el.id)?.remove();
+        document.body.appendChild(el);
+      }
       modalEl.style.display = "";
-      const backdrop = document.getElementById("stch-backdrop");
-      if (backdrop) backdrop.style.display = "block";
+      backdrop.style.display = "block";
       if (modalEl.querySelector("#stch-tab-history.active")) activatePriceHistoryTab();
       return;
     }
@@ -198,7 +203,7 @@ import {
           value="${state.cfg.tabColors?.[id] || ""}">
       </label>
     `).join("");
-    const backdrop = document.createElement("div");
+    backdrop = document.createElement("div");
     backdrop.id = "stch-backdrop";
     backdrop.style.display = "block";
     backdrop.addEventListener("click", closeModal);
@@ -581,7 +586,7 @@ import {
       applySurplusItemMode,
       rebuildModal() {
         modal.remove();
-        document.getElementById("stch-backdrop")?.remove();
+        backdrop.remove();
         modalEl = null;
         buildModal({ initialTab: "settings" });
       },
@@ -804,7 +809,6 @@ import {
 
   export function closeModal() {
     stopPriceHistoryRefresh({ silent: true });
-    const backdrop = document.getElementById("stch-backdrop");
     if (backdrop) backdrop.style.display = "none";
     if (modalEl) modalEl.style.display = "none";
   }

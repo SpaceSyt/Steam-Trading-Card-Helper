@@ -27,7 +27,7 @@
     const { state } = await import("../../src/state.js");
     const { DEFAULT_CONFIG } = await import("../../src/config.js");
     const { setActiveCurrencyContext, createCurrencyContext } = await import("../../src/services/currency.js");
-    const { buildModal } = await import("../../src/ui/modal.js");
+    const { observeEntryBtn } = await import("../../src/ui/entry.js");
     const { renderResults, renderOrderResults, refreshPricingSummaries } = await import("../../src/ui/render.js");
     const { getResultKey } = await import("../../src/services/result-info.js");
     state.currencyContext = setActiveCurrencyContext(createCurrencyContext({
@@ -46,12 +46,29 @@
       ],
     };
     state.results = [info];
-    state.orderResults = [structuredClone(info)];
     state.selectedResults.add(getResultKey(info));
     state.selectedOrderResults.add(getResultKey(info));
     window.g_steamID = "76561198000000001";
     state.activeOrdersAccount = window.g_steamID;
-    buildModal();
+    check("entry survives navigation replacement and reopens the same panel", () => {
+      const nav = document.createElement("div");
+      nav.className = "badges_header";
+      document.body.append(nav);
+      observeEntryBtn();
+      nav.replaceWith(nav.cloneNode(true));
+      const entry = document.getElementById("stch-entry-btn");
+      entry.click();
+      const modal = document.getElementById("stch-modal");
+      assert(modal, "Cloned entry did not open the panel");
+      modal.querySelector(".stch-close").click();
+      assert(modal.style.display === "none", "Panel did not close");
+      modal.replaceWith(modal.cloneNode(true));
+      entry.click();
+      assert(modal.isConnected && modal.style.display !== "none", "Panel did not reopen");
+      assert(document.querySelectorAll("#stch-modal").length === 1, "Duplicate panel");
+      assert(document.querySelectorAll("#stch-backdrop").length === 1, "Duplicate backdrop");
+    });
+    state.orderResults = [structuredClone(info)];
     document.querySelector(".stch-tab[data-tab='orders']").click();
     const scanRow = document.querySelector("#stch-list [data-appid]");
     const orderRow = document.querySelector("#stch-order-list [data-appid]");

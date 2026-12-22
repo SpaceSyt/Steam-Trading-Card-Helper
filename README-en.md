@@ -5,6 +5,8 @@
 Steam Trading Card Helper is a Tampermonkey userscript for scanning card prices, placing buy orders, crafting badges, processing inventory items and comparing trade offers.
 
 > [!IMPORTANT]
+> **v2.8.2** fixes a bug that prevented the helper panel from opening after the Inventory or Badges page redrew its navigation.
+>
 > **v2.8.1** speeds up price scans and inventory display and simplifies the interface and sidebar. Price history now lets you switch between short-term trading suggestions and long-term sales history. Item processing scans regular and foil cards together. Check **Foils** to show foil cards without rescanning.
 >
 > For high-volume cards, selling with **Follow** cuts estimated average wait time by 74% and increases net proceeds by 3% compared with listing at the lowest ask. Buying with **Aggressive** costs 25% less than buying at the lowest ask and cuts estimated average wait time by 72% compared with placing an order at the highest bid.
