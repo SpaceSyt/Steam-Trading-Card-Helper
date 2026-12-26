@@ -1,6 +1,6 @@
 {
   "name": "steam-trading-card-helper",
-  "version": "2.8.2",
+  "version": "2.8.3",
   "type": "module",
   "description": "Scan card prices, estimate badge costs, streamline purchases, craft badges, and process inventory items",
   "license": "MIT",

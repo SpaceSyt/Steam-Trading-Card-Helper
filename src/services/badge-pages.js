@@ -136,7 +136,7 @@ export function createBadgePageReader(profileUrl, sort, cfg, queue) {
 
         // In foil mode the visible progress may belong to the normal badge, so
         // keep broader app candidates and let the ?border=1 card page decide.
-        if (!cfg.foilScanMode && (owned === 0 || owned >= totalInSet)) continue;
+        if (!cfg.foilScanMode && owned >= totalInSet) continue;
 
         // game name
         const titleEl = row.querySelector(".badge_title");
