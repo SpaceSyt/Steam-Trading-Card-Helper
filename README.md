@@ -2,7 +2,7 @@
 
 在 Steam 网页上批量查价、补卡和合成徽章。按目标等级算出还缺几张，参考市场挂单选买卖价，清库存前先预留合卡所需的卡。
 
-[安装中文版](https://raw.githubusercontent.com/SpaceSyt/Steam-Trading-Card-Helper/master/steam-trading-card-helper.user.js) · [Install English](https://raw.githubusercontent.com/SpaceSyt/Steam-Trading-Card-Helper/master/steam-trading-card-helper-en.user.js) · [English README](README-en.md) · [Steam 图文指南（v2.8.0）](https://steamcommunity.com/sharedfiles/filedetails/?id=3751681067)
+[安装中文版](https://raw.githubusercontent.com/SpaceSyt/Steam-Trading-Card-Helper/master/steam-trading-card-helper.user.js) · [Install English](https://raw.githubusercontent.com/SpaceSyt/Steam-Trading-Card-Helper/master/steam-trading-card-helper-en.user.js) · [English README](README-en.md) · [更新日志](CHANGELOG.md) · [Steam 图文指南（v2.8.0）](https://steamcommunity.com/sharedfiles/filedetails/?id=3751681067)
 
 ![冬促卡组已收集 7/9 种，补齐一套 ¥2.14，全套 ¥9.06，从 3 级升到 8 级预计 ¥38.38](assets/readme/scan-zh.png)
 

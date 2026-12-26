@@ -2,7 +2,7 @@
 
 Check prices, buy missing cards and craft badges in bulk on Steam Community. Plan around your target level, compare bids and asks, and keep the cards you need when clearing your inventory.
 
-[Install English](https://raw.githubusercontent.com/SpaceSyt/Steam-Trading-Card-Helper/master/steam-trading-card-helper-en.user.js) · [安装中文版](https://raw.githubusercontent.com/SpaceSyt/Steam-Trading-Card-Helper/master/steam-trading-card-helper.user.js) · [中文说明](README.md) · [Steam guide with screenshots (v2.8.0)](https://steamcommunity.com/sharedfiles/filedetails/?id=3751681067)
+[Install English](https://raw.githubusercontent.com/SpaceSyt/Steam-Trading-Card-Helper/master/steam-trading-card-helper-en.user.js) · [安装中文版](https://raw.githubusercontent.com/SpaceSyt/Steam-Trading-Card-Helper/master/steam-trading-card-helper.user.js) · [中文说明](README.md) · [Changelog](CHANGELOG.md) · [Steam guide with screenshots (v2.8.0)](https://steamcommunity.com/sharedfiles/filedetails/?id=3751681067)
 
 ![Winter Sale set with 7 of 9 cards. Completing it costs ¥2.14, a full set costs ¥9.06 and going from level 3 to 8 costs an estimated ¥38.38.](assets/readme/scan-en.png)
 
