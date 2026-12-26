@@ -242,6 +242,34 @@
         assert(groups.map(b => b.dropsRemaining).join() === "0,2", "Incorrect remaining drops");
       });
     }
+    const badgeWithoutCount = (id, level, title = "Game", progress = "") => `
+      <div class="badge_row"><a class="badge_row_overlay" href="/id/fixture/gamecards/${id}/"></a>
+        <div class="badge_title">${title}</div>
+        <div class="badge_current"><div class="badge_info_description">
+          <div class="badge_info_title">Badge</div><div>${level}</div>
+        </div></div>${progress}</div>`;
+    const noCounts = [
+      badgeWithoutCount(11, "Level 1, 100 XP"),
+      badgeWithoutCount(12, "2 级, 200 点经验值"),
+      badgeWithoutCount(13, "Level 3,\n300 XP", "Game", '<div class="badge_progress_info"></div>'),
+      badgeWithoutCount(14, "4 级, 400 点经验值"),
+      badgeWithoutCount(15, "Level 5, 500 XP"),
+      badgeWithoutCount(16, "100 XP"),
+      badgeWithoutCount(17, "1 级, 100 点经验值", "2025 年冬季特卖"),
+      badgeWithoutCount(18, "Level 2, 200 XP", "Game", '<div class="badge_progress_info"><a class="badge_craft_button">Ready</a></div>'),
+      badgeWithoutCount(19, "Level 1, 100 XP").replace("/gamecards/", "/badges/"),
+      badgeWithoutCount(20, "Level 1, 100 XP").replace('/20/"', '/20/?border=1"'),
+      badgePage(21),
+    ].join("");
+    for (const foilScanMode of [false, true]) {
+      const found = await scanBadgePages(window.g_strProfileURL, { maxBadgePages: 1, foilScanMode }, null, {
+        async fetch() { return { text: noCounts }; },
+      });
+      check(`only unfinished regular badges get a detail lookup without counts (foil=${foilScanMode})`, () => {
+        assert(found.map(b => b.appid).join() === (foilScanMode ? "21" : "11,12,13,14,21"), "Wrong badge candidates");
+        assert(found.every(b => b.totalInSet === (b.appid === "21" ? 8 : 0)), "Guessed set size");
+      });
+    }
     pages.length = 0;
     const serialPage = createBadgePageReader(window.g_strProfileURL, "p",
       { ...pageConfig, parallelOrderPricingEnabled: false }, pageQueue);

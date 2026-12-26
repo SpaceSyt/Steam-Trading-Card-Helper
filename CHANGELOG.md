@@ -2,6 +2,12 @@
 
 [中文说明](README.md) · [English README](README-en.md)
 
+## 2.8.4 · 2026-12-26
+
+- **修复** 普通徽章升到 1–4 级后，即使 Steam 列表未显示持卡进度，价格扫描也会读取卡组详情，检查还缺哪些卡。
+
+- **Fixed** Price scans now check card details for level 1–4 regular badges when Steam omits the card count from the badge list.
+
 ## 2.8.3 · 2026-12-25
 
 - **修复** 普通卡扫描不再漏掉持有量为零的卡组。徽章页显示 `0/8` 且没有剩余掉落时，默认就能扫到。仍有掉落时，勾选 **包含掉落** 即可。

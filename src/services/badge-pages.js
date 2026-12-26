@@ -7,7 +7,8 @@ function badgeRowLevel(row) {
   const description = current?.querySelector(".badge_info_description");
   if (current?.querySelector(".badge_empty .badge_empty_circle")) return description ? null : 0;
   const text = description?.querySelector(".badge_info_title + div")?.textContent.trim();
-  const match = /^Level ([1-5]),\s*[\d,]+ XP$/i.exec(text);
+  const match = /^Level ([1-5]),\s*[\d,]+ XP$/i.exec(text)
+    || /^([1-5])\s*级[,，]\s*[\d,]+\s*点经验值$/.exec(text);
   return match ? Number(match[1]) : null;
 }
 
@@ -122,21 +123,17 @@ export function createBadgePageReader(profileUrl, sort, cfg, queue) {
         const isFoil = !!cfg.foilScanMode;
         const key = `${appid}_${isFoil ? 1 : 0}`;
         if (seen.has(key)) continue;
-        seen.add(key);
-
-        // skip completed badges (no card progress shown)
-        const progressEl = row.querySelector(".badge_progress_info");
-        if (!progressEl) continue;
-        const progressText = progressEl.textContent.trim();
-        // "已收集 X / Y 张卡牌" or "Collected X / Y cards"
-        const countMatch = progressText.match(/(\d+)\s*\/\s*(\d+)/);
-        if (!countMatch) continue;
-        const owned = parseInt(countMatch[1], 10);
-        const totalInSet = parseInt(countMatch[2], 10);
-
-        // In foil mode the visible progress may belong to the normal badge, so
-        // keep broader app candidates and let the ?border=1 card page decide.
-        if (!cfg.foilScanMode && owned >= totalInSet) continue;
+        const progress = row.querySelector(".badge_progress_info");
+        const count = progress?.textContent.match(/(\d+)\s*\/\s*(\d+)/);
+        const totalInSet = count ? Number(count[2]) : 0;
+        if (count) {
+          if (!isFoil && Number(count[1]) >= totalInSet) continue;
+        } else {
+          // Steam can omit the counter after crafting the last complete set.
+          if (isFoil || !href.includes("/gamecards/") || progress?.querySelector(".badge_craft_button")) continue;
+          const level = badgeRowLevel(row);
+          if (!level || level >= 5) continue;
+        }
 
         // game name
         const titleEl = row.querySelector(".badge_title");
@@ -147,6 +144,9 @@ export function createBadgePageReader(profileUrl, sort, cfg, queue) {
             .replace(/(?:View details|查看详情|[\u200B\u200C\u200D\ufeff])/gi, "")
             .trim();
         }
+
+        if (!count && isUnlimitedLevelBadge({ appid, gameName })) continue;
+        seen.add(key);
 
         // drops remaining
         let dropsRemaining = 0;
