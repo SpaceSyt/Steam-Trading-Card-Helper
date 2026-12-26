@@ -27,7 +27,7 @@
     const { state } = await import("../../src/state.js");
     const { DEFAULT_CONFIG } = await import("../../src/config.js");
     const { setActiveCurrencyContext, createCurrencyContext } = await import("../../src/services/currency.js");
-    const { buildModal } = await import("../../src/ui/modal.js");
+    const { observeEntryBtn } = await import("../../src/ui/entry.js");
     const { renderResults, renderOrderResults, refreshPricingSummaries } = await import("../../src/ui/render.js");
     const { getResultKey } = await import("../../src/services/result-info.js");
     state.currencyContext = setActiveCurrencyContext(createCurrencyContext({
@@ -46,12 +46,29 @@
       ],
     };
     state.results = [info];
-    state.orderResults = [structuredClone(info)];
     state.selectedResults.add(getResultKey(info));
     state.selectedOrderResults.add(getResultKey(info));
     window.g_steamID = "76561198000000001";
     state.activeOrdersAccount = window.g_steamID;
-    buildModal();
+    check("entry survives navigation replacement and reopens the same panel", () => {
+      const nav = document.createElement("div");
+      nav.className = "badges_header";
+      document.body.append(nav);
+      observeEntryBtn();
+      nav.replaceWith(nav.cloneNode(true));
+      const entry = document.getElementById("stch-entry-btn");
+      entry.click();
+      const modal = document.getElementById("stch-modal");
+      assert(modal, "Cloned entry did not open the panel");
+      modal.querySelector(".stch-close").click();
+      assert(modal.style.display === "none", "Panel did not close");
+      modal.replaceWith(modal.cloneNode(true));
+      entry.click();
+      assert(modal.isConnected && modal.style.display !== "none", "Panel did not reopen");
+      assert(document.querySelectorAll("#stch-modal").length === 1, "Duplicate panel");
+      assert(document.querySelectorAll("#stch-backdrop").length === 1, "Duplicate backdrop");
+    });
+    state.orderResults = [structuredClone(info)];
     document.querySelector(".stch-tab[data-tab='orders']").click();
     const scanRow = document.querySelector("#stch-list [data-appid]");
     const orderRow = document.querySelector("#stch-order-list [data-appid]");
@@ -213,6 +230,18 @@
       assert(pages.join() === "1,2,3" && finishedPages.join() === "1,3,2", "Unexpected page requests");
       assert(candidates.map(b => b.appid).join() === "1,2,3", "Candidates reordered");
     });
+    const zeroOwnedPage = badgePage(1).replace("1/8", "0/8")
+      + badgePage(2).replace("1/8", '0/8 <span class="progress_info_bold">2 card drops remaining</span>')
+      + badgePage(3).replace("1/8", "8/8");
+    for (const includeDrops of [false, true]) {
+      const groups = await scanBadgePages(window.g_strProfileURL, { maxBadgePages: 1, includeDrops }, null, {
+        async fetch() { return { text: zeroOwnedPage }; },
+      });
+      check(`zero-owned sets retain their drop counts before filtering (includeDrops=${includeDrops})`, () => {
+        assert(groups.map(b => b.appid).join() === "1,2", "Missing empty set or included full set");
+        assert(groups.map(b => b.dropsRemaining).join() === "0,2", "Incorrect remaining drops");
+      });
+    }
     pages.length = 0;
     const serialPage = createBadgePageReader(window.g_strProfileURL, "p",
       { ...pageConfig, parallelOrderPricingEnabled: false }, pageQueue);

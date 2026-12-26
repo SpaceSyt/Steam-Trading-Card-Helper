@@ -2,17 +2,6 @@ import { isInventoryPage } from "../utils/steam.js";
 
 import { openModal } from "./modal.js";
 
-  export function getEntryBtn() {
-    let btn = document.getElementById("stch-entry-btn");
-    if (btn) return btn;
-    btn = document.createElement("span");
-    btn.id = "stch-entry-btn";
-    btn.className = "stch-btn-entry";
-    btn.textContent = "Steam Trading Card Helper";
-    btn.addEventListener("click", openModal);
-    return btn;
-  }
-
   export function placeInventoryEntryBtn(btn) {
     const nav = document.querySelector(".inventory_rightnav");
     if (!nav) return false;
@@ -33,22 +22,24 @@ import { openModal } from "./modal.js";
   }
 
   export function injectEntryBtn() {
-    const btn = getEntryBtn();
-    btn.classList.remove("stch-inventory-entry");
+    if (document.getElementById("stch-entry-btn")) return true;
+    const btn = document.createElement("span");
+    btn.id = "stch-entry-btn";
+    btn.className = "stch-btn-entry";
+    btn.textContent = "Steam Trading Card Helper";
 
     if (isInventoryPage()) {
-      return placeInventoryEntryBtn(btn);
-    }
-
-    const target = document.querySelector(".profile_xp_block")
-      || document.querySelector(".badges_header")
-      || document.body;
-
-    if (target.classList.contains("profile_xp_block")) {
-      target.appendChild(btn);
+      if (!placeInventoryEntryBtn(btn)) return false;
     } else {
-      target.insertBefore(btn, target.firstChild);
+      const xp = document.querySelector(".profile_xp_block");
+      if (xp) xp.appendChild(btn);
+      else (document.querySelector(".badges_header") || document.body).prepend(btn);
     }
+
+    // Inventory extensions can replace the navigation with a clone.
+    document.addEventListener("click", event => {
+      if (event.target.closest?.("#stch-entry-btn")) openModal();
+    }, true);
     return true;
   }
 
