@@ -46,11 +46,11 @@ import { parseCompactBuyOrderLevels } from "../services/order-wall.js";
     return `https://community.fastly.steamstatic.com/economy/image/${icon}`;
   }
 
-  export function parseRecentPriceHistory(history) {
+  export function parseRecentPriceHistory(history, now = Date.now() / 1000) {
     if (!Array.isArray(history?.prices)) return null;
 
     const points = [];
-    let cutoff = Math.floor(Date.now() / 1000) - RECENT_HISTORY_SECONDS - HISTORY_LAG_TOLERANCE_SECONDS;
+    let cutoff = Math.floor(now) - RECENT_HISTORY_SECONDS - HISTORY_LAG_TOLERANCE_SECONDS;
     for (const rawPoint of history.prices) {
       const time = parseCount(rawPoint?.time);
       if (!time) return null;
@@ -190,14 +190,18 @@ import { parseCompactBuyOrderLevels } from "../services/order-wall.js";
     const appid = Number(options.appid ?? 753);
     const page = await queue.fetch(getMarketListingUrl(marketHashName, appid) + "?l=english", { requestPolicy: "default" });
     if (page?.status >= 400) throw page;
-    const data = getListingData(page?.text, marketHashName, options);
+    const data = getListingData(page?.text, marketHashName, {
+      ...options, includeHistory: options.includeDepth || options.includeHistory,
+    });
     if (!data.orderbook && data.description?.market_bucket_group_id && data.description.market_hash_name === marketHashName) {
       data.orderbook = await fetchOrderbook(marketHashName, queue, appid);
     }
-    return {
-      snapshot: parseMarketListingSnapshot(data),
-      depth: options.includeDepth ? parseMarketOrderDepth(data.orderbook, options) : null,
-    };
+    const depth = options.includeDepth ? parseMarketOrderDepth(data.orderbook, options) : null;
+    if (depth && data.recentHistory?.historyCurrency === depth.currencyId) {
+      depth.volume = data.recentHistory.volume;
+    }
+    if (options.includeHistory === false) data.recentHistory = null;
+    return { snapshot: parseMarketListingSnapshot(data), depth };
   }
 
   export function getMarketHashNameFromLink(link) {

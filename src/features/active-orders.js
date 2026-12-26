@@ -76,6 +76,7 @@ function getSmartPricingContext(billing) {
       minimumPriceMinor,
       incrementMinor: currencyContext.incrementMinor,
       strategy: profile.priceSource,
+      experimentalPricing: profile.experimentalPricing,
       strategyRule: profile.strategyRule,
       adjustmentMinor: Math.round((Number.isFinite(adjustment) ? adjustment : 0) * 100),
     };

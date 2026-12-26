@@ -475,6 +475,7 @@ import {
               <input id="stch-sidebar-disabled" type="checkbox" ${state.cfg.sidebarDisabled ? "checked" : ""}>
               关闭侧栏
             </label>
+            <label><input id="stch-experimental-pricing" type="checkbox" ${state.cfg.experimentalPricing ? "checked" : ""}> 实验性买卖定价</label>
           </div>
           <div class="stch-settings-section-title stch-advanced-setting">购买价格</div>
           <div class="stch-auto-strategy-settings stch-advanced-setting">

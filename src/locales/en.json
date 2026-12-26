@@ -643,6 +643,7 @@
   "出售和分解时跳过收藏": "Skip favorites when selling or converting to gems",
   "备用币种": "Fallback currency",
   "关闭侧栏": "Hide sidebar",
+  "实验性买卖定价": "Experimental buy and sell pricing",
   "买单集中在相邻价位时，最高价是墙顶，最低价是墙底。": "When bids cluster at adjacent prices, the highest is the top of the wall and the lowest is the bottom.",
   "订购缓存保留": "Keep cached sets for",
   "跳过预计超出上限的卡组": "Skip sets likely to exceed the limit",

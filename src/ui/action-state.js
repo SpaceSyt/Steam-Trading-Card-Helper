@@ -162,4 +162,5 @@ export function updateAllActionStates() {
   disable("history-refresh", !state.historyRefreshing && isPriceOverviewProbeBlocked());
   disable("sidebar-refresh", isPriceOverviewGroupBusy());
   disable("settings-reset", isSharedActionBusy() || state.sidebarPriceRefreshing);
+  disable("experimental-pricing", isSharedActionBusy());
 }

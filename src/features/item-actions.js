@@ -106,6 +106,8 @@ import {
           onRecord: record => marketRecords.push(record),
         });
         return calculateAutomaticSellPrice(depth, {
+          experimentalPricing: profile.experimentalPricing,
+          feeContext: profile.feeContext,
           strategy: priceSource,
           strategyRule: profile.strategyRule,
           minimumPriceMinor: profile.minimumBuyerMinor,
@@ -172,7 +174,7 @@ import {
         try {
           quote = await getSellBasePrice(
             group,
-            { ...profile, currencyId: currency.currencyId, minimumBuyerMinor: minimumBuyerCents, incrementMinor: currency.incrementMinor },
+            { ...profile, currencyId: currency.currencyId, minimumBuyerMinor: minimumBuyerCents, incrementMinor: currency.incrementMinor, feeContext },
             queue,
             ui,
             index,

@@ -240,6 +240,21 @@ test("a confirmed empty sell book needs no second request, while an incomplete b
   }
 });
 
+test("buy depth uses same-currency volume without changing the listing quote or fetching history", async () => {
+  initializeActiveCurrency(23);
+  const book = { eCurrency: 23, amtMinSellOrder: 120, amtMaxBuyOrder: 104, rgCompactBuyOrders: [104, 2, 103, 1, 100, 9] };
+  for (const ecurrency of [23, 1]) {
+    const queue = badgePriceQueue(book, { ecurrency, prices: [
+      { time: Math.floor(Date.now() / 1000) - 3600, price_median: 1.12, purchases: 4320 },
+    ] });
+    const result = await priceCard(MARKET_HASH_NAME, queue, { includeBuyDepth: true });
+    assert.equal(queue.calls.length, 1);
+    assert.equal(result.buyDepth.volume, ecurrency === 23 ? 4320 : undefined);
+    assert.equal(result.record.volume, null);
+    assert.equal(result.record.highestBuyMinor, 104);
+  }
+});
+
 test("grouped listings load only the requested variant's book and stop on a rate limit", async () => {
   initializeActiveCurrency(1);
   const variant = "Item (Field-Tested)";

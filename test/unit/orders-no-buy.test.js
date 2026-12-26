@@ -155,6 +155,25 @@ test("optional order pricing limits parallel listing requests to the configured 
   assert.equal(result.plan.length, 3);
 });
 
+test("automatic ordering reports the original bid and prices from the supported level after a thin group", async () => {
+  Object.assign(state.cfg, {
+    experimentalPricing: true,
+    buyMode: "buy1", automaticPricingEnabled: true, automaticPriceStrategy: "aggressive",
+    parallelOrderPricingEnabled: false,
+  });
+  const ui = makeUi();
+  ui.queue.fetch = async () => ({ status: 200, text: makeOrderbookHtml({
+    eCurrency: 23, amtMaxBuyOrder: 583, amtMinSellOrder: 600,
+    cBuyOrders: 452, rgCompactBuyOrders: [583, 1, 582, 1, 540, 100, 539, 150, 538, 200],
+  }) });
+  const { plan: [order] } = await buildBuyOrderPlan(selected, new Map(), ui);
+  assert.equal(order.isolatedHighPrice, true);
+  assert.equal(order.originalHighestBuyCents, 583);
+  assert.equal(order.effectiveHighestBuyCents, 540);
+  assert.equal(order.basePriceCents, 540);
+  assert.equal(order.unitPriceCents, 541);
+});
+
 test("automatic ordering keeps the unadjusted reference separate from a temporary no-wall offset", async () => {
   setActiveCurrencyContext(getCurrencyContextById(23));
   Object.assign(state.cfg, {

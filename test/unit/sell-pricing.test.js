@@ -66,13 +66,193 @@ test("sell isolation, no-wall offsets, minimum and opposite-book guard apply in 
   assert.equal(calculateAutomaticSellPrice({ highestBuyMinor: 90 }), null);
 });
 
+const experimentalSell = (depth, options) => calculateAutomaticSellPrice(depth, { ...options, experimentalPricing: true });
+
+test("a conservative ask stays ahead of a large wall after isolating a low listing", () => {
+  const depth = { lowestSellMinor: 28, highestBuyMinor: 21, volume: 14400, medianMinor: 30,
+    sellLevels: [28, 1, 29, 22441, 30, 26000] };
+  const q = experimentalSell(depth, { strategy: "conservative" });
+  assert.equal(q.effectiveLowestSellMinor, 29);
+  assert.equal(q.finalPriceMinor, 28);
+  const previous = experimentalSell(depth, { strategy: "conservative", strategyRule: { wallAnchor: "previous" } });
+  assert.equal(previous.finalPriceMinor, 29);
+});
+
+test("follow trades only one place for a limited gain, respecting turnover and custom offsets", () => {
+  const depth = { lowestSellMinor: 100, highestBuyMinor: 70, volume: 144, medianMinor: 110,
+    sellLevels: [100, 1, 104, 2, 108, 9] };
+  const price = (changes, options) => experimentalSell({ ...depth, ...changes }, options).finalPriceMinor;
+  assert.equal(price(), 102);
+  assert.equal(price({ volume: 143 }), 99);
+  assert.equal(price({ medianMinor: 101 }), 101);
+  assert.equal(price({ sellLevels: [100, 2, 104, 2, 108, 9] }), 99);
+  assert.equal(price({}, { strategyRule: { noWallOffsetMinor: -2 } }), 98);
+  assert.equal(price({}, { adjustmentMinor: -2 }), 97);
+});
+
+test("switching algorithms reuses the book and rebuilds the sale plan with fees", async () => {
+  const data = book({ cSellOrders: 12, rgCompactSellOrders: [100, 1, 104, 2, 108, 9] });
+  const history = { ecurrency: 23, prices: [{ time: Math.floor(Date.now() / 1000), purchases: 144, price_median: 1.1 }] };
+  let reads = 0;
+  const listing = { async fetch() { reads++; return { status: 200, text: html(data, hash, 753, history) }; } };
+  state.cfg.surplusSellPriceSource = "follow";
+  for (const experimentalPricing of [false, true, false]) {
+    state.cfg.experimentalPricing = experimentalPricing;
+    const { plan: [sale] } = await buildSellPlan("card", ui, listing);
+    assert.equal(sale.unitBuyerCents, experimentalPricing ? 102 : 99);
+    assert.equal(sale.unitBuyerCents, getBuyerPriceForSellerReceive(sale.sellerReceiveCents, state.currencyContext));
+  }
+  assert.equal(reads, 1);
+});
+
+test("a fee gap below the first ask is not a position behind it", async () => {
+  const data = book({
+    amtMinSellOrder: 171, amtMaxBuyOrder: 166, rgCompactBuyOrders: [166, 5],
+    cSellOrders: 191, rgCompactSellOrders: [171, 1, 176, 40, 178, 150],
+  });
+  const history = { ecurrency: 23, prices: [{ time: Math.floor(Date.now() / 1000), purchases: 144, price_median: 1.76 }] };
+  Object.assign(state.cfg, { experimentalPricing: true, surplusSellPriceSource: "conservative" });
+  const { plan: [sale] } = await buildSellPlan("card", ui, {
+    async fetch() { return { status: 200, text: html(data, hash, 753, history) }; },
+  });
+  assert.equal(sale.targetBuyerCents, 171);
+  assert.equal(sale.unitBuyerCents, 170);
+});
+
 test("multiple thin asks need a gap and supporting depth or recent sales", () => {
   const depth = { lowestSellMinor: 108, highestBuyMinor: 78, sellLevels: [108, 1, 110, 1, 117, 116, 118, 250] };
   assert.equal(calculateAutomaticSellPrice(depth).finalPriceMinor, 116);
   assert.equal(calculateAutomaticSellPrice({ ...depth, sellLevels: [108, 1, 110, 1, 111, 116] }).finalPriceMinor, 107);
   assert.equal(calculateAutomaticSellPrice({ ...depth, sellLevels: [108, 1, 110, 1, 117, 1] }).finalPriceMinor, 107);
   assert.equal(calculateAutomaticSellPrice({ ...depth, volume: 100, medianMinor: 114 }).finalPriceMinor, 107);
+  const discounted = { ...depth, volume: 100, medianMinor: 125 };
+  assert.equal(calculateAutomaticSellPrice(discounted).finalPriceMinor, 107);
+  assert.equal(experimentalSell(discounted).effectiveLowestSellMinor, 117);
+  assert.equal(experimentalSell({ ...depth, volume: 100, medianMinor: 114,
+    sellLevels: [108, 1, 110, 1, 117, 6] }).finalPriceMinor, 107);
   assert.equal(calculateAutomaticSellPrice({ ...depth, volume: 30000, medianMinor: 114 }).finalPriceMinor, 113);
+});
+
+test("two discounted asks can clear on recent volume without a large next level", () => {
+  const depth = { lowestSellMinor: 82, sellLevels: [82, 1, 85, 1, 89, 2], medianMinor: 100, volume: 5760 };
+  const price = overrides => experimentalSell({ ...depth, ...overrides }).effectiveLowestSellMinor;
+  assert.equal(price({}), 89);
+  assert.equal(price({ volume: 5759 }), 82);
+  assert.equal(price({ medianMinor: 94 }), 82);
+  assert.equal(price({ medianMinor: null }), 82);
+  assert.equal(price({ sellLevels: [82, 1, 85, 1, 86, 2] }), 85);
+  assert.equal(price({ sellLevels: [82, 1, 89, 1, 91, 2] }), 89);
+  assert.equal(price({ sellLevels: [82, 1, 85, 1, 106, 2] }), 100);
+});
+
+test("thin asks above the median need turnover even when the next level is large", () => {
+  const depth = { lowestSellMinor: 43, sellLevels: [43, 1, 44, 1, 46, 8], volume: 706 };
+  assert.equal(experimentalSell(depth).effectiveLowestSellMinor, 46);
+  assert.equal(experimentalSell({ ...depth, medianMinor: 42 }).effectiveLowestSellMinor, 43);
+});
+
+test("two small asks below the median can clear on less than one sale per minute", () => {
+  const price = (volume, support, medianMinor = 46) => experimentalSell({
+    lowestSellMinor: 44, highestBuyMinor: 40, volume, medianMinor,
+    sellLevels: [44, 1, 45, 1, 47, support, 48, 10],
+  }).effectiveLowestSellMinor;
+  assert.equal(price(900, 4), 46);
+  assert.equal(price(820, 4), 44);
+  assert.equal(price(900, 3), 44);
+  assert.equal(price(900, 4, 45), 44);
+});
+
+test("a one-tick ask break needs rising support at the median", () => {
+  const count = (last, medianMinor) => experimentalSell({
+    lowestSellMinor: 61, highestBuyMinor: 58, volume: 10000, medianMinor,
+    sellLevels: [61, 1, 62, 1, 63, 3, 64, last],
+  }).detection.isolation.isolatedLevels.length;
+  assert.equal(count(4, 62), 2);
+  assert.equal(count(2, 62), 0);
+  assert.equal(count(4, 61), 0);
+});
+
+test("a full minute of discounted asks needs a wide recovery toward the median", () => {
+  const count = next => experimentalSell({
+    lowestSellMinor: 72, highestBuyMinor: 67, volume: 4608, medianMinor: 100,
+    sellLevels: [72, 1, 75, 2, next, 2],
+  }).detection.isolation.isolatedLevels.length;
+  assert.equal(count(94), 2);
+  assert.ok(count(89) < 2);
+});
+
+test("two adjacent deep levels can support a narrow ask break in a liquid market", () => {
+  const quote = (quantity, gap) => experimentalSell({
+    lowestSellMinor: 33, highestBuyMinor: 28, volume: 10087, medianMinor: 29,
+    sellLevels: [33, 1, 34, 1, 35, 140, 35 + gap, quantity],
+  });
+  const result = quote(500, 1);
+  assert.equal(result.effectiveLowestSellMinor, 35);
+  assert.equal(result.detection.isolation.isolatedLevels.length, 2);
+  assert.equal(result.detection.bestPriceMinor, 35);
+  assert.equal(quote(139, 1).effectiveLowestSellMinor, 33);
+  assert.equal(quote(500, 4).effectiveLowestSellMinor, 33);
+});
+
+test("slower discounted asks use the in-gap median, preserving the raw sell book", () => {
+  const depth = { lowestSellMinor: 35, highestBuyMinor: 27, volume: 1849, medianMinor: 41,
+    sellLevels: [35, 1, 36, 1, 44, 2, 50, 1, 54, 3] };
+  for (const strategy of ["follow", "conservative"]) {
+    const q = experimentalSell(depth, { strategy });
+    assert.equal(q.effectiveLowestSellMinor, 41);
+    assert.equal(q.detection.isolation.levels[0].priceMinor, 35);
+    assert.equal(q.detection.levels[0].priceMinor, 44);
+    assert.equal(q.finalPriceMinor, strategy === "follow" ? 40 : 41);
+  }
+});
+
+test("a lone ask needs nearby supply when the price gap is small", () => {
+  const d = { lowestSellMinor: 100, medianMinor: 110, volume: 2880, sellLevels: [100, 1, 101, 4, 102, 10] };
+  assert.equal(experimentalSell(d).effectiveLowestSellMinor, 101);
+  assert.equal(experimentalSell({ ...d, volume: 0 }).effectiveLowestSellMinor, 100);
+  assert.equal(experimentalSell({ ...d, sellLevels: [100, 1, 101, 3, 102, 10] }).effectiveLowestSellMinor, 100);
+  assert.equal(experimentalSell({
+    lowestSellMinor: 726, highestBuyMinor: 695, medianMinor: 750, volume: 8000,
+    sellLevels: [726, 1, 741, 1, 748, 32],
+  }).effectiveLowestSellMinor, 726);
+});
+
+test("one-tick undercuts require more backing as daily sales slow down", () => {
+  const price = (volume, support) => experimentalSell({
+    lowestSellMinor: 60, highestBuyMinor: 52, volume, medianMinor: 62,
+    sellLevels: [60, 1, 61, support, 62, 45],
+  }).effectiveLowestSellMinor;
+  assert.equal(price(1440, 4), 61);
+  assert.equal(price(720, 4), 60);
+  assert.equal(price(720, 7), 60);
+  assert.equal(price(720, 8), 61);
+  assert.equal(price(360, 100), 60);
+});
+
+test("a supported single ask at a clear break can be isolated on a slow book", () => {
+  const price = support => experimentalSell({
+    lowestSellMinor: 100, highestBuyMinor: 80, volume: 110, medianMinor: 98,
+    sellLevels: [100, 1, 104, support, 105, 35],
+  }).effectiveLowestSellMinor;
+  assert.equal(price(3), 100);
+  assert.equal(price(4), 104);
+});
+
+test("coarse price steps do not make a persistent queue look like a cheap ask", () => {
+  const effective = (sellLevels, volume, medianMinor, incrementMinor = 1) => experimentalSell({
+    lowestSellMinor: sellLevels[0], sellLevels, volume, medianMinor,
+  }, { incrementMinor }).effectiveLowestSellMinor;
+  assert.equal(effective([16, 1, 17, 2, 18, 92], 356, 18), 16);
+  assert.equal(effective([9, 8, 11, 1329, 12, 10], 330, 10), 9);
+  assert.equal(effective([14, 1, 15, 410, 16, 329], 24149, 15), 15);
+  assert.equal(effective([13, 4, 14, 4, 15, 657, 16, 2197], 23210, 15), 15);
+  assert.equal(effective([1300, 4, 1400, 4, 1500, 657, 1600, 2197], 23210, 1500, 100), 1500);
+});
+
+test("the follow offset does not compound a wide single-ask discount", () => {
+  const depth = { lowestSellMinor: 44, highestBuyMinor: 24, sellLevels: [44, 3, 48, 6, 49, 1, 50, 7, 53, 2],
+    medianMinor: 41, volume: 1828 };
+  assert.equal(experimentalSell(depth).finalPriceMinor, 47);
 });
 
 test("conservative pricing avoids large queues before and at the wall", () => {

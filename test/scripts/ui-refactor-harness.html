@@ -25,7 +25,7 @@
   window.fetch = () => { requests++; throw new Error("Unexpected network request"); };
   try {
     const { state } = await import("../../src/state.js");
-    const { DEFAULT_CONFIG } = await import("../../src/config.js");
+    const { DEFAULT_CONFIG, loadConfig } = await import("../../src/config.js");
     const { setActiveCurrencyContext, createCurrencyContext } = await import("../../src/services/currency.js");
     const { observeEntryBtn } = await import("../../src/ui/entry.js");
     const { renderResults, renderOrderResults, refreshPricingSummaries } = await import("../../src/ui/render.js");
@@ -74,6 +74,29 @@
     const orderRow = document.querySelector("#stch-order-list [data-appid]");
     const rowText = scanRow.textContent;
     const { updateAllActionStates } = await import("../../src/ui/action-state.js");
+    check("experimental pricing is opt-in, persistent and invalidates old relist prices", () => {
+      const toggle = document.getElementById("stch-experimental-pricing");
+      assert(!toggle.checked && !state.cfg.experimentalPricing, "Enabled by default");
+      const group = { key: "switch", suggestedMinor: 83, lowestSellMinor: 91 };
+      state.activeBuyOrderGroups = [group];
+      state.selectedActiveBuyOrderGroups.add(group.key);
+      input(toggle.id, true, "change");
+      assert(loadConfig().experimentalPricing && !state.cfg.automaticPricingEnabled, "Pricing mode changed");
+      assert(group.suggestedMinor === null && group.lowestSellMinor === 91, "Stale relist quote or lost offer");
+      assert(document.getElementById("stch-active-orders-relist").disabled, "Old price still available");
+      state.activeOrderPriceQueryRunning = true;
+      updateAllActionStates();
+      assert(toggle.disabled, "Toggle enabled during a price query");
+      state.activeOrderPriceQueryRunning = false;
+      updateAllActionStates();
+      assert(!toggle.disabled, "Toggle remained disabled");
+      group.suggestedMinor = 81;
+      input(toggle.id, false, "change");
+      assert(!loadConfig().experimentalPricing && group.suggestedMinor === null, "Disable did not persist");
+      state.activeBuyOrderGroups = [];
+      state.selectedActiveBuyOrderGroups.clear();
+      updateAllActionStates();
+    });
     check("sidebar pin state survives hiding and showing the sidebar", () => {
       const sidebar = () => document.getElementById("stch-sidebar");
       input("stch-sidebar-disabled", false, "change");
@@ -682,7 +705,11 @@
     });
     check("restoring defaults preserves blacklist and rebuilds settings", () => {
       state.cfg.blacklist = "999001";
+      input("stch-experimental-pricing", true, "change");
+      const group = { suggestedMinor: 82, key: "reset" };
+      state.activeBuyOrderGroups = [group];
       document.getElementById("stch-settings-reset").click();
+      assert(!loadConfig().experimentalPricing && !group.suggestedMinor, "Reset kept experimental pricing");
       assert(state.cfg.maxBadgePages === DEFAULT_CONFIG.maxBadgePages, "Defaults not restored");
       assert(state.cfg.blacklist === "999001", "Blacklist lost");
       assert(text("stch-settings-action-status") === "已恢复默认设置", "Reset status missing");

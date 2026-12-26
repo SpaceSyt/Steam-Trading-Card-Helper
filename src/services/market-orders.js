@@ -163,7 +163,7 @@ export async function fetchMarketOrderDepth(marketHashName, queue = null, option
   const requestQueue = queue || ownedQueue;
   try {
     const { snapshot, depth } = await fetchMarketListing(requestQueue, marketHashName, {
-      appid, includeHistory: !!options.sell, includeDepth: true, sell: options.sell,
+      appid, includeDepth: true, sell: options.sell,
     });
     if (!depth) {
       if (!options.sell) readBidPrice(snapshot, currencyContext.currencyId);
@@ -175,9 +175,8 @@ export async function fetchMarketOrderDepth(marketHashName, queue = null, option
       );
     }
 
-    if (options.sell && snapshot.historyCurrency === depth.currencyId && snapshot.volume > 0) {
+    if (options.sell && depth.volume) {
       depth.medianMinor = parseCurrencyAmount(snapshot.medianPriceMajor, currencyContext);
-      depth.volume = snapshot.volume;
     }
     const observedAt = Date.now();
     const record = normalizeListingOrderbook({

@@ -76,6 +76,7 @@ test("automatic pricing uses strategy offsets without a second persisted adjustm
 
   assert.deepEqual(getActiveOrderPricingProfile(cfg), {
     automatic: true,
+    experimentalPricing: false,
     priceSource: "aggressive",
     adjustment: 0,
     strategyRule: {
@@ -95,6 +96,9 @@ test("automatic pricing uses strategy offsets without a second persisted adjustm
 
 test("new ordering, sidebar, advanced, and blacklist settings normalize safely", () => {
   const defaults = normalizeConfig({});
+  assert.equal(defaults.experimentalPricing, false);
+  assert.equal(normalizeConfig({ experimentalPricing: "true" }).experimentalPricing, false);
+  assert.equal(normalizeConfig({ experimentalPricing: true }).experimentalPricing, true);
   assert.equal(defaults.minimumPriceFallback, true);
   assert.equal(defaults.sidebarDisabled, false);
   assert.equal(defaults.showAdvancedSettings, false);

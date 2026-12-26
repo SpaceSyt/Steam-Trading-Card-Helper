@@ -1,5 +1,6 @@
 import { fetchCardHistory, isScanQuoteFresh } from "./badge-prices.js";
-import { fetchOrderbook, parseMarketOrderDepth } from "../parsers/market-listing.js";
+import { parseCurrencyAmount } from "./currency.js";
+import { fetchOrderbook, parseMarketOrderDepth, parseRecentPriceHistory } from "../parsers/market-listing.js";
 import { calculateAutomaticBuyPrice, calculateAutomaticSellPrice } from "./order-wall.js";
 import { getBuyerPriceForSellerReceive, getSellerReceiveForBuyerPrice } from "../utils/market-fees.js";
 import { WINTER_SALE_APPID } from "./processing-mode.js";
@@ -17,7 +18,7 @@ export function summarizeHistory(points, event, now = Date.now() / 1000) {
   const end = Math.max(now - 7200, last?.time || 0);
   const periods = event ? [3, 6, 12, 24, 168, 720, 0] : [6, 24, 168, 720, 2160, 4320, 8760, 0];
   const ranges = [];
-  let day = 0, recent = 0, active = 0, activeRecent = 0;
+  let day = 0, medianPriceMajor, recent = 0, active = 0, activeRecent = 0;
   let i = points.length, volume = 0, low, high, lowAt, next = Infinity;
   for (const hours of periods) {
     const short = hours > 0 && hours <= 24;
@@ -40,13 +41,14 @@ export function summarizeHistory(points, event, now = Date.now() / 1000) {
     if (hours === 24) {
       day = volume;
       active = points.length - i;
+      if (day) medianPriceMajor = parseRecentPriceHistory({ prices: points.slice(i) }, now)?.medianPriceMajor;
     }
     ranges.push({ hours, short, volume, low, high, lowAt });
   }
   if (i) return;
   const liquid = (day >= 48 && active >= 8) || (recent >= 60 && activeRecent >= 3);
   const defaultHours = liquid ? (event ? 6 : 24) : 720;
-  return { defaultHours, day, ranges, last: last && Math.round(last.price_median * 100), lastAt: last?.time };
+  return { defaultHours, day, medianPriceMajor, ranges, last: last && Math.round(last.price_median * 100), lastAt: last?.time };
 }
 
 async function readHistory(name, queue, currencyId) {
@@ -57,7 +59,7 @@ async function readHistory(name, queue, currencyId) {
   return summary;
 }
 
-export async function fetchWatchQuote(name, queue, currency, cached) {
+export async function fetchWatchQuote(name, queue, currency, cached, experimentalPricing = false) {
   const reuse = cached?.currencyId === currency.currencyId && isScanQuoteFresh(cached.history.time);
   const [history, book] = await Promise.all([
     reuse ? cached.history : readHistory(name, queue, currency.currencyId),
@@ -70,12 +72,20 @@ export async function fetchWatchQuote(name, queue, currency, cached) {
   const bid = bids?.highestBuyMinor || asks?.highestBuyMinor;
   const ask = asks?.lowestSellMinor || bids?.lowestSellMinor;
   if ((!bids && book.cBuyOrders !== 0) || (!asks && book.cSellOrders !== 0)) return;
-  const buy = bids && calculateAutomaticBuyPrice(bids, { strategy: "aggressive", minimumPriceMinor, incrementMinor });
-  const sell = asks && calculateAutomaticSellPrice({ ...asks, volume: history.day },
-    { strategy: "follow", minimumPriceMinor, incrementMinor });
-  const net = sell && getSellerReceiveForBuyerPrice(sell.finalPriceMinor, currency);
-  const sale = net && Math.max(getBuyerPriceForSellerReceive(net, currency), (bid || 0) + incrementMinor);
-  return { history, bid, ask, effectiveBid: buy?.effectiveHighestBuyMinor,
+  const options = { minimumPriceMinor, incrementMinor, experimentalPricing };
+  const buy = bids && calculateAutomaticBuyPrice({ ...bids, volume: history.day },
+    { ...options, strategy: "aggressive" });
+  const sell = asks && calculateAutomaticSellPrice({ ...asks, volume: history.day,
+    medianMinor: experimentalPricing ? parseCurrencyAmount(history.medianPriceMajor, currency) : null },
+    { ...options, strategy: "follow", feeContext: currency });
+  let net = sell && getSellerReceiveForBuyerPrice(sell.finalPriceMinor, currency);
+  let sale = net && getBuyerPriceForSellerReceive(net, currency);
+  if (experimentalPricing && net && sale < sell.buyGuardMinor) {
+    net += incrementMinor;
+    sale = getBuyerPriceForSellerReceive(net, currency);
+  }
+  if (!experimentalPricing && net) sale = Math.max(sale, (bid || 0) + incrementMinor);
+  return { history, bid, ask, experimentalPricing, effectiveBid: buy?.effectiveHighestBuyMinor,
     effectiveAsk: sell?.effectiveLowestSellMinor, buy: buy?.finalPriceMinor, sale, net,
     time: Date.now(), currencyId: currency.currencyId };
 }

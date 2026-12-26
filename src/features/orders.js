@@ -219,6 +219,7 @@ function describeOrderError(error) {
             });
           automaticQuote = calculateAutomaticBuyPrice(depth, {
             strategy: priceSource,
+            experimentalPricing: pricingProfile.experimentalPricing,
             strategyRule: pricingProfile.strategyRule,
             adjustmentMinor: adjustmentCents,
             minimumPriceMinor: minimumCents,

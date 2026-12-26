@@ -73,6 +73,7 @@
     orderPriceSource: "lowest",
     priceAdjustment: 0,
     automaticPricingEnabled: false,
+    experimentalPricing: false,
     automaticPriceStrategy: "balanced",
     automaticConservativeWallAnchor: "bottom",
     automaticConservativeWallOffset: 0,
@@ -138,6 +139,7 @@
       ? currencyId
       : defaults.currencyId;
     merged.automaticPricingEnabled = merged.automaticPricingEnabled === true;
+    merged.experimentalPricing = merged.experimentalPricing === true;
     if (!MANUAL_PRICE_SOURCES.includes(merged.orderPriceSource)) merged.orderPriceSource = "lowest";
     const sellSource = saved.sellAutomaticPricingEnabled === true
       ? saved.sellAutomaticPriceStrategy : merged.surplusSellPriceSource;
@@ -214,6 +216,7 @@
         : null;
       return {
         automatic: true,
+        experimentalPricing: cfg.experimentalPricing === true,
         priceSource,
         adjustment: 0,
         strategyRule: draftRule

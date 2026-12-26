@@ -96,6 +96,53 @@ test("watching a card fetches the full series and book concurrently and preserve
   assert.equal(await fetchWatchQuote(name, queue, wallet), undefined);
 });
 
+test("watch quotes use daily volume for multi-level bids and keep the raw bid for sell protection", async () => {
+  const depth = { ...book, amtMaxBuyOrder: 88, cBuyOrders: 12, rgCompactBuyOrders: [88, 2, 87, 1, 80, 9],
+    cSellOrders: 1, rgCompactSellOrders: [89, 1] };
+  const history = { ecurrency: 23, prices: [{ time: Math.floor(Date.now() / 1000), price_median: 0.88, purchases: 4320 }] };
+  let reads = 0;
+  const queue = { fetch(url) {
+    reads++;
+    return { status: 200, data: { data: url.includes("QueryPriceHistory") ? history : { success: true, data: depth } } };
+  } };
+  const original = await fetchWatchQuote("730-Test", queue, wallet);
+  const q = await fetchWatchQuote("730-Test", queue, wallet, original, true);
+  const restored = await fetchWatchQuote("730-Test", queue, wallet, q, false);
+  assert.equal(original.effectiveBid, 88);
+  assert.equal(restored.buy, original.buy);
+  assert.equal(restored.history, q.history);
+  assert.equal(reads, 4);
+  assert.deepEqual([q.bid, q.effectiveBid, q.buy, q.sale], [88, 80, 81, 89]);
+});
+
+test("experimental history uses an attainable fee tier above the buy guard", async () => {
+  const depth = { ...book, amtMaxBuyOrder: 170, cBuyOrders: 1, rgCompactBuyOrders: [170, 1],
+    amtMinSellOrder: 172, cSellOrders: 1, rgCompactSellOrders: [172, 1] };
+  const history = { ecurrency: 23, prices: [{ time: Math.floor(Date.now() / 1000), price_median: 1.72, purchases: 300 }] };
+  const q = await fetchWatchQuote("730-Test", { fetch(url) {
+    return { status: 200, data: { data: url.includes("QueryPriceHistory") ? history : { success: true, data: depth } } };
+  } }, wallet, undefined, true);
+  assert.equal(q.sale, 172);
+  assert.equal(q.net, 150);
+});
+test("watch follow quotes use the weighted day median and reuse the same two requests", async () => {
+  const time = Math.floor(Date.now() / 1000);
+  const history = { ecurrency: 23, prices: [
+    { time: time - 36 * 3600, price_median: 0.61, purchases: 7000 },
+    { time: time - 3600, price_median: 1, purchases: 5759 },
+    { time, price_median: 0.84, purchases: 1 },
+  ] };
+  const depth = { ...book, amtMaxBuyOrder: 0, cBuyOrders: 0, rgCompactBuyOrders: [],
+    amtMinSellOrder: 82, cSellOrders: 4, rgCompactSellOrders: [82, 1, 85, 1, 89, 2] };
+  let requests = 0;
+  const q = await fetchWatchQuote("730-Test", { fetch(url) {
+    requests++;
+    return { status: 200, data: { data: url.includes("QueryPriceHistory") ? history : { success: true, data: depth } } };
+  } }, wallet, undefined, true);
+  assert.equal(requests, 2);
+  assert.deepEqual([q.history.day, q.history.medianPriceMajor, q.ask, q.effectiveAsk], [5760, 1, 82, 89]);
+});
+
 test("an empty side stays unpriced, an incomplete book is rejected and expired summaries reload", async () => {
   const calls = [];
   const empty = { ...book, amtMaxBuyOrder: 0, rgCompactBuyOrders: [], cBuyOrders: 0 };

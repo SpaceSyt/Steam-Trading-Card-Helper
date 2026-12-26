@@ -53,6 +53,11 @@ function resetCurrencyBoundState() {
   state.grindGemPrice = null;
 }
 
+function clearOrderSuggestions() {
+  for (const group of state.activeBuyOrderGroups) group.suggestedMinor = null;
+  updateAllActionStates();
+}
+
 function applyConfiguredCurrency(currencyId) {
   const previous = getActiveCurrencyContext();
   if (previous && !previous.isFallback && previous.source !== "unresolved") {
@@ -146,6 +151,7 @@ export function bindSettingsControls(modal, { applySurplusItemMode, rebuildModal
     ["show-scan-sell-set-column","showScanSellSetColumn"],
     ["show-advanced-settings","showAdvancedSettings"],
     ["sidebar-disabled","sidebarDisabled"],
+    ["experimental-pricing","experimentalPricing"],
     ["parallel-order-pricing-concurrency","parallelOrderPricingConcurrency",concurrency],
     ["parallel-other-requests-concurrency","parallelOtherRequestsConcurrency",concurrency],
     ["buy-mode","buyMode"],
@@ -193,6 +199,7 @@ export function bindSettingsControls(modal, { applySurplusItemMode, rebuildModal
     } else if (value === state.cfg[key]) return;
     state.cfg[key] = value;
     saveConfig(state.cfg);
+    if (key === "experimentalPricing") clearOrderSuggestions();
     if (key === "maxBadgePages") {
       const other = changedId === "stch-max-pages" ? "stch-craft-max-pages" : "stch-max-pages";
       document.getElementById(other).value = value;
@@ -403,6 +410,7 @@ export function bindSettingsControls(modal, { applySurplusItemMode, rebuildModal
     );
     state.cfg = { ...DEFAULT_CONFIG, ...preserved };
     saveConfig(state.cfg);
+    clearOrderSuggestions();
     applyConfiguredCurrency(state.cfg.currencyId);
     setSidebarEnabled(!state.cfg.sidebarDisabled);
 
