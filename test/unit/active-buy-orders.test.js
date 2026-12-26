@@ -32,6 +32,24 @@ test("reads exact order IDs, remaining quantities and bid prices in wallet minor
   assert.equal(result.orders[0].orderId, sample.order.buy_orderid);
 });
 
+test("order repricing prefers card borders and only infers card variants on the community market", () => {
+  const variant = (name, tags = [], appid = 753) => {
+    const item = structuredClone(fixture.data.rgItems[0]);
+    Object.assign(item.order, { appid, hash_name: name });
+    item.description = { appid, market_hash_name: name, tags };
+    const data = { eResult: 1, cTotal: 1, rgItems: [item] };
+    return aggregateActiveBuyOrders(parseActiveBuyOrdersResponse({ data }, { currencyContext }).orders)[0].isFoil;
+  };
+  assert.equal(variant("100-Test"), false);
+  assert.equal(variant("100-Test (Foil)"), true);
+  assert.equal(variant("100-Test (Foil Trading Card)"), true);
+  assert.equal(variant("100-Test", [{ category: "cardborder", internal_name: "cardborder_1" }]), true);
+  assert.equal(variant("100-Test (Foil)", [{ category: "cardborder", internal_name: "cardborder_0" }]), false);
+  assert.equal(variant("100-Test", [{ category: "item_class", internal_name: "item_class_3" }]), undefined);
+  assert.equal(variant("100-Test", [], 440), undefined);
+  assert.equal(variant("753-Sack of Gems"), undefined);
+});
+
 test("typical prices require matching order identity, currency and agreement across the group", () => {
   const items = structuredClone(fixture.data.rgItems.slice(0, 2));
   for (const item of items) Object.assign(item, { recent_price: "39", recent_price_currency: 23, market_low: 21 });

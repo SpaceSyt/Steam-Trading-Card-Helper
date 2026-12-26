@@ -119,10 +119,12 @@ function isThinAskPair(levels, settings, minute, { quantity, gap, minGap, spread
   const coarse = tick > first.priceMinor * settings.maxDistanceRatio;
   const share = quantity / (quantity + next.quantity);
   const limit = coarse && share <= thinGroupShare ? minute / 2 : minute / 3;
-  // A one-tick break needs two rising levels of support near the median.
   const rising = !coarse && gap === tick && second.priceMinor <= medianMinor && next.quantity >= quantity;
+  // A regular pair that clears in 15 seconds needs less support beyond a full minute of asks.
+  const fast = settings.isFoil === false && rising && quantity <= minute / 4 && next.quantity >= minute;
   if (quantity <= limit && gap <= minGap && spread <= isolationGapMultiplier * minGap
-    && adjacent && back.quantity >= next.quantity && (rising || next.quantity >= quantityRatioThreshold * minute)) {
+    && adjacent && back.quantity >= (fast ? quantity : next.quantity)
+    && (rising || next.quantity >= quantityRatioThreshold * minute)) {
     return true;
   }
   if (gap < 2 * tick || spread > 2 * gap || gap + spread < minGap) return false;
@@ -154,6 +156,15 @@ function thinPrefix(levels, settings, minute, bidAskGap) {
     const price = inGap ? medianAsk : next.priceMinor;
 
     if (medianAsk) {
+      // On cheap regular cards a single tick can look like a large discount.
+      if (settings.isFoil === false && quantity > minute && tick > levels[0].priceMinor * settings.maxDistanceRatio) {
+        // Keep the adjacent ask when only the first fits one minute of sales.
+        if (i === 2 && levels[0].quantity <= minute && spread === tick && gap >= minGap
+          && next.priceMinor <= medianAsk && next.quantity >= quantity * quantityRatioThreshold) {
+          return { count: 1, price: edge.priceMinor };
+        }
+        continue;
+      }
       const discounted = edge.priceMinor <= medianAsk * 0.9;
       if (i === 2 && isThinAskPair(levels, settings, minute, { quantity, gap, minGap, spread, adjacent, discounted })) {
         return { count: i, price };
@@ -191,6 +202,9 @@ function isIsolatedLevel(settings, minute, levels, gap, bidAskGap, discontinuity
   const coarse = tick > top.priceMinor * settings.maxDistanceRatio;
   // A step can dominate the percentage gap on low-priced items.
   if (settings.sell && coarse && gap <= 2 * tick && q > Math.max(1, 2 * minute)) return false;
+  if (settings.sell && settings.isFoil === true && q > 10 * minute && gap < top.priceMinor * 0.1) return false;
+  if (settings.sell && settings.isFoil === false && q > 5 * minute
+    && q >= settings.quantityRatioThreshold * second.quantity && gap < top.priceMinor * 0.2) return false;
   if (discontinuity && (gap >= top.priceMinor * 0.1 || (settings.sell && gap >= 6 * tick))) return true;
   if (settings.sell) {
     // Avoid following a transient ask a full tick below an already large discount.
@@ -516,8 +530,38 @@ function sellWallReference(detection, depth, rule, tick) {
   return target;
 }
 
+const REGULAR_PRICE_BAND = 2 * DEFAULT_ORDER_WALL_OPTIONS.maxDistanceRatio;
+
+function regularBid(levels, strategy, price, tick, floor, ceiling, hour) {
+  const fiveMinutes = hour / 12;
+  const lowest = Math.max(floor, price - Math.floor(price * REGULAR_PRICE_BAND / tick) * tick);
+  const highest = Math.min(price + 2 * tick, ceiling);
+  let bid = price;
+  let ahead = 0;
+  let allowance;
+  for (let i = 0; i < levels.length; i++) {
+    const { priceMinor, quantity } = levels[i];
+    const above = (Math.floor(priceMinor / tick) + 1) * tick;
+    if (priceMinor < price) {
+      // Stop above the next occupied level. Any strategy can join a queue clearing in 30 seconds.
+      bid = Math.max(lowest, above);
+      allowance ??= Math.max(hour / 120 - ahead - 1,
+        strategy === "aggressive" ? 0 : Math.min(fiveMinutes, ahead / 50));
+      if (bid === lowest || quantity > allowance) break;
+      allowance -= quantity;
+      continue;
+    }
+    // Cross a dominant wall, or a smaller one if at most three minutes of bids remain.
+    const lastAhead = (levels[i + 1]?.priceMinor ?? 0) < price;
+    if (above <= highest && ((lastAhead && ahead <= 3 * hour && quantity >= Math.max(5, hour, 2 * ahead))
+      || (ahead <= hour / 20 && quantity >= Math.max(5, fiveMinutes)))) return above;
+    ahead += quantity;
+  }
+  return bid;
+}
+
 // Include filtered levels when comparing actual queue positions.
-function buyQueuePrice(depth, detection, rule, strategy, target, tick, floor, guard) {
+function buyQueuePrice(depth, detection, rule, strategy, target, tick, floor, guard, isFoil) {
   const defaults = DEFAULT_AUTOMATIC_BUY_PRICE_RULES[strategy];
   const band = DEFAULT_ORDER_WALL_OPTIONS.maxDistanceRatio;
   const hour = depth.volume / 24;
@@ -526,8 +570,14 @@ function buyQueuePrice(depth, detection, rule, strategy, target, tick, floor, gu
     || rule.noWallOffsetMinor !== defaults.noWallOffsetMinor) return target;
   const price = Math.max(floor, Math.min(guard ?? Infinity, Math.round(target / tick) * tick));
   if (price % tick) return target;
+  const levels = detection.isolation.levels;
+  if (isFoil === false) {
+    const ceiling = Math.min(detection.bestPriceMinor, guard ?? Infinity);
+    const bid = regularBid(levels, strategy, price, tick, floor, ceiling, hour);
+    return bid === price ? target : bid;
+  }
   let ahead = 0;
-  for (const { priceMinor, quantity } of detection.isolation.levels) {
+  for (const { priceMinor, quantity } of levels) {
     if (priceMinor < price) {
       // After five minutes of turnover, use the gap without losing a place.
       if (ahead <= hour / 12) break;
@@ -548,7 +598,7 @@ function buyQueuePrice(depth, detection, rule, strategy, target, tick, floor, gu
   return target;
 }
 
-function sellQueuePrice(depth, detection, rule, strategy, target, tick, fees) {
+function sellQueuePrice(depth, detection, rule, strategy, target, tick, { feeContext: fees, isFoil }) {
   const { volume, medianMinor } = depth;
   const { levels, minimumPriceProtected } = detection.isolation;
   const [first, second] = levels;
@@ -559,13 +609,20 @@ function sellQueuePrice(depth, detection, rule, strategy, target, tick, fees) {
     || rule.wallAnchor !== "bottom" || rule.noWallOffsetMinor !== offset || rule.wallOffsetMinor !== offset) return target;
   const listed = price => fees
     ? getBuyerPriceForSellerReceive(getSellerReceiveForBuyerPrice(price, fees), fees) : price;
+  const cap = price => price + Math.floor(price * (isFoil === false ? REGULAR_PRICE_BAND : band) / tick) * tick;
+  const wallSize = Math.max(100, volume / 288);
   if (follow) {
+    // A one-minor-unit offset can round back onto a large queue after filtering.
+    const best = detection.isolation.effectiveLevels[0];
+    if (tick > 1 && typeof isFoil === "boolean" && best.priceMinor === detection.bestPriceMinor
+      && best.priceMinor > first.priceMinor && best.quantity >= wallSize) {
+      return Math.max(first.priceMinor, best.priceMinor - tick);
+    }
     // Wait behind at most one discounted listing, with ten minutes of turnover.
     if (first.quantity !== 1 || volume < 144 || first.priceMinor >= medianMinor
       || target > first.priceMinor || second.priceMinor - first.priceMinor < 2 * tick) return target;
     const price = listed(Math.max(target, (depth.highestBuyMinor || 0) + tick));
-    const cap = price + Math.floor(price * band / tick) * tick;
-    return Math.max(target, Math.min(second.priceMinor - tick, medianMinor, cap));
+    return Math.max(target, Math.min(second.priceMinor - tick, medianMinor, cap(price)));
   }
 
   const price = listed(target);
@@ -573,12 +630,14 @@ function sellQueuePrice(depth, detection, rule, strategy, target, tick, fees) {
   for (const { priceMinor, quantity } of levels) {
     if (priceMinor > price) {
       // Raise the ask within an empty interval, at most to the recent median.
-      const cap = Math.min(priceMinor - tick, medianMinor);
-      if (cap > target && ahead > 0 && ahead <= Math.min(3, volume / 72)) return Math.max(target, listed(cap));
+      if (ahead > 0 && ahead <= volume / 72 && (ahead <= 3 || isFoil === false)) {
+        const limit = Math.min(priceMinor - tick, medianMinor, ahead <= 3 ? Infinity : cap(price));
+        if (limit > target) return Math.max(target, listed(limit));
+      }
       break;
     }
     // Avoid joining a wall of at least 100 listings and five minutes of supply.
-    if (priceMinor === target && target > first.priceMinor && quantity >= Math.max(100, volume / 288)) {
+    if (priceMinor === target && target > first.priceMinor && quantity >= wallSize) {
       return Math.max(first.priceMinor, target - tick);
     }
     ahead += quantity;
@@ -613,6 +672,7 @@ function calculateAutomaticPrice(depth, options, sell) {
       highestBuyMinor,
       ...options.wallOptions,
       experimentalPricing,
+      isFoil: options.isFoil,
       sell,
       bestPriceMinor,
       minimumPriceMinor,
@@ -643,8 +703,8 @@ function calculateAutomaticPrice(depth, options, sell) {
     : (Math.ceil(lowestSellMinor / incrementMinor) - 1) * incrementMinor;
   if (experimentalPricing && !adjustmentMinor) {
     strategyBasePriceMinor = sell
-      ? sellQueuePrice(depth, detection, strategyRule, strategy, strategyBasePriceMinor, incrementMinor, options.feeContext)
-      : buyQueuePrice(depth, detection, strategyRule, strategy, strategyBasePriceMinor, incrementMinor, minimumPriceMinor, sellGuardMinor);
+      ? sellQueuePrice(depth, detection, strategyRule, strategy, strategyBasePriceMinor, incrementMinor, options)
+      : buyQueuePrice(depth, detection, strategyRule, strategy, strategyBasePriceMinor, incrementMinor, minimumPriceMinor, sellGuardMinor, options.isFoil);
   }
   const adjustedPriceMinor = strategyBasePriceMinor + adjustmentMinor;
   let finalPriceMinor = Math.max(minimumPriceMinor, Math.round(adjustedPriceMinor / incrementMinor) * incrementMinor);

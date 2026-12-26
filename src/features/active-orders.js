@@ -510,7 +510,7 @@ export async function querySelectedOrderPrices() {
       });
       if (result?.record) observations.push(result.record);
       if (pricing && result.buyDepth?.currencyId === pricing.currencyId) {
-        group.suggestedMinor = calculateAutomaticBuyPrice(result.buyDepth, pricing)?.finalPriceMinor ?? null;
+        group.suggestedMinor = calculateAutomaticBuyPrice(result.buyDepth, { ...pricing, isFoil: group.isFoil })?.finalPriceMinor ?? null;
         if (group.suggestedMinor) {
           group.quoteCurrencyId = pricing.currencyId;
           quotes++;

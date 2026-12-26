@@ -112,7 +112,7 @@ async function loadPrices(current, limit, targets) {
   await runWithConcurrency(targets, limit, async item => {
     if (current.stopped) return;
     const name = item.marketHashName;
-    const quote = await fetchWatchQuote(name, current, wallet, quotes.get(name), state.cfg.experimentalPricing).catch(() => null);
+    const quote = await fetchWatchQuote(name, current, wallet, quotes.get(name), state.cfg.experimentalPricing, item.category).catch(() => null);
     if (current !== queue) return;
     if (quote) quotes.set(name, quote);
     else {

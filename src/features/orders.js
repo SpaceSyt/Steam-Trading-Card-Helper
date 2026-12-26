@@ -16,6 +16,7 @@ import { getMultibuyQuantity } from "./multibuy.js";
 
 import { getActiveOrderPricingProfile } from "../config.js";
 import { calculateAutomaticBuyPrice } from "../services/order-wall.js";
+import { pricingFoil } from "../utils/badge.js";
 
 import { upsertOrderResult, getCachedOrderResult, saveOrderCache } from "../services/order-cache.js";
 import { renderOrderResults } from "../ui/render.js";
@@ -220,6 +221,7 @@ function describeOrderError(error) {
           automaticQuote = calculateAutomaticBuyPrice(depth, {
             strategy: priceSource,
             experimentalPricing: pricingProfile.experimentalPricing,
+            isFoil: pricingFoil(card.marketHashName, info.isFoil),
             strategyRule: pricingProfile.strategyRule,
             adjustmentMinor: adjustmentCents,
             minimumPriceMinor: minimumCents,

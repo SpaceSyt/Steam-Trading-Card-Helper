@@ -1,10 +1,11 @@
 import { searchMarketItems } from "./badge-prices.js";
+import { FOIL_SUFFIX } from "../utils/badge.js";
 
 const KEY = "stch_market_watchlist";
 export const WATCH_LIMIT = 200;
 
 export function cardKey(name) {
-  return name.replace(/ \(Foil(?: Trading Card)?\)$/, "");
+  return name.replace(FOIL_SUFFIX, "");
 }
 
 export function groupCards(items) {

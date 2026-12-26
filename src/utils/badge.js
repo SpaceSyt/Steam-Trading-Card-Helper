@@ -1,4 +1,13 @@
 import { WINTER_SALE_APPID } from "../services/processing-mode.js";
+import { SIDEBAR_GEM_SACK_HASH } from "../constants.js";
+
+  export const FOIL_SUFFIX = / \(Foil(?: Trading Card)?\)$/;
+
+  // Undefined keeps non-card quotes on the general order-book rules.
+  export function pricingFoil(name, isFoil) {
+    if (typeof isFoil === "boolean") return isFoil;
+    if (/^[1-9]\d*-/.test(name) && name !== SIDEBAR_GEM_SACK_HASH) return FOIL_SUFFIX.test(name);
+  }
 
   export function isFoilBadge(value) {
     return typeof value === "boolean" ? value : !!value?.isFoil;

@@ -68,6 +68,50 @@ test("sell isolation, no-wall offsets, minimum and opposite-book guard apply in 
 
 const experimentalSell = (depth, options) => calculateAutomaticSellPrice(depth, { ...options, experimentalPricing: true });
 
+test("regular ask filtering keeps the second level when only the first can clear quickly", () => {
+  const ref = (sellLevels, volume, medianMinor, isFoil = false) => experimentalSell({
+    sellLevels, lowestSellMinor: sellLevels[0], medianMinor, volume,
+  }, { isFoil }).effectiveLowestSellMinor;
+  assert.equal(ref([23, 1, 24, 1, 28, 78, 29, 90], 2012, 28), 24);
+  assert.equal(ref([23, 1, 24, 1, 28, 78, 29, 90], 2012, 28, true), 28);
+  assert.equal(ref([44, 1, 45, 1, 47, 4, 48, 10], 900, 46), 46);
+  assert.equal(ref([30, 1, 35, 1, 48, 5, 50, 5], 2149, 47), 47);
+  assert.equal(ref([40, 1, 41, 1, 43, 7, 44, 1], 2122, 47), 43);
+  assert.equal(ref([100, 1, 102, 1, 103, 45, 104, 12], 24000, 105), 103);
+  assert.equal(ref([100, 1, 102, 1, 103, 45, 104, 12], 24000, 105, true), 100);
+});
+
+test("slow foil listings and dominant first regular asks are not automatically discarded", () => {
+  const regular = { lowestSellMinor: 36, sellLevels: [36, 4, 40, 1, 41, 30, 42, 19], medianMinor: 40, volume: 806 };
+  const foil = { lowestSellMinor: 173, sellLevels: [173, 2, 189, 4, 190, 3, 191, 25], medianMinor: 185, volume: 175 };
+  assert.equal(experimentalSell(regular, { isFoil: false }).effectiveLowestSellMinor, 36);
+  assert.equal(experimentalSell(foil, { isFoil: true }).effectiveLowestSellMinor, 173);
+  assert.equal(experimentalSell(foil, { isFoil: false }).effectiveLowestSellMinor, 189);
+  for (const depth of [regular, foil]) {
+    assert.deepEqual(calculateAutomaticSellPrice(depth, { isFoil: true }), calculateAutomaticSellPrice(depth));
+  }
+});
+
+test("conservative regular asks can move within the gap without joining another queue", () => {
+  const price = (overrides, isFoil = false) => experimentalSell({
+    lowestSellMinor: 100, sellLevels: [100, 5, 112, 5, 115, 2], volume: 720, medianMinor: 115, ...overrides,
+  }, { isFoil, strategy: "conservative" }).finalPriceMinor;
+  assert.equal(price(), 108);
+  assert.equal(price({ medianMinor: 105 }), 105);
+  assert.equal(price({ volume: 350 }), 100);
+  assert.equal(price({}, true), 100);
+});
+
+test("follow stays ahead of a large queue after filtering on a coarse currency grid", () => {
+  const depth = { lowestSellMinor: 1600, sellLevels: [1600, 2, 1640, 2, 1650, 3432, 1680, 5],
+    volume: 60400, medianMinor: 1660 };
+  for (const strategy of ["follow", "conservative"]) {
+    const quote = experimentalSell(depth, { isFoil: false, incrementMinor: 10, strategy });
+    assert.equal(quote.effectiveLowestSellMinor, 1650);
+    assert.equal(quote.finalPriceMinor, 1640);
+  }
+});
+
 test("a conservative ask stays ahead of a large wall after isolating a low listing", () => {
   const depth = { lowestSellMinor: 28, highestBuyMinor: 21, volume: 14400, medianMinor: 30,
     sellLevels: [28, 1, 29, 22441, 30, 26000] };
@@ -96,10 +140,13 @@ test("switching algorithms reuses the book and rebuilds the sale plan with fees"
   let reads = 0;
   const listing = { async fetch() { reads++; return { status: 200, text: html(data, hash, 753, history) }; } };
   state.cfg.surplusSellPriceSource = "follow";
-  for (const experimentalPricing of [false, true, false]) {
+  state.cfg.surplusIncludeFoil = true;
+  for (const [experimentalPricing, isFoil, expected] of [[false, false, 99], [true, false, 103], [true, true, 102], [false, true, 99]]) {
     state.cfg.experimentalPricing = experimentalPricing;
+    for (const row of state.surplusResults) row.isFoil = isFoil;
+    state.selectedSurplusResults = new Set(state.surplusResults.map(getSurplusResultKey));
     const { plan: [sale] } = await buildSellPlan("card", ui, listing);
-    assert.equal(sale.unitBuyerCents, experimentalPricing ? 102 : 99);
+    assert.equal(sale.unitBuyerCents, expected);
     assert.equal(sale.unitBuyerCents, getBuyerPriceForSellerReceive(sale.sellerReceiveCents, state.currencyContext));
   }
   assert.equal(reads, 1);

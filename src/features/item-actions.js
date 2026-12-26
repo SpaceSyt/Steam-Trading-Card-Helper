@@ -6,6 +6,7 @@ import { roundMarketAmount } from "../services/currency.js";
 import { unsafeWindow } from "../globals.js";
 import { getActiveOrderPricingProfile } from "../config.js";
 import { calculateAutomaticSellPrice } from "../services/order-wall.js";
+import { pricingFoil } from "../utils/badge.js";
 
 import { RequestQueue } from "../request/queue.js";
 
@@ -93,7 +94,9 @@ import {
   }
 
   async function getSellBasePrice(group, profile, queue, ui, index, total, cache, marketRecords) {
-    const key = JSON.stringify([group.marketAppid, group.marketHashName, group.publisherFeeRate]);
+    const isFoil = group.row.category === "card" && Number(group.marketAppid) === 753
+      ? pricingFoil(group.marketHashName, group.row.isFoil) : undefined;
+    const key = JSON.stringify([group.marketAppid, group.marketHashName, group.publisherFeeRate, isFoil]);
     if (cache.has(key)) return cache.get(key);
 
     const request = (async () => {
@@ -107,6 +110,7 @@ import {
         });
         return calculateAutomaticSellPrice(depth, {
           experimentalPricing: profile.experimentalPricing,
+          isFoil,
           feeContext: profile.feeContext,
           strategy: priceSource,
           strategyRule: profile.strategyRule,

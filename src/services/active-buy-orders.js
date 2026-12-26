@@ -1,4 +1,5 @@
-import { getDescriptionImageUrl } from "../parsers/inventory.js";
+import { findDescriptionTag, getDescriptionImageUrl, isFoilCardDescription } from "../parsers/inventory.js";
+import { pricingFoil } from "../utils/badge.js";
 import { getMarketListingUrl } from "../parsers/market-listing.js";
 
 function positiveInteger(value) {
@@ -40,11 +41,15 @@ export function parseActiveBuyOrdersResponse({ data, dataUpdatedAt = Date.now() 
         && (order.bucket_id == null || order.bucket_id === marketHashName)
         && (order.market_bucket_id == null || order.market_bucket_id === description.market_bucket_id)
         && positiveInteger(item.recent_price);
+      const itemClass = findDescriptionTag(description, "item_class")?.internal_name;
+      const isFoil = appid === "753" && (!itemClass || itemClass === "item_class_2")
+        ? pricingFoil(marketHashName, findDescriptionTag(description, "cardborder") ? isFoilCardDescription(description) : undefined)
+        : undefined;
       orders.push({
         ...(typicalMinor && Number.isSafeInteger(dataUpdatedAt) && dataUpdatedAt > 0 && dataUpdatedAt <= Date.now()
           ? { typical: { minor: typicalMinor, currencyId: order.wallet_currency, observedAt: dataUpdatedAt } }
           : {}),
-        orderId, appid, marketHashName, remainingQuantity, unitPriceMinor, frozenMinor,
+        orderId, appid, marketHashName, isFoil, remainingQuantity, unitPriceMinor, frozenMinor,
         displayName: description?.name || marketHashName,
         gameName: description?.tags?.find(tag => tag.category === "Game")?.localized_tag_name || "",
         imageUrl: getDescriptionImageUrl(description),
@@ -66,6 +71,7 @@ export function aggregateActiveBuyOrders(orders) {
         key,
         appid: String(order.appid || ""),
         marketHashName: String(order.marketHashName || ""),
+        isFoil: order.isFoil,
         displayName: order.displayName || order.marketHashName || "未知物品",
         gameName: order.gameName || "",
         imageUrl: order.imageUrl || "",

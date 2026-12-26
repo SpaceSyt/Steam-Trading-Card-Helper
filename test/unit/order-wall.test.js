@@ -184,6 +184,39 @@ test("automatic strategies price from the effective best after removing one isol
 const experimentalBuy = (depth, options) => calculateAutomaticBuyPrice(depth, { ...options, experimentalPricing: true });
 const experimentalSell = (depth, options) => calculateAutomaticSellPrice(depth, { ...options, experimentalPricing: true });
 
+test("regular bids only cross a nearby queue within the effective bid and sell guard", () => {
+  const depth = { highestBuyMinor: 101, lowestSellMinor: 110, volume: 1440, buyLevels: [101, 1, 100, 6, 99, 5] };
+  const price = (options, overrides) => experimentalBuy({ ...depth, ...overrides },
+    { strategy: "balanced", isFoil: false, ...options }).finalPriceMinor;
+  assert.equal(price(), 101);
+  assert.equal(price({ strategy: "conservative" }), 101);
+  assert.equal(price({}, { lowestSellMinor: 101 }), 100);
+  assert.equal(price({}, { volume: 0 }), 100);
+  assert.equal(price({ isFoil: true }), 100);
+  assert.equal(price({ isFoil: undefined }), 100);
+  assert.equal(price({ adjustmentMinor: -1 }), 99);
+  assert.equal(price({ strategyRule: { wallAnchor: "bottom" } }), 100);
+  assert.equal(calculateAutomaticBuyPrice(depth, { isFoil: false }).finalPriceMinor, 100);
+});
+
+test("a lower regular bid respects the queue budget, price band and currency increment", () => {
+  const price = (quantity, volume, tick = 1) => experimentalBuy({
+    highestBuyMinor: 101 * tick, volume, buyLevels: [101 * tick, 120, 99 * tick, quantity, 91 * tick, 20],
+  }, { isFoil: false, incrementMinor: tick }).finalPriceMinor;
+  assert.equal(price(2, 1440), 92);
+  // The default one-unit offset rounds back to 1010 before the eight-tick cap.
+  assert.equal(price(2, 1440, 10), 930);
+  assert.equal(price(3, 1440), 100);
+  assert.equal(price(2, 570), 100);
+
+  const fast = (volume, isFoil) => experimentalBuy({
+    highestBuyMinor: 101, volume, buyLevels: [101, 1, 99, 50, 95, 20],
+  }, { strategy: "aggressive", isFoil }).finalPriceMinor;
+  assert.equal(fast(5760, false), 100);
+  assert.equal(fast(5759, false), 102);
+  assert.equal(fast(5760, true), 102);
+});
+
 test("experimental bids spend a tick to pass a dominant queue or pay less at the same rank", () => {
   const depth = {
     highestBuyMinor: 101, lowestSellMinor: 118, volume: 1440,

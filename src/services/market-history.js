@@ -4,6 +4,7 @@ import { fetchOrderbook, parseMarketOrderDepth, parseRecentPriceHistory } from "
 import { calculateAutomaticBuyPrice, calculateAutomaticSellPrice } from "./order-wall.js";
 import { getBuyerPriceForSellerReceive, getSellerReceiveForBuyerPrice } from "../utils/market-fees.js";
 import { WINTER_SALE_APPID } from "./processing-mode.js";
+import { pricingFoil } from "../utils/badge.js";
 
 export const WINTER_MARKET_END = Date.parse("2027-02-03T18:00:00Z");
 
@@ -59,7 +60,7 @@ async function readHistory(name, queue, currencyId) {
   return summary;
 }
 
-export async function fetchWatchQuote(name, queue, currency, cached, experimentalPricing = false) {
+export async function fetchWatchQuote(name, queue, currency, cached, experimentalPricing = false, category = "card") {
   const reuse = cached?.currencyId === currency.currencyId && isScanQuoteFresh(cached.history.time);
   const [history, book] = await Promise.all([
     reuse ? cached.history : readHistory(name, queue, currency.currencyId),
@@ -72,7 +73,8 @@ export async function fetchWatchQuote(name, queue, currency, cached, experimenta
   const bid = bids?.highestBuyMinor || asks?.highestBuyMinor;
   const ask = asks?.lowestSellMinor || bids?.lowestSellMinor;
   if ((!bids && book.cBuyOrders !== 0) || (!asks && book.cSellOrders !== 0)) return;
-  const options = { minimumPriceMinor, incrementMinor, experimentalPricing };
+  const isFoil = category === "card" ? pricingFoil(name) : undefined;
+  const options = { minimumPriceMinor, incrementMinor, experimentalPricing, isFoil };
   const buy = bids && calculateAutomaticBuyPrice({ ...bids, volume: history.day },
     { ...options, strategy: "aggressive" });
   const sell = asks && calculateAutomaticSellPrice({ ...asks, volume: history.day,
