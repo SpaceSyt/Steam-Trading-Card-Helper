@@ -524,7 +524,9 @@
     check("select all includes offscreen backgrounds and emoticons", () => {
       document.getElementById("stch-surplus-select-all-btn").click();
       assert(state.selectedGrindResults.size === 500 && decor.lastElementChild.classList.contains("selected"), "Partial selection");
-      assert(!decor.lastElementChild.querySelector(".stch-inv-gems"), "Offscreen decorations fully rendered");
+      assert(decor.lastElementChild.classList.contains("stch-inv-pending"), "Offscreen decorations fully rendered");
+      assert(decor.lastElementChild.classList.contains("stch-inv-wide")
+        && !decor.firstElementChild.classList.contains("stch-inv-wide"), "Incorrect slot size before loading");
     });
     Object.assign(lastItem, { processed: true, processedQuantity: 1, quantity: 0, marketableCount: 0 });
     renderGrindResults(lastItem);
@@ -532,9 +534,32 @@
     for (let i = 0; i < 30 && !decor.lastElementChild.title; i++) await new Promise(requestAnimationFrame);
     check("deferred decorations render the latest quantity and selection", () => {
       const last = decor.lastElementChild;
+      assert(last.classList.contains("stch-inv-wide"), "Background lost its second slot");
       assert(last.title.includes("已处理 1") && last.getAttribute("aria-disabled") === "true", "Stale offscreen quantity");
       assert(!last.classList.contains("selected") && last.previousElementSibling.classList.contains("selected")
         && state.selectedGrindResults.size === 499, "Selection changed on scroll");
+    });
+    check("gem values stay in the item tooltip", () => {
+      const tile = decor.lastElementChild.previousElementSibling;
+      assert(tile.title.includes("20 宝石/件") && !tile.textContent.includes("宝石"), "Unexpected gem display");
+    });
+    check("favorites reuse inventory slots and keep offscreen selections", () => {
+      document.getElementById("stch-surplus-collect-btn").click();
+      document.querySelector('.stch-tab[data-tab="collection"]').click();
+      const favorites = document.getElementById("stch-collection-list");
+      const first = favorites.firstElementChild;
+      assert(favorites.childElementCount === 499 && decor.childElementCount === 1, "Favorite protection failed");
+      assert(!first.classList.contains("stch-inv-wide") && favorites.children[1].classList.contains("stch-inv-wide"), "Wrong favorite sizes");
+      const select = document.getElementById("stch-collection-select-all");
+      select.click();
+      assert(state.selectedItemCollection.size === 499 && favorites.lastElementChild.classList.contains("selected"), "Missing selection");
+      select.click();
+      assert(favorites.firstElementChild === first && !first.classList.contains("selected"), "Rebuilt favorites");
+      select.click();
+      document.getElementById("stch-collection-remove").click();
+      assert(!state.itemCollectionItems.length && !state.selectedItemCollection.size, "Favorites not cleared");
+      assert(favorites.querySelector(".stch-inventory-empty") && decor.childElementCount === 500, "Items not restored");
+      document.querySelector('.stch-tab[data-tab="surplus"]').click();
     });
     state.cfg.surplusItemMode = oldMode;
     state.grindResults = [];

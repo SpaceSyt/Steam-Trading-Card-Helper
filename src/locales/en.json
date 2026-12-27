@@ -357,7 +357,6 @@
   "{{0}} 宝石/件，共 {{1}} 宝石": "{{0}} gems/item, {{1}} gems total",
   "市场 {{0}}{{1}}": "Market {{0}}{{1}}",
   "分解临界 {{0}}": "Gem break-even {{0}}",
-  "{{0}} 宝石/件": "{{0}} gems/item",
   "查询宝石袋价格": "Fetching the sack-of-gems price",
   "查不到宝石袋价格，本次检测无法比较出售和分解收益": "Sack of Gems price unavailable. Can’t compare selling with gem conversion.",
   "已停止扫描": "Scan stopped",

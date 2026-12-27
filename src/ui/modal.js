@@ -431,7 +431,7 @@ import {
               <span class="stch-summary-text stch-processing-summary" id="stch-grind-summary"></span>
             </div>
             <div class="stch-status-text" id="stch-surplus-status"></div>
-            <div class="stch-game-list stch-surplus-list stch-inventory-grid" id="stch-processing-list">
+            <div class="stch-game-list stch-inventory-grid" id="stch-processing-list">
               <div class="stch-processing-results" id="stch-surplus-list"></div>
               <div class="stch-processing-results" id="stch-grind-list"></div>
               <div class="stch-inventory-empty" id="stch-processing-empty">尚未检测到物品</div>
@@ -447,7 +447,7 @@ import {
             <button type="button" class="stch-btn alt stch-btn-danger" disabled id="stch-collection-remove">移除</button>
           </div>
           <div class="stch-status-text" id="stch-collection-status" style="display:none"></div>
-          <div class="stch-game-list stch-collection-list" id="stch-collection-list"></div>
+          <div class="stch-game-list stch-inventory-grid" id="stch-collection-list"></div>
         </div>
         <div class="stch-tab-content ${activeClass("settings")} ${state.cfg.showAdvancedSettings ? "stch-show-advanced" : ""}" id="stch-tab-settings">
           <div class="stch-settings-layout">

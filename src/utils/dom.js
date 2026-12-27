@@ -4,6 +4,11 @@ import { pruneSelection, setItemsSelected } from "./selection.js";
   const pendingTiles = new WeakMap();
   let tileObserver;
 
+  function cacheInventoryTile(item, tile) {
+    if (item.category === "background") tile.classList.add("stch-inv-wide");
+    inventoryTiles.set(item, tile);
+  }
+
   export function getInventoryTile(item) {
     const tile = inventoryTiles.get(item);
     return pendingTiles.has(tile) ? null : tile;
@@ -21,7 +26,7 @@ import { pruneSelection, setItemsSelected } from "./selection.js";
         const tile = pending.createTile(pending.item, target.dataset.key);
         if (pending.item.processed) tile.setAttribute("aria-disabled", "true");
         tile.classList.toggle("selected", target.classList.contains("selected"));
-        inventoryTiles.set(pending.item, tile);
+        cacheInventoryTile(pending.item, tile);
         target.replaceWith(tile);
       }
     }, { scrollMargin: "400px" });
@@ -47,7 +52,7 @@ import { pruneSelection, setItemsSelected } from "./selection.js";
       if (!tile) {
         const existing = item === changed ? previous : null;
         tile = defer && !existing ? deferTile(item, key, createTile) : createTile(item, key, existing);
-        inventoryTiles.set(item, tile);
+        cacheInventoryTile(item, tile);
       }
       if (item.processed && !tile.hasAttribute("aria-disabled")) tile.setAttribute("aria-disabled", "true");
       if (!tile.parentNode && pendingTiles.has(tile)) tileObserver.observe(tile);
@@ -149,13 +154,12 @@ import { pruneSelection, setItemsSelected } from "./selection.js";
     title,
     imageUrl,
     label,
-    className = "",
     volumeZero = false,
     nameColor = "",
     backgroundColor = "",
   }) {
     const tile = document.createElement("div");
-    tile.className = `stch-inv-tile${className ? ` ${className}` : ""}`;
+    tile.className = "stch-inv-tile";
     tile.dataset.key = key;
     tile.classList.toggle("selected", selected);
     tile.classList.toggle("stch-volume-zero", volumeZero);
