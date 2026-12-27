@@ -402,6 +402,7 @@ import {
                 <option value="background" ${state.cfg.surplusItemMode === "background" ? "selected" : ""}>背景</option>
                 <option value="emoticon" ${state.cfg.surplusItemMode === "emoticon" ? "selected" : ""}>表情</option>
                 <option value="event" ${state.cfg.surplusItemMode === "event" ? "selected" : ""}>活动物品</option>
+                <option value="booster" ${state.cfg.surplusItemMode === "booster" ? "selected" : ""}>补充包</option>
               </select>
             </label>
             <label class="stch-community-only">
@@ -579,7 +580,9 @@ import {
     }
     const applySurplusItemMode = () => {
       appSelect.title = state.processingApp?.name || "";
-      document.getElementById("stch-tab-surplus").classList.toggle("stch-market-items", !!state.processingApp);
+      const panel = document.getElementById("stch-tab-surplus");
+      panel.classList.toggle("stch-market-items", !!state.processingApp);
+      panel.classList.toggle("stch-boosters", getProcessingMode() === "booster");
       renderSurplusResults();
       renderGrindResults();
       updateSurplusActionState();
@@ -669,7 +672,7 @@ import {
     let processingBatchStopped = false;
     bindTask("stch-surplus-scan-btn", async () => {
       const mode = getProcessingMode();
-      if (mode === "market") return startGrindScan();
+      if (mode === "market" || mode === "booster") return startGrindScan();
       processingBatchStopped = false;
       const cards = processingModeIncludesCards(mode);
       const decorations = processingModeIncludesDecorations(mode);

@@ -1,5 +1,5 @@
 export const WINTER_SALE_APPID = "5612210";
-const PROCESSING_MODES = new Set(["all", "card", "decoration", "background", "emoticon", "event"]);
+const PROCESSING_MODES = new Set(["all", "card", "decoration", "background", "emoticon", "event", "booster"]);
 
 export function normalizeProcessingMode(value) {
   return PROCESSING_MODES.has(value) ? value : "card";
