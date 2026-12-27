@@ -163,4 +163,5 @@ export function updateAllActionStates() {
   disable("sidebar-refresh", isPriceOverviewGroupBusy());
   disable("settings-reset", isSharedActionBusy() || state.sidebarPriceRefreshing);
   disable("experimental-pricing", isSharedActionBusy());
+  disable("pricing-bias", !state.cfg.experimentalPricing || isSharedActionBusy());
 }

@@ -221,6 +221,7 @@ function describeOrderError(error) {
           automaticQuote = calculateAutomaticBuyPrice(depth, {
             strategy: priceSource,
             experimentalPricing: pricingProfile.experimentalPricing,
+            pricingBias: pricingProfile.pricingBias,
             isFoil: pricingFoil(card.marketHashName, info.isFoil),
             strategyRule: pricingProfile.strategyRule,
             adjustmentMinor: adjustmentCents,

@@ -116,7 +116,7 @@ test("watch quotes use daily volume for multi-level bids and keep the raw bid fo
 });
 
 test("watch quotes reserve the fast regular bid rule for regular cards", async () => {
-  const depth = { ...book, amtMaxBuyOrder: 101, rgCompactBuyOrders: [101, 1, 99, 50, 95, 20], cBuyOrders: 71,
+  const depth = { ...book, amtMaxBuyOrder: 101, rgCompactBuyOrders: [101, 1, 99, 2, 98, 20], cBuyOrders: 23,
     amtMinSellOrder: 120, rgCompactSellOrders: [120, 5], cSellOrders: 5 };
   const history = { ecurrency: 23, prices: [{ time: Math.floor(Date.now() / 1000), price_median: 1.1, purchases: 5760 }] };
   const queue = { fetch(url) {
@@ -126,6 +126,10 @@ test("watch quotes reserve the fast regular bid rule for regular cards", async (
   assert.equal(await buy("730-Test", "card"), 100);
   assert.equal(await buy("730-Test (Foil)", "card"), 102);
   assert.equal(await buy("730-Test", "background"), 102);
+  const fast = await fetchWatchQuote("730-Test", queue, wallet, undefined, true, "card", 2);
+  const save = await fetchWatchQuote("730-Test", queue, wallet, fast, true, "card", -2);
+  assert.equal(save.history, fast.history);
+  assert.deepEqual([fast.pricingBias, fast.buy, save.pricingBias, save.buy], [2, 102, -2, 98]);
 });
 
 test("experimental history uses an attainable fee tier above the buy guard", async () => {

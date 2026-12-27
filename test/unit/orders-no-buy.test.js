@@ -174,6 +174,25 @@ test("automatic ordering reports the original bid and prices from the supported 
   assert.equal(order.unitPriceCents, 541);
 });
 
+test("automatic orders apply the selected preference to a cached book without changing the reference", async () => {
+  const previous = state.cfg;
+  state.cfg = { ...previous, experimentalPricing: true, automaticPricingEnabled: true, automaticPriceStrategy: "balanced",
+    buyMode: "buy1", parallelOrderPricingEnabled: false };
+  const depth = { highestBuyMinor: 100, lowestSellMinor: 110, volume: 1440, currencyId: 23,
+    buyLevels: [100, 1000, 99, 17, 98, 10, 97, 50] };
+  state.marketOrderDepths.set(getCurrencyMarketKey(MARKET_HASH_NAME), { depth, fetchedAt: Date.now() });
+  try {
+    for (const [pricingBias, expected] of [[-2, 98], [2, 101], [0, 99]]) {
+      state.cfg.pricingBias = pricingBias;
+      const { plan: [order] } = await buildBuyOrderPlan(selected, new Map(), makeUi());
+      assert.equal(order.effectiveHighestBuyCents, 100);
+      assert.equal(order.unitPriceCents, expected);
+    }
+  } finally {
+    state.cfg = previous;
+  }
+});
+
 test("automatic ordering keeps the unadjusted reference separate from a temporary no-wall offset", async () => {
   setActiveCurrencyContext(getCurrencyContextById(23));
   Object.assign(state.cfg, {

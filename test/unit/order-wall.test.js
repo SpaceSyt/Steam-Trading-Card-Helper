@@ -210,11 +210,38 @@ test("a lower regular bid respects the queue budget, price band and currency inc
   assert.equal(price(2, 570), 100);
 
   const fast = (volume, isFoil) => experimentalBuy({
-    highestBuyMinor: 101, volume, buyLevels: [101, 1, 99, 50, 95, 20],
+    highestBuyMinor: 101, volume, buyLevels: [101, 1, 99, 2, 98, 20],
   }, { strategy: "aggressive", isFoil }).finalPriceMinor;
   assert.equal(fast(5760, false), 100);
   assert.equal(fast(5759, false), 102);
   assert.equal(fast(5760, true), 102);
+});
+
+test("foil bids use local support to distinguish lone bids and short pairs", () => {
+  const ref = (buyLevels, volume, isFoil = true) => experimentalBuy({
+    highestBuyMinor: 700, lowestSellMinor: 720, buyLevels, volume,
+  }, { isFoil }).effectiveHighestBuyMinor;
+  const one = [700, 1, 696, 3, 694, 20, 690, 20];
+  const two = [700, 1, 698, 1, 620, 5, 615, 5];
+  assert.equal(ref(one, 600), 696);
+  assert.equal(ref(two, 240), 620);
+  assert.equal(ref(two, 180), 700);
+  assert.equal(ref(one, 600, false), 700);
+  assert.equal(ref(two, 240, false), 700);
+  assert.equal(ref([700, 1, 698, 1, 620, 2, 615, 2], 240), 700);
+});
+
+test("pricing preference buys priority only at occupied prices, with bounded extra queue for savings", () => {
+  const depth = { highestBuyMinor: 100, lowestSellMinor: 110, volume: 1440, buyLevels: [100, 1000, 99, 17, 98, 10, 97, 50] };
+  const prices = (changes, options) => [-2, -1, 0, 1, 2].map(pricingBias => experimentalBuy(
+    { ...depth, ...changes }, { isFoil: false, pricingBias, ...options }).finalPriceMinor);
+  assert.deepEqual(prices(), [98, 99, 99, 100, 101]);
+  assert.deepEqual(prices({ lowestSellMinor: 101 }), [98, 99, 99, 100, 100]);
+  for (const options of [{ adjustmentMinor: 1 }, { strategyRule: { noWallOffsetMinor: -3 } }, { isFoil: undefined }]) {
+    assert.equal(new Set(prices({}, options)).size, 1);
+  }
+  for (const volume of [0, undefined]) assert.equal(new Set(prices({ volume })).size, 1);
+  assert.equal(calculateAutomaticBuyPrice(depth, { isFoil: false, pricingBias: 2 }).finalPriceMinor, 99);
 });
 
 test("experimental bids spend a tick to pass a dominant queue or pay less at the same rank", () => {

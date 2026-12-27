@@ -68,6 +68,21 @@ test("sell isolation, no-wall offsets, minimum and opposite-book guard apply in 
 
 const experimentalSell = (depth, options) => calculateAutomaticSellPrice(depth, { ...options, experimentalPricing: true });
 
+test("foil asks need local support or a distinct gap, with stronger backing near the bid", () => {
+  const ref = (sellLevels, volume, highestBuyMinor, isFoil = true) => experimentalSell({
+    lowestSellMinor: 700, sellLevels, volume, highestBuyMinor, medianMinor: 710,
+  }, { isFoil }).effectiveLowestSellMinor;
+  const one = [700, 1, 704, 1, 706, 3, 708, 2];
+  const two = [700, 1, 701, 1, 709, 1, 710, 1];
+  assert.equal(ref(one, 360, 690), 704);
+  assert.equal(ref(two, 360, 655), 709);
+  assert.equal(ref(one, 360, 690, false), 700);
+  assert.equal(ref(two, 360, 655, false), 700);
+  assert.equal(ref(two, 287, 655), 700);
+  assert.equal(ref(two, 360, 699), 700);
+  assert.equal(ref([700, 1, 701, 1, 709, 8, 710, 1], 360, 699), 709);
+});
+
 test("regular ask filtering keeps the second level when only the first can clear quickly", () => {
   const ref = (sellLevels, volume, medianMinor, isFoil = false) => experimentalSell({
     sellLevels, lowestSellMinor: sellLevels[0], medianMinor, volume,
@@ -150,6 +165,25 @@ test("switching algorithms reuses the book and rebuilds the sale plan with fees"
     assert.equal(sale.unitBuyerCents, getBuyerPriceForSellerReceive(sale.sellerReceiveCents, state.currencyContext));
   }
   assert.equal(reads, 1);
+});
+
+test("sale preferences use attainable fee tiers and reuse the same listing response", async () => {
+  const data = book({ cSellOrders: 35, rgCompactSellOrders: [100, 13, 102, 7, 105, 15] });
+  const history = { ecurrency: 23, prices: [{ time: Math.floor(Date.now() / 1000), purchases: 1440, price_median: 0.99 }] };
+  let reads = 0;
+  const listing = { async fetch() { reads++; return { status: 200, text: html(data, hash, 753, history) }; } };
+  Object.assign(state.cfg, { experimentalPricing: true, surplusSellPriceSource: "conservative" });
+  const received = [];
+  for (const pricingBias of [-2, -1, 0, 1, 2]) {
+    state.cfg.pricingBias = pricingBias;
+    const { plan: [sale] } = await buildSellPlan("card", ui, listing);
+    assert.equal(sale.unitBuyerCents, getBuyerPriceForSellerReceive(sale.sellerReceiveCents, state.currencyContext));
+    assert.ok(sale.unitBuyerCents > data.amtMaxBuyOrder);
+    received.push(sale.sellerReceiveCents);
+  }
+  assert.equal(reads, 1);
+  assert.deepEqual(received, [...received].sort((a, b) => b - a));
+  assert.ok(received[0] > received[2] && received[2] > received[4]);
 });
 
 test("a fee gap below the first ask is not a position behind it", async () => {

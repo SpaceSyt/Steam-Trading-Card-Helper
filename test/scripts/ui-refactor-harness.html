@@ -76,6 +76,9 @@
     const { updateAllActionStates } = await import("../../src/ui/action-state.js");
     check("experimental pricing is opt-in, persistent and invalidates old relist prices", () => {
       const toggle = document.getElementById("stch-experimental-pricing");
+      const slider = document.getElementById("stch-pricing-bias");
+      const panel = document.getElementById("stch-bias-panel");
+      assert(panel.hidden && slider.disabled && slider.value === "0", "Preference enabled by default");
       assert(!toggle.checked && !state.cfg.experimentalPricing, "Enabled by default");
       const group = { key: "switch", suggestedMinor: 83, lowestSellMinor: 91 };
       state.activeBuyOrderGroups = [group];
@@ -84,14 +87,27 @@
       assert(loadConfig().experimentalPricing && !state.cfg.automaticPricingEnabled, "Pricing mode changed");
       assert(group.suggestedMinor === null && group.lowestSellMinor === 91, "Stale relist quote or lost offer");
       assert(document.getElementById("stch-active-orders-relist").disabled, "Old price still available");
+      assert(!panel.hidden && !slider.disabled, "Pricing preference unavailable");
+      const estimates = new Set();
+      for (const bias of [-2, -1, 0, 1, 2]) {
+        group.suggestedMinor = 85;
+        input(slider.id, bias);
+        assert(state.cfg.pricingBias === bias && loadConfig().pricingBias === bias, "Preference did not persist");
+        assert(group.suggestedMinor === null && group.lowestSellMinor === 91, "Preference kept stale quote");
+        const output = text("stch-bias-estimates");
+        assert(output.includes("%") && !/NaN|undefined/.test(output), "Invalid estimate");
+        estimates.add(output);
+      }
+      assert(estimates.size === 5 && slider.getAttribute("aria-valuetext") === "速度优先", "Missing live estimates");
       state.activeOrderPriceQueryRunning = true;
       updateAllActionStates();
-      assert(toggle.disabled, "Toggle enabled during a price query");
+      assert(toggle.disabled && slider.disabled, "Pricing changed during a price query");
       state.activeOrderPriceQueryRunning = false;
       updateAllActionStates();
       assert(!toggle.disabled, "Toggle remained disabled");
       group.suggestedMinor = 81;
       input(toggle.id, false, "change");
+      assert(slider.disabled && panel.hidden && loadConfig().pricingBias === 2, "Disabled preference lost");
       assert(!loadConfig().experimentalPricing && group.suggestedMinor === null, "Disable did not persist");
       state.activeBuyOrderGroups = [];
       state.selectedActiveBuyOrderGroups.clear();
@@ -710,6 +726,7 @@
       state.activeBuyOrderGroups = [group];
       document.getElementById("stch-settings-reset").click();
       assert(!loadConfig().experimentalPricing && !group.suggestedMinor, "Reset kept experimental pricing");
+      assert(loadConfig().pricingBias === 0 && document.getElementById("stch-bias-panel").hidden, "Reset kept pricing preference");
       assert(state.cfg.maxBadgePages === DEFAULT_CONFIG.maxBadgePages, "Defaults not restored");
       assert(state.cfg.blacklist === "999001", "Blacklist lost");
       assert(text("stch-settings-action-status") === "已恢复默认设置", "Reset status missing");

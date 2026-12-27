@@ -259,6 +259,29 @@
     #stch-tab-settings:not(.stch-show-advanced) .stch-advanced-setting {
       display: none !important;
     }
+    #stch-bias-panel {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px 24px;
+      padding: 12px;
+      background: var(--stch-field);
+      border-radius: 4px;
+    }
+    .stch-bias-control { flex: 1 1 200px; min-width: 0; }
+    .stch-bias-control label { display: flex; justify-content: space-between; color: var(--stch-label); }
+    #stch-bias-label { color: var(--stch-focus); }
+    #stch-pricing-bias { width: 100%; margin: 4px 0 0; accent-color: var(--stch-focus); cursor: pointer; }
+    #stch-bias-estimates {
+      display: grid;
+      flex: 0 1 27em;
+      gap: 6px 14px;
+      grid-template-columns: repeat(3, auto);
+      color: var(--stch-ink);
+      font-variant-numeric: tabular-nums;
+    }
+    #stch-bias-estimates span { text-align: right; }
+    #stch-bias-note { flex-basis: 100%; }
     .stch-auto-strategy-settings {
       display: grid;
       gap: 7px;

@@ -60,7 +60,7 @@ async function readHistory(name, queue, currencyId) {
   return summary;
 }
 
-export async function fetchWatchQuote(name, queue, currency, cached, experimentalPricing = false, category = "card") {
+export async function fetchWatchQuote(name, queue, currency, cached, experimentalPricing = false, category = "card", pricingBias = 0) {
   const reuse = cached?.currencyId === currency.currencyId && isScanQuoteFresh(cached.history.time);
   const [history, book] = await Promise.all([
     reuse ? cached.history : readHistory(name, queue, currency.currencyId),
@@ -74,7 +74,7 @@ export async function fetchWatchQuote(name, queue, currency, cached, experimenta
   const ask = asks?.lowestSellMinor || bids?.lowestSellMinor;
   if ((!bids && book.cBuyOrders !== 0) || (!asks && book.cSellOrders !== 0)) return;
   const isFoil = category === "card" ? pricingFoil(name) : undefined;
-  const options = { minimumPriceMinor, incrementMinor, experimentalPricing, isFoil };
+  const options = { minimumPriceMinor, incrementMinor, experimentalPricing, isFoil, pricingBias };
   const buy = bids && calculateAutomaticBuyPrice({ ...bids, volume: history.day },
     { ...options, strategy: "aggressive" });
   const sell = asks && calculateAutomaticSellPrice({ ...asks, volume: history.day,
@@ -87,7 +87,7 @@ export async function fetchWatchQuote(name, queue, currency, cached, experimenta
     sale = getBuyerPriceForSellerReceive(net, currency);
   }
   if (!experimentalPricing && net) sale = Math.max(sale, (bid || 0) + incrementMinor);
-  return { history, bid, ask, experimentalPricing, effectiveBid: buy?.effectiveHighestBuyMinor,
+  return { history, bid, ask, experimentalPricing, pricingBias, effectiveBid: buy?.effectiveHighestBuyMinor,
     effectiveAsk: sell?.effectiveLowestSellMinor, buy: buy?.finalPriceMinor, sale, net,
     time: Date.now(), currencyId: currency.currencyId };
 }

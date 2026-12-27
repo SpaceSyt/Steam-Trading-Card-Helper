@@ -103,7 +103,8 @@ function commit(next) {
 function quoteFor(item) {
   const quote = quotes.get(item.marketHashName);
   return quote?.currencyId === state.currencyContext?.currencyId
-    && quote?.experimentalPricing === state.cfg.experimentalPricing ? quote : null;
+    && quote?.experimentalPricing === state.cfg.experimentalPricing
+    && (!state.cfg.experimentalPricing || quote.pricingBias === state.cfg.pricingBias) ? quote : null;
 }
 
 async function loadPrices(current, limit, targets) {
@@ -112,7 +113,8 @@ async function loadPrices(current, limit, targets) {
   await runWithConcurrency(targets, limit, async item => {
     if (current.stopped) return;
     const name = item.marketHashName;
-    const quote = await fetchWatchQuote(name, current, wallet, quotes.get(name), state.cfg.experimentalPricing, item.category).catch(() => null);
+    const quote = await fetchWatchQuote(name, current, wallet, quotes.get(name),
+      state.cfg.experimentalPricing, item.category, state.cfg.pricingBias).catch(() => null);
     if (current !== queue) return;
     if (quote) quotes.set(name, quote);
     else {

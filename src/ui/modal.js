@@ -477,6 +477,18 @@ import {
             </label>
             <label><input id="stch-experimental-pricing" type="checkbox" ${state.cfg.experimentalPricing ? "checked" : ""}> 实验性买卖定价</label>
           </div>
+          <div id="stch-bias-panel" hidden>
+            <div class="stch-bias-control">
+              <label for="stch-pricing-bias"><span>收益</span><strong id="stch-bias-label"></strong><span>速度</span></label>
+              <input id="stch-pricing-bias" type="range" min="-2" max="2" step="1" value="${state.cfg.pricingBias}"
+                list="stch-bias-steps" aria-label="定价倾向" aria-describedby="stch-bias-estimates stch-bias-note">
+              <datalist id="stch-bias-steps"><option value="-2"></option><option value="-1"></option><option value="0"></option><option value="1"></option><option value="2"></option></datalist>
+            </div>
+            <output id="stch-bias-estimates" for="stch-pricing-bias"></output>
+            <div id="stch-bias-note" class="stch-settings-hint" title="速度按平均等待时间的倒数估算，每张最多计入 60 分钟。">
+              智能定价使用默认参数时生效 · 100 种卡人民币回测 · 相对均衡档
+            </div>
+          </div>
           <div class="stch-settings-section-title stch-advanced-setting">购买价格</div>
           <div class="stch-auto-strategy-settings stch-advanced-setting">
             ${automaticStrategySettingsHtml()}

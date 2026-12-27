@@ -110,6 +110,7 @@ import {
         });
         return calculateAutomaticSellPrice(depth, {
           experimentalPricing: profile.experimentalPricing,
+          pricingBias: profile.pricingBias,
           isFoil,
           feeContext: profile.feeContext,
           strategy: priceSource,

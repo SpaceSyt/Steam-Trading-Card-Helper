@@ -12,7 +12,7 @@ import { renderGrindResults } from "../features/grind.js";
 import { refreshSidebarData, setSidebarEnabled } from "../sidebar/sidebar.js";
 import { applyTabColors } from "./tab-drag.js";
 import { applyScanModeTheme } from "./scan-controls.js";
-import { getOrderPriceSourceLabel } from "./pricing-controls.js";
+import { getOrderPriceSourceLabel, renderPricingBias } from "./pricing-controls.js";
 import { renderOrderResults, updateResultColumns, updateSummary, updateOrderSummary } from "./render.js";
 import { isSharedActionBusy, updateAllActionStates } from "./action-state.js";
 
@@ -86,6 +86,7 @@ export function bindSettingsControls(modal, { applySurplusItemMode, rebuildModal
     modal.querySelector("#stch-currency-status").textContent = getCurrencyDisplayStatus(context);
   };
   state.refreshCurrencyLabels();
+  renderPricingBias();
   const tabsContainer = modal.querySelector(".stch-tabs");
   const activateSettingsPage = pageName => {
     modal.querySelectorAll("[data-settings-page]").forEach(button => {
@@ -152,6 +153,7 @@ export function bindSettingsControls(modal, { applySurplusItemMode, rebuildModal
     ["show-advanced-settings","showAdvancedSettings"],
     ["sidebar-disabled","sidebarDisabled"],
     ["experimental-pricing","experimentalPricing"],
+    ["pricing-bias","pricingBias",{integer:true,min:-2,max:2}],
     ["parallel-order-pricing-concurrency","parallelOrderPricingConcurrency",concurrency],
     ["parallel-other-requests-concurrency","parallelOtherRequestsConcurrency",concurrency],
     ["buy-mode","buyMode"],
@@ -199,7 +201,10 @@ export function bindSettingsControls(modal, { applySurplusItemMode, rebuildModal
     } else if (value === state.cfg[key]) return;
     state.cfg[key] = value;
     saveConfig(state.cfg);
-    if (key === "experimentalPricing") clearOrderSuggestions();
+    if (key === "experimentalPricing" || key === "pricingBias") {
+      renderPricingBias();
+      clearOrderSuggestions();
+    }
     if (key === "maxBadgePages") {
       const other = changedId === "stch-max-pages" ? "stch-craft-max-pages" : "stch-max-pages";
       document.getElementById(other).value = value;
@@ -261,9 +266,10 @@ export function bindSettingsControls(modal, { applySurplusItemMode, rebuildModal
     const input = document.getElementById(id);
     if (options === concurrency) input.max = concurrency.max;
     if (input && options) input.addEventListener("change", () => {
+      if (input.type === "range") syncConfigFromInputs(id);
       input.value = options === concurrency && !state.cfg[key.replace("Concurrency", "Enabled")] ? 1 : state.cfg[key];
     });
-    input?.addEventListener(input.type === "number" ? "input" : "change", () => syncConfigFromInputs(id));
+    input?.addEventListener(input.type === "number" || input.type === "range" ? "input" : "change", () => syncConfigFromInputs(id));
   }
 
   let settingsStatusTimer = null;

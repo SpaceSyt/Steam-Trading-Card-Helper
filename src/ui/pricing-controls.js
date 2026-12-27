@@ -18,6 +18,38 @@ export function getOrderPriceSourceLabel(priceSource) {
   return priceLabels[priceSource] || priceLabels.lowest;
 }
 
+// CNY replay, 80 snapshots of 100 cards. Each pair is savings (or net proceeds)
+// and inverse mean wait vs neutral. Cap each estimated wait at one hour.
+const buyEstimates = {
+  conservative: [[0.98, -1.65], [0.26, -0.04], [0, 0], [-0.96, 5.52], [-1.86, 13.14]],
+  balanced: [[0.86, -1.69], [0.29, -0.05], [0, 0], [-0.93, 15.76], [-1.77, 139.2]],
+  aggressive: [[0.68, -39.94], [0.14, -4.71], [0, 0], [0, 0.07], [-0.07, 0.51]],
+};
+const sellEstimates = {
+  conservative: [[1.97, -24.14], [0.56, -4.75], [0, 0], [-0.61, 224.78], [-0.86, 251.14]],
+  follow: [[1.99, -64.25], [0.33, -16.88], [0, 0], [-0.04, 1.54], [-0.16, 4.14]],
+};
+
+export function renderPricingBias() {
+  const panel = document.getElementById("stch-bias-panel");
+  const cfg = state.cfg;
+  panel.hidden = !cfg.experimentalPricing;
+  if (panel.hidden) return;
+  const index = cfg.pricingBias + 2;
+  const label = ["收益优先", "偏收益", "均衡", "偏速度", "速度优先"][index];
+  document.getElementById("stch-bias-label").textContent = label;
+  document.getElementById("stch-pricing-bias").setAttribute("aria-valuetext", label);
+  const buy = cfg.automaticPricingEnabled ? cfg.automaticPriceStrategy : "balanced";
+  const sell = cfg.surplusSellPriceSource === "conservative" ? "conservative" : "follow";
+  const [saving, buySpeed] = buyEstimates[buy][index];
+  const [net, sellSpeed] = sellEstimates[sell][index];
+  const pct = n => (n > 0 ? "+" : "") + n + "%";
+  const row = (mode, amount, speed) => `<b>${mode}</b><span>${amount}</span><span>速度 ${pct(speed)}</span>`;
+  document.getElementById("stch-bias-estimates").innerHTML =
+    row(`买入 · ${priceLabels[buy]}`, `省钱 ${pct(saving)}`, buySpeed)
+    + row(`卖出 · ${priceLabels[sell]}`, `净收 ${pct(net)}`, sellSpeed);
+}
+
 export function priceControlsHtml(pricePrefix, prefix, sell = false) {
   return `<label>${sell ? "出售" : "购买"}价格
     <select id="${pricePrefix}price-source" class="stch-input"></select></label>
@@ -66,6 +98,7 @@ export function bindPricingControls(refreshBuySummaries) {
         state[draftKey] = null;
         saveConfig(state.cfg);
         render();
+        renderPricingBias();
         if (!sell) refreshBuySummaries();
       });
       for (const input of [wall, adjustment].filter(Boolean)) {
