@@ -505,7 +505,7 @@
     }
     .stch-h-list,
     .stch-craft-list,
-    .stch-surplus-list,
+    .stch-inventory-grid,
     .stch-order-page-list {
       flex: 1;
       min-height: 0;
@@ -558,15 +558,6 @@
     #stch-active-order-actions { display: contents; }
     #stch-active-orders-relist, #stch-collection-select-all { margin-left: auto; }
     #stch-surplus-sell-price-source { width: 112px; }
-    .stch-collection-list {
-      flex: 1;
-      min-height: 0;
-      overflow-y: auto;
-    }
-    .stch-collection-tile .stch-inv-badge-left {
-      background: rgba(102, 192, 244, 0.9);
-      color: #0e1621;
-    }
     .stch-surplus-mode-panel {
       display: flex;
       flex-direction: column;
@@ -574,13 +565,13 @@
       min-height: 0;
     }
     .stch-inventory-grid {
+      --stch-slot: minmax(min(93px, 45%), 1fr);
       display: grid;
-      grid-template-columns: repeat(auto-fill, 88px);
-      grid-auto-rows: 88px;
-      gap: 4px;
-      padding: 4px;
+      grid-template-columns: repeat(auto-fill, var(--stch-slot) var(--stch-slot));
+      grid-auto-rows: 144px;
+      gap: 6px;
+      padding: 6px;
       align-content: start;
-      justify-content: start;
       box-sizing: border-box;
     }
     .stch-inventory-empty {
@@ -592,24 +583,24 @@
       color: #8f98a0;
       font-size: 13px;
     }
-    .stch-processing-results .stch-inv-tile { contain: strict; }
-    .stch-collection-tile {
-      content-visibility: auto;
-      contain-intrinsic-size: 86px;
-    }
     .stch-inv-tile {
+      contain: strict;
+      display: grid;
+      grid-template: "art art" minmax(0, 1fr) "name name" 22px "advice price" 22px / minmax(0, 1fr) auto;
+      background: #101c28;
+      border-radius: 3px;
       position: relative;
-      aspect-ratio: 1 / 1;
       min-width: 0;
-      background: #20252d;
       border: 1px solid #3a3a3a;
       cursor: pointer;
       overflow: hidden;
-      display: flex;
-      align-items: center;
-      justify-content: center;
       box-shadow: inset 0 0 12px rgba(0, 0, 0, 0.32);
       user-select: none;
+    }
+    .stch-inv-wide {
+      grid-column: span 2;
+      order: 1;
+      grid-template: "art art art" minmax(0, 1fr) "name advice price" 30px / minmax(0, 1fr) auto auto;
     }
     .stch-inv-tile[aria-disabled="true"] {
       filter: grayscale(1);
@@ -622,20 +613,19 @@
     }
     .stch-inv-tile.selected {
       border-color: #9ee7ff !important;
-      box-shadow: inset 0 0 22px rgba(102, 192, 244, 0.72), 0 0 0 2px #66c0f4, 0 0 12px rgba(102, 192, 244, 0.9);
-      background: #23384a;
+      box-shadow: 0 0 0 2px #66c0f4;
     }
     .stch-inv-tile.selected:not(.stch-inv-pending)::before {
       content: "✓";
       position: absolute;
-      inset: 0;
+      top: 0;
+      right: 0;
       z-index: 6;
-      box-sizing: border-box;
-      padding: 3px 6px;
-      border: 4px solid #66c0f4;
-      background: rgba(35, 118, 170, 0.18);
+      padding: 2px 4px;
+      border-bottom-left-radius: 4px;
+      background: #2376aa;
       color: #fff;
-      font-size: 22px;
+      font-size: 15px;
       font-weight: bold;
       line-height: 1;
       text-align: right;
@@ -648,9 +638,9 @@
       inset: 0;
       z-index: 1;
       pointer-events: none;
-      background: rgba(217, 166, 24, 0.28);
-      box-shadow: inset 0 0 0 2px rgba(255, 201, 2, 0.68);
+      box-shadow: inset 0 0 0 1px #d9a618;
     }
+    .stch-inv-tile img, .stch-inv-placeholder { grid-area: art; }
     .stch-inv-tile img {
       width: 100%;
       height: 100%;
@@ -659,6 +649,7 @@
       pointer-events: none;
     }
     .stch-inv-placeholder {
+      align-self: center;
       padding: 8px;
       color: #c7d5e0;
       font-size: 12px;
@@ -666,64 +657,33 @@
       text-align: center;
       word-break: break-word;
     }
-    .stch-inv-badge {
-      position: absolute;
-      right: 0;
-      top: 0;
-      max-width: calc(100% - 8px);
-      padding: 2px 5px;
-      background: rgba(52, 122, 166, 0.92);
-      color: #fff;
+    .stch-inv-badge, .stch-inv-name {
+      align-content: center;
+      padding: 0 5px;
+      background: #192b3b;
+      color: #dfe9f3;
       font-size: 12px;
-      line-height: 1.25;
-      font-weight: bold;
-      text-shadow: 0 1px 1px #000;
+      line-height: 22px;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-      z-index: 2;
+    }
+    .stch-inv-name { grid-area: name; pointer-events: none; }
+    .stch-inv-badge {
+      grid-area: price;
+      text-align: right;
+      font-weight: bold;
+      color: #fff;
     }
     .stch-inv-badge-left {
-      left: 0;
-      right: auto;
-      background: rgba(20, 27, 35, 0.86);
+      grid-area: advice;
+      text-align: left;
       color: #8db7d7;
     }
-    .stch-inv-badge-left.ok { color: #75b022; }
+    .stch-inv-tile:not(.stch-inv-wide):not(:has(.stch-inv-badge-left)) .stch-inv-badge { grid-column: 1 / -1; }
+    .stch-inv-badge-left.ok { color: #a4d65e; }
     .stch-inv-badge-left.warn { color: #ffc902; }
     .stch-inv-badge-left.info { color: #66c0f4; }
-    .stch-inv-gems {
-      position: absolute;
-      left: 0;
-      right: 0;
-      bottom: 20px;
-      color: #c7d5e0;
-      background: rgba(0, 0, 0, 0.42);
-      font-size: 11px;
-      line-height: 17px;
-      text-align: center;
-      text-shadow: 0 1px 1px #000;
-      z-index: 2;
-    }
-    .stch-inv-name {
-      position: absolute;
-      left: 0;
-      right: 0;
-      bottom: 0;
-      height: 20px;
-      padding: 2px 4px;
-      box-sizing: border-box;
-      color: #dfe3e6;
-      background: linear-gradient(180deg, rgba(10, 14, 20, 0.2), rgba(10, 14, 20, 0.88));
-      font-size: 11px;
-      line-height: 16px;
-      text-align: center;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      text-shadow: 0 1px 1px #000;
-      z-index: 2;
-    }
     .stch-scan-actions, .stch-toolbar {
       display: flex;
       flex-wrap: wrap;

@@ -78,7 +78,7 @@ const { log: grindLog, setStatus: setGrindStatus, setProgress: setGrindProgress,
         itemName: String(description.name || marketHashName || "未知物品").trim(),
         publisherFeeRate: description.market_fee,
         marketHashName,
-        imageUrl: getDescriptionImageUrl(description),
+        imageUrl: getDescriptionImageUrl(description, category === "background" ? "256fx144f" : undefined),
         nameColor: getDescriptionColor(description, "name_color"),
         backgroundColor: getDescriptionColor(description, "background_color"),
         gemValue,
@@ -388,7 +388,6 @@ const { log: grindLog, setStatus: setGrindStatus, setProgress: setGrindProgress,
       appendInventoryTileText(tile, "span", "stch-inv-badge", item.priceCents ? formatMoney(item.priceCents) : `x${item.quantity || item.processedQuantity}`, marketTitle || "数量");
       if (!saleOnly && !item.processed) {
         appendInventoryTileText(tile, "span", `stch-inv-badge stch-inv-badge-left ${item.recommendationClass || ""}`.trim(), item.recommendationLabel || "—", item.recommendationReason || "");
-        if (item.gemValue) appendInventoryTileText(tile, "span", "stch-inv-gems", `${formatInt(item.totalGems)} 宝石`, `${item.gemValue} 宝石/件`);
       }
       appendInventoryTileText(tile, "div", "stch-inv-name", label || "未知物品");
 

@@ -15,8 +15,7 @@ import {
 } from "./grind.js";
 import { enableTileDragSelection } from "../ui/checkbox-drag.js";
 import { updateAllActionStates } from "../ui/action-state.js";
-import { appendEmptyState, appendInventoryTileText, createInventoryTile, setStatusText } from "../utils/dom.js";
-import { pruneSelection } from "../utils/selection.js";
+import { appendEmptyState, appendInventoryTileText, createInventoryTile, renderInventoryTiles, selectInventoryTiles, setStatusText } from "../utils/dom.js";
 import {
   processingModeIncludesCards,
   processingModeIncludesDecorations,
@@ -74,18 +73,17 @@ export function removeSelectedCollectionItems() {
   updateAllActionStates();
 }
 
+const collectionKey = item => item.key;
+
 export function setAllItemCollectionSelection(selected) {
-  state.selectedItemCollection = new Set(
-    selected ? (state.itemCollectionItems || []).map(item => item.key) : []
-  );
-  renderItemCollection();
+  selectInventoryTiles(state.itemCollectionItems, state.selectedItemCollection, collectionKey, selected);
+  renderItemCollectionSummary();
 }
 
 export function renderItemCollection() {
   const list = document.getElementById("stch-collection-list");
   if (!list) return;
-  const items = state.itemCollectionItems || [];
-  pruneSelection(state.selectedItemCollection, items, item => item.key);
+  const items = isItemCollectionHealthy() ? state.itemCollectionItems : [];
 
   enableTileDragSelection(list, {
     isSelected: tile => state.selectedItemCollection.has(tile.dataset.key),
@@ -95,28 +93,20 @@ export function renderItemCollection() {
     },
     onSelectionChange: renderItemCollectionSummary,
   });
-  list.innerHTML = "";
-  list.classList.add("stch-inventory-grid");
-
-  if (!isItemCollectionHealthy()) {
-    appendEmptyState(list, "收藏数据已损坏；为保护物品，出售和分解已停用");
-  } else if (items.length === 0) {
-    appendEmptyState(list, "暂无收藏");
-  } else {
-    for (const item of items) {
-      const label = item.itemName || item.marketHashName;
-      const tile = createInventoryTile({
-        key: item.key,
-        selected: state.selectedItemCollection.has(item.key),
-        title: [item.gameName, label].filter(Boolean).join("\n"),
-        imageUrl: item.imageUrl,
-        label,
-        className: "stch-collection-tile",
-      });
-      appendInventoryTileText(tile, "span", "stch-inv-badge stch-inv-badge-left", CATEGORY_LABELS[item.category] || "物品");
-      appendInventoryTileText(tile, "div", "stch-inv-name", label || "未知物品");
-      list.appendChild(tile);
-    }
+  renderInventoryTiles(list, items, state.selectedItemCollection, collectionKey, (item, key) => {
+    const label = item.itemName || item.marketHashName || "未知物品";
+    const tile = createInventoryTile({
+      key,
+      title: [item.gameName, label].filter(Boolean).join("\n"),
+      imageUrl: item.category === "background" ? item.imageUrl?.replace(/\/96fx96f$/, "/256fx144f") : item.imageUrl,
+      label,
+    });
+    appendInventoryTileText(tile, "span", "stch-inv-badge stch-inv-badge-left info", CATEGORY_LABELS[item.category] || "物品");
+    appendInventoryTileText(tile, "div", "stch-inv-name", label);
+    return tile;
+  });
+  if (!items.length) {
+    appendEmptyState(list, isItemCollectionHealthy() ? "暂无收藏" : "收藏数据已损坏；为保护物品，出售和分解已停用");
   }
   renderItemCollectionSummary();
 }
