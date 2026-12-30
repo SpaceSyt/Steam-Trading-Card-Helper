@@ -2,6 +2,18 @@
 
 [中文说明](README.md) · [English README](README-en.md)
 
+## 2.8.5 · 2026-12-29
+
+- **修复** Steam 每页返回 100 笔订购单时，也能正确读取现有买单和撤单后的空列表。
+- **修复** 缓存中有重复卡组时，**订购卡牌** 不再错勾或重复提交。普通卡和闪卡分组计数。
+- **优化** 物品处理和物品收藏共用背包布局，背景占两格。在物品处理里悬停可查看宝石数。
+- **新增** 在 **物品处理** 中选择 **补充包**，可比较整包出售到手金额和拆包估值，查看出售或拆包建议。
+
+- **Fixed** Buy orders now load when Steam returns 100 orders per page, including empty lists after cancellations.
+- **Fixed** Duplicate cached sets no longer cause incorrect selections or duplicate orders in **Buy cards**. Regular and foil sets count separately.
+- **Improved** Item processing and Favorites now share an inventory grid. Backgrounds span two slots. Hover over an item in Item processing to see its gem value.
+- **Added** Select **Booster packs** in **Item processing** to compare the net sale price with the estimated value of opening a pack.
+
 ## 2.8.4 · 2026-12-26
 
 - **修复** 普通徽章升到 1–4 级后，即使 Steam 列表未显示持卡进度，价格扫描也会读取卡组详情，检查还缺哪些卡。
