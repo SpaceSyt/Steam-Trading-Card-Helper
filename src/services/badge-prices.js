@@ -24,6 +24,13 @@ export async function searchMarketItems(query, queue) {
   return data?.data;
 }
 
+export function searchAsk(row, currency) {
+  if (row?.eCurrency !== currency.currencyId || !(row.cSellOrders > 0)) return;
+  const subtotal = String(row.strMinSellSubtotal || "");
+  return parseCurrencyAmount(currency.code === "USD" ? subtotal.replace(/^US(?=\$)/, "")
+    : currency.code === "CNY" ? subtotal.replace(/^CN(?=[¥￥])/, "") : subtotal, currency);
+}
+
 // Search supplies asks, not recent sales. Only keep complete sets.
 async function searchSets(batch, currency, queue) {
   const query = {
@@ -51,12 +58,10 @@ async function searchSets(batch, currency, queue) {
     const cards = groups.get(id);
     if (!cards) continue;
     const item = row.asset_description;
-    const subtotal = String(row.strMinSellSubtotal || "");
-    const ask = parseCurrencyAmount(currency.code === "USD" ? subtotal.replace(/^US(?=\$)/, "")
-      : currency.code === "CNY" ? subtotal.replace(/^CN(?=[¥￥])/, "") : subtotal, currency);
+    const ask = searchAsk(row, currency);
     if (item?.appid !== 753 || item.commodity !== true || item.market_hash_name !== name
       || /\(Foil(?: Trading Card)?\)$/.test(name) !== batch[0].isFoil
-      || cards.has(name) || !(row.cSellOrders > 0) || !(ask > 0)) {
+      || cards.has(name) || !(ask > 0)) {
       groups.delete(id);
     } else cards.set(name, ask);
   }

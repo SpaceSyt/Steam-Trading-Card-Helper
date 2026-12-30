@@ -40,3 +40,32 @@ export function applyItemRecommendation(item, gemSackPriceCents) {
   }
   return recommend(item, "sell", "出售", `卖出税后约 ${formatMoney(item.marketNetCents)}，高于分解宝石税后约 ${item.unitGemValueText}`);
 }
+
+const FOIL_CHANCE = 0.01;
+
+export function estimateBooster(cards, packAsk, [regularGems, foilGems], sackNet, currency) {
+  const n = cards.length;
+  const pack = getSellerReceiveForBuyerPrice(packAsk, currency);
+  if (!n || !pack) return;
+  let sales = 0, foils = 0, gapValue = 0;
+  let completeFoils = true;
+  for (const card of cards) {
+    const net = getSellerReceiveForBuyerPrice(card.ask, currency);
+    if (!net) return;
+    sales += net;
+    if (card.missing) gapValue += card.ask - net;
+    const foil = getSellerReceiveForBuyerPrice(card.foilAsk, currency);
+    if (foil) foils += foil;
+    else completeFoils = false;
+  }
+
+  const p = completeFoils ? FOIL_CHANCE : 0;
+  const split = 3 * ((1 - p) * sales + p * foils) / n;
+  // Each missing regular type saves one purchase at most. Sell any repeats.
+  const hit = 1 - (1 - (1 - p) / n) ** 3;
+  const gems = regularGems && foilGems && sackNet
+    ? getGemValueFromSackNet(3 * (regularGems + FOIL_CHANCE * (foilGems - regularGems)), sackNet)
+    : 0;
+  const unpack = Math.round(Math.max(split + hit * gapValue, gems));
+  return { pack, unpack, best: unpack > pack ? "unpack" : "sell" };
+}

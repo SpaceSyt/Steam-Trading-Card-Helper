@@ -1,4 +1,5 @@
-import { state } from "../state.js";
+import { getProcessingMode, state } from "../state.js";
+import { scanBoosters, renderBoosters } from "./boosters.js";
 import { summarizeProcessingItem } from "../services/processed-assets.js";
 
 import { scanQueueFactory } from "../request/queue.js";
@@ -342,6 +343,12 @@ const { log: grindLog, setStatus: setGrindStatus, setProgress: setGrindProgress,
   export function renderGrindResults(changed) {
     const list = document.getElementById("stch-grind-list");
     if (!list) return;
+    if (getProcessingMode() === "booster") {
+      renderBoosters(list, state.grindResults);
+      syncProcessingView();
+      updateSurplusActionState();
+      return;
+    }
     enableTileDragSelection(list, {
       isSelected: tile => state.selectedGrindResults?.has(tile.dataset.key),
       setSelected: (tile, selected) => {
@@ -436,13 +443,18 @@ const { log: grindLog, setStatus: setGrindStatus, setProgress: setGrindProgress,
     const scanPrice = createScanPricer(marketRecords);
 
     try {
+      setGrindProgress(0, 1, "正在读取库存");
       if (state.processingApp) {
-        setGrindProgress(0, 1, "正在读取库存");
         state.grindResults = await loadMarketableItems(state.processingApp, steamId, otherQueue);
         grindLog(state.grindStopRequested ? "已停止扫描" : `可出售物品 ${state.grindResults.length} 种`);
         return;
       }
-      setGrindProgress(0, 1, "正在读取库存");
+      if (cfg.surplusItemMode === "booster") {
+        state.grindResults = await scanBoosters(steamId, htmlQueue, otherQueue, setGrindProgress);
+        if (state.grindStopRequested) grindLog("已停止扫描", "warn");
+        else if (!state.grindResults.length) grindLog("库存中没有补充包", "info");
+        return;
+      }
       const inventory = await loadGrindInventoryItems(steamId, otherQueue, options.inventorySnapshot);
       if (state.grindStopRequested) {
         grindLog("已停止扫描", "warn");
