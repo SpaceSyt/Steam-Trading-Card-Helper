@@ -64,36 +64,68 @@ test("ambiguous IDs, mismatched descriptions, currency, and invalid quantities a
   }
 });
 
-function pageResponse(page, total = 51, count = Math.min(50, total - page * 50)) {
+function pageResponse(page, total = 51, pageSize = 50, count = Math.min(pageSize, total - page * pageSize)) {
   const rgItems = Array.from({ length: count }, (_, index) => {
     const item = structuredClone(fixture.data.rgItems[0]);
-    item.order.buy_orderid = String(page * 50 + index + 1);
+    item.order.buy_orderid = String(page * pageSize + index + 1);
     return item;
   });
   return { data: { eResult: 1, cTotal: total, rgItems } };
 }
 
-test("loads all pages once and accepts an authenticated empty list", async () => {
-  const pages = [];
-  const snapshot = await fetchActiveBuyOrderSnapshot({ fetch: async url => {
-    const page = Number(new URL(url).searchParams.get("p")) - 1;
-    pages.push(page);
-    return { text: buyOrdersPage(pageResponse(page), { page }) };
-  } });
-  assert.deepEqual(pages, [0, 1]);
-  assert.equal(snapshot.orders.length, 51);
-  assert.equal(snapshot.diagnostics.length, 0);
-  const empty = await fetchActiveBuyOrderSnapshot({ fetch: () => ({ text: buyOrdersPage(pageResponse(0, 0)) }) });
-  assert.deepEqual(empty.orders, []);
+const countOnly = { queryKey: ["buyorders", { bCountOnly: true }, 0, 50], state: { status: "success", data: { eResult: 1, cTotal: 0 } } };
+function detail(page, size, data) {
+  return { queryKey: ["buyorders", { bCountOnly: false }, page, size], state: { status: "success", data } };
+}
+
+test("uses only successful detail queries for an authenticated empty list", async () => {
+  const empty = detail(0, 100, pageResponse(0, 0).data);
+  for (const queries of [[countOnly, empty], [empty, countOnly]]) {
+    const snapshot = await fetchActiveBuyOrderSnapshot({ fetch: () => ({ text: buyOrdersPage({ queries }) }) });
+    assert.deepEqual(snapshot, { account, orders: [], diagnostics: [] });
+  }
+});
+
+test("loads each detail page exactly once, including full final pages", async () => {
+  for (const [pageSize, total] of [[50, 0], [50, 50], [50, 51], [100, 100], [100, 101]]) {
+    const pages = [];
+    const snapshot = await fetchActiveBuyOrderSnapshot({ fetch: async url => {
+      const page = Number(new URL(url).searchParams.get("p")) - 1;
+      pages.push(page);
+      const { data } = pageResponse(page, total, pageSize);
+      const queries = [countOnly, detail(page, pageSize, data)];
+      return { text: buyOrdersPage({ queries }) };
+    } });
+    assert.deepEqual(pages, total > pageSize ? [0, 1] : [0]);
+    assert.equal(snapshot.orders.length, total);
+    assert.equal(snapshot.diagnostics.length, 0);
+  }
+});
+
+test("rejects ambiguous, failed or invalid detail queries even with a successful count", async () => {
+  const { data } = pageResponse(0, 0);
+  const empty = detail(0, 100, data);
+  for (const queries of [
+    [], [empty, detail(0, 50, data)],
+    [detail(0, 100, pageResponse(0, 101, 100, 99).data)],
+    [{ ...empty, state: { status: "error", data } }],
+    ...[0, -1, 1.5, "100", null, Number.MAX_SAFE_INTEGER + 1].map(size => [detail(0, size, data)]),
+    ...[undefined, 0, null, {}].map(rgItems => [detail(0, 100, { ...data, rgItems })]),
+    [detail(0, 100, { ...data, eResult: 2 })],
+  ]) {
+    const text = buyOrdersPage({ queries: [countOnly, ...queries] });
+    await assert.rejects(fetchActiveBuyOrderSnapshot({ fetch: () => ({ text }) }), /Steam 未返回现有订购单/);
+  }
 });
 
 test("rejects login, wrong account, count-only, failed, short, or changing pages", async () => {
   const first = buyOrdersPage(pageResponse(0));
   for (const text of ["<html>Sign in</html>", buyOrdersPage(pageResponse(1), { page: 1, account: "76561198000000002" }),
-    buyOrdersPage(pageResponse(1), { page: 1 }).replace(/(bCountOnly[^:]*:)false/, "$1true"),
-    first, buyOrdersPage(pageResponse(0, 51, 1), { page: 1 }),
+    buyOrdersPage(pageResponse(1), { page: 1, pageSize: 100 }),
+    buyOrdersPage({ queries: [countOnly] }),
+    first, buyOrdersPage(pageResponse(0, 51, 50, 1), { page: 1 }),
     buyOrdersPage({ data: { eResult: 21, cTotal: 0, rgItems: [] } }, { page: 1 }),
-    buyOrdersPage(pageResponse(1, 50), { page: 1 }), buyOrdersPage(pageResponse(1, 51, 0), { page: 1 })]) {
+    buyOrdersPage(pageResponse(1, 52, 50, 1), { page: 1 }), buyOrdersPage(pageResponse(1, 51, 50, 0), { page: 1 })]) {
     const responses = [first, text];
     await assert.rejects(fetchActiveBuyOrderSnapshot({ fetch: () => ({ text: responses.shift() }) }));
   }

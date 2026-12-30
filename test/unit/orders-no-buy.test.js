@@ -563,6 +563,11 @@ test("new orders deduct the authenticated remaining quantity and recently submit
   assert.deepEqual((await plan()).map(item => [item.quantity, item.totalPriceCents]), [[2, 52]]);
   state.pendingOrderQuantities.set(key, { expectedQuantity: 5, createdAt: Date.now() });
   assert.deepEqual(await plan(), []);
+  const empty = await loadActiveBuyOrders({ fetch: async () => ({
+    text: buyOrdersPage({ data: { eResult: 1, cTotal: 0, rgItems: [] } }, { pageSize: 100 }),
+  }) });
+  assert.equal(empty.size, 0);
+  assert.deepEqual((await buildBuyOrderPlan(info, empty, makeUi())).plan, []);
 });
 
 test("unknown or contradictory buy data never enables the no-buy fallback", async () => {
@@ -690,7 +695,7 @@ test("empty submission preserves pricing errors and distinguishes missing identi
   document.getElementById = id => id === "stch-order-status" ? status : null;
   RequestQueue.prototype.fetch = async (url, options = {}) => {
     assert.equal(options.method || "GET", "GET");
-    if (new URL(url).pathname === "/market/buyorders") return { text: buyOrdersPage({ data: { eResult: 1, cTotal: 0, rgItems: [] } }) };
+    if (new URL(url).pathname === "/market/buyorders") return { text: buyOrdersPage({ data: { eResult: 1, cTotal: 0, rgItems: [] } }, { pageSize: 100 }) };
     assert.ok(url.includes("/market/listings/753/"));
     listingRequests++;
     throw { status: 429, text: "PRIVATE_RESPONSE_SENTINEL" };

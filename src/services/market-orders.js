@@ -51,11 +51,10 @@ export async function fetchActiveBuyOrderSnapshot(queue = null) {
     const account = getSteamId();
     if (!account) throw new Error("Steam 会话或币种已改变");
     const currencyContext = await getWalletForPricing(requestQueue);
-    const pageSize = 50;
     const orders = [];
     const diagnostics = [];
     const seen = new Set();
-    let total;
+    let total, pageSize;
     for (let page = 0; ; page++) {
       const response = await requestQueue.fetch(
         `https://steamcommunity.com/market/buyorders?p=${page + 1}`,
@@ -66,13 +65,20 @@ export async function fetchActiveBuyOrderSnapshot(queue = null) {
         || (await getWalletForPricing(requestQueue)).currencyId !== currencyContext.currencyId) {
         throw new Error("Steam 会话或币种已改变");
       }
-      const query = queries.find(({ queryKey: key }) => Array.isArray(key) && key[0] === "buyorders"
-        && key[1]?.bCountOnly === false && key[2] === page && key[3] === pageSize);
-      if (query?.state?.status !== "success") throw new Error("Steam 未返回现有订购单");
+      // Steam's count-only query can use a different page size from the details.
+      const [query, duplicate] = queries.filter(q => {
+        const key = q?.queryKey;
+        return Array.isArray(key) && key[0] === "buyorders" && key[1]?.bCountOnly === false && key[2] === page;
+      });
+      const size = query?.queryKey[3];
+      if (duplicate || query?.state?.status !== "success" || !Number.isSafeInteger(size) || size <= 0) {
+        throw new Error("Steam 未返回现有订购单");
+      }
+      pageSize ??= size;
       const result = parseActiveBuyOrdersResponse(query.state, { currencyContext, seen });
       total ??= result.total;
       const remaining = total - page * pageSize;
-      if (total !== result.total || result.count !== Math.min(remaining, pageSize)) {
+      if (size !== pageSize || total !== result.total || result.count !== Math.min(remaining, pageSize)) {
         throw new Error("Steam 未返回现有订购单");
       }
       orders.push(...result.orders);
