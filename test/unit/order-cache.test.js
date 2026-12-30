@@ -16,6 +16,8 @@ const {
   createOrderCacheEnvelope,
   decodeOrderCache,
   getCachedOrderResult,
+  getOrderRows,
+  getSelectedOrderResults,
   normalizeOrderResult,
   replaceOrderCachePartition,
   upsertOrderResult, loadOrderCache, saveOrderCache, removeOrderResultByKey, clearOrderCache, restoreWithOrderCache,
@@ -184,6 +186,21 @@ test("corrupt cache is diagnosed without treating it as a migration", () => {
   assert.equal(decoded.migrated, false);
   assert.equal(decoded.raw, raw);
   assert.ok(decoded.error instanceof Error);
+});
+
+test("order selection uses the first cached row per app and card variant", () => {
+  const row = (appid, isFoil = false) => makeOrderResult(appid, { gameName: "Same", isFoil });
+  const regular = row("10"), foil = row("10", true), other = row("20");
+  state.currencyContext = { currencyId: 23 };
+  state.orderResults = [regular, other, foil, row("10"), row("10", true)];
+  state.selectedOrderResults = new Set(["10_0", "10_1", "30_0"]);
+  assert.deepEqual(getOrderRows(), [regular, other, foil]);
+  assert.deepEqual(getSelectedOrderResults(), [regular, foil]);
+  const replacement = upsertOrderResult({ ...regular, gameName: "Updated" }, { persist: false });
+  assert.equal(getSelectedOrderResults()[0], replacement);
+  assert.equal(state.orderResults.length, 5);
+  state.selectedOrderResults.clear();
+  assert.deepEqual(getSelectedOrderResults(), []);
 });
 
 test("runtime lookup keeps first-match semantics while pruning only the active partition", () => {

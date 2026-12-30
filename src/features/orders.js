@@ -17,10 +17,10 @@ import { getMultibuyQuantity } from "./multibuy.js";
 import { getActiveOrderPricingProfile } from "../config.js";
 import { calculateAutomaticBuyPrice } from "../services/order-wall.js";
 
-import { upsertOrderResult, getCachedOrderResult, saveOrderCache } from "../services/order-cache.js";
+import { getSelectedOrderResults, upsertOrderResult, getCachedOrderResult, saveOrderCache } from "../services/order-cache.js";
 import { renderOrderResults } from "../ui/render.js";
 
-import { getSelectedResults, getSelectedOrderResults, refreshResultInfo } from "../services/result-info.js";
+import { getResultKey, getSelectedResults, refreshResultInfo } from "../services/result-info.js";
 
 import {
   isPriceOverviewProbeBlocked,
@@ -308,6 +308,7 @@ function describeOrderError(error) {
       plan.push({
         currencyId: currencyContext.currencyId,
         appid: info.appid,
+        isFoil: info.isFoil,
         gameName: info.gameName,
         cardName: card.name,
         marketHashName: card.marketHashName,
@@ -354,7 +355,7 @@ function describeOrderError(error) {
     return link;
   }
 
-  export function showBuyOrderConfirmation(planData, selectedGameCount) {
+  export function showBuyOrderConfirmation(planData, selectedSetCount) {
       const {
         plan,
         skipped,
@@ -366,7 +367,7 @@ function describeOrderError(error) {
       } = planData;
       const totalQuantity = plan.reduce((sum, item) => sum + item.quantity, 0);
       const totalCents = plan.reduce((sum, item) => sum + item.totalPriceCents, 0);
-      const plannedGameCount = new Set(plan.map(item => `${item.appid}:${item.gameName}`)).size;
+      const plannedSetCount = new Set(plan.map(getResultKey)).size;
       const adjustmentText = adjustmentCents >= 0
         ? `+${formatMoney(adjustmentCents)}`
         : formatMoney(adjustmentCents);
@@ -383,7 +384,7 @@ function describeOrderError(error) {
       return showConfirmation({
         title: "确认订购单",
         confirmLabel: "提交订购单",
-        summaryHtml: `订购 <b>${plannedGameCount}</b>/${selectedGameCount} 款游戏 · <b>${plan.length}</b> 种卡牌，共 <b>${totalQuantity}</b> 张 · 最多占用 <b>${formatMoney(totalCents)}</b><br>${pricingSummary}`,
+        summaryHtml: `订购 <b>${plannedSetCount}</b>/${selectedSetCount} 组 · <b>${plan.length}</b> 种卡牌，共 <b>${totalQuantity}</b> 张 · 最多占用 <b>${formatMoney(totalCents)}</b><br>${pricingSummary}`,
       }, (list, backdrop) => {
       plan.forEach(item => {
         const row = document.createElement("div");

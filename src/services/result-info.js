@@ -47,10 +47,6 @@ import { getHtmlRequestConcurrency, runWithConcurrency } from "../utils/concurre
     return state.selectedResults.size ? state.results.filter(info => state.selectedResults.has(getResultKey(info))) : [];
   }
 
-  export function getSelectedOrderResults() {
-    return state.selectedOrderResults.size ? state.orderResults.filter(info => state.selectedOrderResults.has(getResultKey(info))) : [];
-  }
-
   export async function refreshResultInfo(existing, queue, price, pendingQuote) {
     const profileUrl = getProfileUrl();
     if (!profileUrl) throw new Error("未找到个人资料地址");

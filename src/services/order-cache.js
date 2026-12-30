@@ -466,17 +466,34 @@ function orderPositions(persist) {
   const index = positions.get(rows);
   if (index && index.length === rows.length && index.days === days && Date.now() < index.expires) return index;
   pruneOrderCache(persist);
+  return indexOrderRows(days);
+}
+
+function indexOrderRows(days = getOrderCacheDays()) {
   const current = state.orderResults;
   const byKey = new Map();
   let oldest = Infinity;
   current.forEach((item, i) => {
     const key = getResultKey(item);
     if (!byKey.has(key)) byKey.set(key, i);
-    oldest = Math.min(oldest, item.cachedAt);
+    oldest = Math.min(oldest, item.cachedAt || 0);
   });
   const next = { byKey, days, length: current.length, expires: oldest + (days + 1) * 86400000 };
   positions.set(current, next);
   return next;
+}
+
+// Match cache lookup before sorting, without rewriting duplicate entries in storage.
+export function getOrderRows() {
+  const rows = state.orderResults;
+  const index = positions.get(rows);
+  const { byKey } = index?.length === rows.length ? index : indexOrderRows();
+  return byKey.size === rows.length ? rows : Array.from(byKey.values(), i => rows[i]);
+}
+
+export function getSelectedOrderResults(rows = getOrderRows()) {
+  const selected = state.selectedOrderResults;
+  return selected.size ? rows.filter(info => selected.has(getResultKey(info))) : [];
 }
 
 export function getCachedOrderResult(info, index) {

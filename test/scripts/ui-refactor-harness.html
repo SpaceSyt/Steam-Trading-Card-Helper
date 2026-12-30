@@ -196,6 +196,46 @@
       renderOrderResults();
       assert(current() !== orderRow && current().textContent.includes("Updated fixture"), "Stale order result");
     });
+    {
+      const { getSelectedOrderResults } = await import("../../src/services/order-cache.js");
+      const { buildBuyOrderPlan, showBuyOrderConfirmation } = await import("../../src/features/orders.js");
+      const saved = state.orderResults;
+      const { orderSortKey, orderSortAsc } = state;
+      const foil = { ...info, isFoil: true, cards: info.cards.map(c => ({ ...c, marketHashName: c.marketHashName + " (Foil)" })) };
+      state.orderResults = [info, { ...info, appid: "999002" }, foil,
+        { ...info, gameName: "Duplicate" }];
+      renderOrderResults();
+      const list = document.getElementById("stch-order-list");
+      const checked = () => [...list.querySelectorAll("[data-appid]:has(input:checked)")]
+        .map(row => row.dataset.appid + "_" + row.dataset.foil).sort().join();
+      assert(list.querySelectorAll("[data-appid]").length === 3 && !list.textContent.includes("Duplicate"), "Repeated set");
+      list.querySelector('[data-foil="1"] input').click();
+      list.querySelector('[data-sort="name"]').click();
+      document.querySelector('[data-tab="scan"]').click();
+      document.querySelector('[data-tab="orders"]').click();
+      assert(checked() === "999001_0,999001_1" && text("stch-order-summary").includes("已选 2"), "Wrong selection");
+      const selected = getSelectedOrderResults();
+      const plan = await buildBuyOrderPlan(selected, new Map(), {
+        billing: { currencyContext: state.currencyContext, minimumPriceMinor: 3 },
+      });
+      assert(plan.plan.map(c => c.marketHashName).join() === "999001-A,999001-B,999001-A (Foil),999001-B (Foil)", "Wrong order items");
+      const confirmation = showBuyOrderConfirmation(plan, selected.length);
+      assert(document.querySelector(".stch-order-summary").textContent.includes("2/2 组"), "Incorrect set count");
+      document.querySelector('#stch-order-dialog-backdrop [data-action="cancel"]').click();
+      await confirmation;
+      renderOrderResults();
+      assert(checked() === "999001_0,999001_1", "Selection changed after cancellation");
+      document.getElementById("stch-order-select-all").click();
+      renderOrderResults();
+      assert(checked() === "999001_0,999001_1,999002_0" && document.getElementById("stch-order-select-all").checked, "Select all");
+      document.getElementById("stch-order-select-all").click();
+      renderOrderResults();
+      assert(!checked() && !state.selectedOrderResults.size, "Clear all");
+      Object.assign(state, { orderResults: saved, orderSortKey, orderSortAsc });
+      state.selectedOrderResults.add(getResultKey(info));
+      renderOrderResults();
+      results.push("order selection follows card sets across sorting, tab changes and confirmation");
+    }
     check("expired orders are removed during a pricing refresh", () => {
       state.orderResults[0].cachedAt = 1;
       refreshPricingSummaries();

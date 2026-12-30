@@ -1,5 +1,5 @@
 import { state } from "../state.js";
-import { getSelectedOrderResults } from "../services/result-info.js";
+import { getOrderRows, getSelectedOrderResults } from "../services/order-cache.js";
 import { selectionText } from "../utils/format.js";
 
 const byId = id => document.getElementById("stch-" + id);
@@ -131,7 +131,8 @@ export function updateBulkActionState() {
 }
 
 export function updateOrderActionState() {
-  updateSelectionActions("order-", state.orderResults.length, getSelectedOrderResults().length);
+  const rows = getOrderRows();
+  updateSelectionActions("order-", rows.length, getSelectedOrderResults(rows).length);
   const blocked = isPriceOverviewProbeBlocked(state.orderActionRunning);
   disable("order-add-btn", blocked);
   byId("winter-add")?.setAttribute("aria-disabled", String(blocked));

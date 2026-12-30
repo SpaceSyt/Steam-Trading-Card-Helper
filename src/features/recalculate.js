@@ -7,9 +7,9 @@ import { state } from "../state.js";
 
 import { scanQueueFactory } from "../request/queue.js";
 
-import { refreshResultInfo, getResultKey, getSelectedResults, getSelectedOrderResults } from "../services/result-info.js";
+import { refreshResultInfo, getResultKey, getSelectedResults } from "../services/result-info.js";
 
-import { upsertOrderResult, removeOrderResultByKey, saveOrderCache, normalizeOrderResult, isOrderCacheFresh } from "../services/order-cache.js";
+import { getSelectedOrderResults, upsertOrderResult, removeOrderResultByKey, saveOrderCache, normalizeOrderResult, isOrderCacheFresh } from "../services/order-cache.js";
 
 import { getBadgeTargetLevel } from "../utils/badge.js";
 

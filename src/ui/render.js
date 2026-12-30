@@ -9,9 +9,9 @@ import { formatMoney, selectionText } from "../utils/format.js";
 
 import { getBadgeTargetLevel, getBadgeUrlSuffix, isUnlimitedLevelBadge } from "../utils/badge.js";
 
-import { getMinCardVolume, getResultKey, getSelectedOrderResults, getSelectedResults, setResultTarget } from "../services/result-info.js";
+import { getMinCardVolume, getResultKey, getSelectedResults, setResultTarget } from "../services/result-info.js";
 
-import { pruneOrderCache, upsertOrderResult, getOrderCacheAgeDays } from "../services/order-cache.js";
+import { getOrderRows, getSelectedOrderResults, pruneOrderCache, upsertOrderResult, getOrderCacheAgeDays } from "../services/order-cache.js";
 
 import { getMultibuyQuantity, openMultibuy } from "../features/multibuy.js";
 import { getPendingOrderExpectedQuantity } from "../services/market-orders.js";
@@ -115,7 +115,7 @@ import { enableCheckboxDragSelection } from "./checkbox-drag.js";
     });
     const selectAll = hdr.querySelector("input");
     selectAll.addEventListener("change", () => {
-      const results = order ? state.orderResults : state.results;
+      const results = order ? getOrderRows() : state.results;
       const selected = order ? state.selectedOrderResults : state.selectedResults;
       if (selectAll.checked) results.forEach(info => selected.add(getResultKey(info)));
       else selected.clear();
@@ -195,7 +195,7 @@ import { enableCheckboxDragSelection } from "./checkbox-drag.js";
       .map(group => [group.marketHashName, group.remainingQuantity]));
     const rows = [createHeader(true)];
     let winter;
-    for (const info of getSortedGameResults(state.orderResults, state.orderSortKey, state.orderSortAsc)) {
+    for (const info of getSortedGameResults(getOrderRows(), state.orderSortKey, state.orderSortAsc)) {
       const row = createDataRow(info, activeOrderQuantities);
       if (info.appid === WINTER_SALE_APPID && info.isFoil === foil) winter = row;
       else rows.push(row);
@@ -407,14 +407,15 @@ import { enableCheckboxDragSelection } from "./checkbox-drag.js";
     const summary = document.getElementById("stch-order-summary");
     if (!summary) return;
     if (options.prune !== false) pruneOrderCache(true);
-    const selected = getSelectedOrderResults();
-    summary.innerHTML = `共 ${state.orderResults.length} 组`
+    const rows = getOrderRows();
+    const selected = getSelectedOrderResults(rows);
+    summary.innerHTML = `共 ${rows.length} 组`
       + selectionText(selected.length, " · ") + selectedPrices(selected, true);
   }
 
   export function updateResultColumns(order = false) {
     const showDrops = (order || state.cfg.includeDrops)
-      && (order ? state.orderResults : state.results).some(info => Number(info.dropsRemaining) > 0);
+      && (order ? getOrderRows() : state.results).some(info => Number(info.dropsRemaining) > 0);
     const list = document.getElementById(order ? "stch-order-list" : "stch-list");
     list?.classList.toggle("stch-show-drops", showDrops);
     list?.classList.toggle("stch-show-completion", state.cfg.showScanCompletionColumn !== false);
